@@ -10,6 +10,7 @@ import LynxCore
     @Published var configuration = AppConfiguration()
     @Published var market: Market = .us
     @Published var page: Page? = .options
+    @Published var sidebarVisible = true
     @Published var storageError: String?
     @Published var historyError: String?
     @Published var connectionMessage = "尚未检查 OpenD"

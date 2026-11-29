@@ -37,6 +37,12 @@ struct LynxApp: App {
                     NSApp.activate(ignoringOtherApps: true)
                 }.keyboardShortcut(",")
             }
+            CommandGroup(after: .sidebar) {
+                Button(store.sidebarVisible ? "隐藏边栏" : "显示边栏") {
+                    withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible.toggle() }
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+            }
         }
     }
 }
@@ -289,6 +295,45 @@ private struct SidebarVibrancyBackground: NSViewRepresentable {
     }
 }
 
+// AppKit-backed titlebar button that opts out of window-background dragging so clicks always fire.
+private struct SidebarToggleNSButton: NSViewRepresentable {
+    let helpText: String
+    let accessibilityTitle: String
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+    func makeNSView(context: Context) -> NonDraggableButton {
+        let button = NonDraggableButton()
+        button.bezelStyle = .regularSquare
+        button.isBordered = false
+        button.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: accessibilityTitle)?
+            .withSymbolConfiguration(.init(pointSize: 13.5, weight: .regular))
+        button.imagePosition = .imageOnly
+        button.contentTintColor = .secondaryLabelColor
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.clicked)
+        button.toolTip = helpText
+        button.setAccessibilityLabel(accessibilityTitle)
+        button.focusRingType = .none
+        return button
+    }
+    func updateNSView(_ button: NonDraggableButton, context: Context) {
+        context.coordinator.action = action
+        button.toolTip = helpText
+        button.setAccessibilityLabel(accessibilityTitle)
+    }
+
+    final class NonDraggableButton: NSButton {
+        override var mouseDownCanMoveWindow: Bool { false }
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
+        @objc func clicked() { action() }
+    }
+}
+
 // Configures the native unified macOS titlebar so traffic lights align cleanly at the top-left of the sidebar.
 private struct WindowChromeConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> ChromeProbe { ChromeProbe() }
@@ -301,11 +346,6 @@ private struct WindowChromeConfigurator: NSViewRepresentable {
         }
         func configureWindow() {
             guard let window else { return }
-            if window.toolbar == nil {
-                let toolbar = NSToolbar(identifier: "LynxChromeToolbar")
-                toolbar.showsBaselineSeparator = false
-                window.toolbar = toolbar
-            }
             window.toolbarStyle = .unified
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
@@ -326,7 +366,6 @@ struct RootView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var focusedPage: Page?
-    @ViewState<Bool> private var sidebarVisible = true
 
     private var sidebarStatusColor: Color {
         if store.preview { return .secondary }
@@ -351,39 +390,30 @@ struct RootView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if sidebarVisible {
+            if store.sidebarVisible {
                 VStack(alignment: .leading, spacing: 0) {
-                    // Clean titlebar strip: native traffic lights on the left, subtle collapse toggle on the right.
-                    HStack(spacing: 0) {
-                        Spacer()
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) { sidebarVisible.toggle() }
-                        } label: {
-                            Image(systemName: "sidebar.left")
-                                .font(.system(size: 13.5, weight: .regular))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
+                    // First row aligned horizontally on the exact same centerline as the native traffic lights (y ≈ 26pt).
+                    HStack(alignment: .center, spacing: 6) {
+                        Image(colorScheme == .dark ? "BrandMarkDark" : "BrandMarkLight")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 18, height: 18)
+                            .accessibilityHidden(true)
+                        Text("Lynx")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                        Spacer(minLength: 4)
+                        SidebarToggleNSButton(
+                            helpText: "隐藏边栏（⌥⌘S）",
+                            accessibilityTitle: "隐藏边栏"
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible = false }
                         }
-                        .buttonStyle(.borderless)
-                        .help("隐藏边栏")
-                        .accessibilityLabel("隐藏边栏")
+                        .frame(width: 28, height: 28)
                     }
                     .frame(height: 52)
+                    .padding(.leading, 88)
                     .padding(.trailing, 10)
-
-                    // Brand row below traffic lights, matching App Store sidebar rhythm.
-                    HStack(spacing: 8) {
-                        Image(colorScheme == .dark ? "BrandMarkDark" : "BrandMarkLight")
-                            .resizable().scaledToFit().frame(width: 20, height: 20).accessibilityHidden(true)
-                        Text("Lynx")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Theme.ink)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 2)
-                    .padding(.bottom, 16)
 
                     VStack(spacing: 2) {
                         ForEach(Page.primaryPages) { item in
@@ -391,6 +421,7 @@ struct RootView: View {
                         }
                     }
                     .padding(.horizontal, 10)
+                    .padding(.top, 8)
 
                     Spacer()
 
@@ -421,7 +452,7 @@ struct RootView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 16)
                 }
-                .frame(width: 214)
+                .frame(width: 224)
                 .frame(maxHeight: .infinity)
                 .background {
                     if reduceTransparency {
@@ -446,30 +477,14 @@ struct RootView: View {
 
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    if !sidebarVisible {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.16)) { sidebarVisible.toggle() }
-                        } label: {
-                            Image(systemName: "sidebar.left")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 30, height: 30)
-                                .background(Theme.panel.opacity(0.85), in: Circle())
-                                .overlay(Circle().strokeBorder(Theme.border, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .help("显示边栏")
-                        .accessibilityLabel("显示边栏")
-                    }
                     Text((store.page ?? .options).rawValue)
                         .font(.system(size: 26, weight: .bold))
                         .tracking(-0.35)
                     Spacer()
                 }
                 .frame(height: 52)
-                .padding(.leading, sidebarVisible ? 30 : 92)
+                .padding(.leading, store.sidebarVisible ? 30 : 144)
                 .padding(.trailing, 30)
-                .padding(.top, 2)
 
                 if let error = store.storageError ?? store.historyError {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -504,6 +519,20 @@ struct RootView: View {
             .background(CanvasBackground())
         }
         .background(WindowChromeConfigurator())
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                if !store.sidebarVisible {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible = true }
+                    } label: {
+                        Image(systemName: "sidebar.left")
+                    }
+                    .help("显示边栏（⌥⌘S）")
+                    .accessibilityLabel("显示边栏")
+                }
+            }
+        }
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(store.preferences.appearance.colorScheme)
         .onAppear {
