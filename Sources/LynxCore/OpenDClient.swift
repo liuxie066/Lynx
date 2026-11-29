@@ -1,6 +1,6 @@
 import Foundation
 
-public struct QuoteSecurity: Codable, Equatable, Sendable {
+public struct QuoteSecurity: Codable, Equatable, Hashable, Sendable {
     public let market: Int
     public let code: String
     public init(market: Int, code: String) { self.market = market; self.code = code }
@@ -119,6 +119,8 @@ public struct OpenDClient: Sendable {
 
 enum QuoteProtocol: UInt32 {
     case keepAlive = 1004, initialize = 1001, snapshot = 3203, chain = 3209, expiration = 3224, history = 3103, calendar = 3219, marketState = 3223, earnings = 3401, staticInfo = 3202
+    // Read-only account query protocols (only used when user explicitly enables account coverage check; never unlock or place orders).
+    case trdGetAccList = 2001, trdGetFunds = 2101, trdGetPositionList = 2102
 }
 struct RequestEnvelope<Body: Encodable>: Encodable { let c2s: Body }
 struct ResponseEnvelope<Body: Decodable>: Decodable {
@@ -137,7 +139,112 @@ struct ResponseEnvelope<Body: Decodable>: Decodable {
     }
 }
 // Only the needed server version is decoded; identity, connection keys and IDs are discarded.
-struct HandshakeReply: Decodable { let serverVer: Int }
+struct FlexibleUInt64: Decodable, Equatable, Sendable {
+    let rawValue: UInt64
+    init(_ rawValue: UInt64) { self.rawValue = rawValue }
+    init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if let value = try? single.decode(UInt64.self) {
+            rawValue = value
+        } else if let text = try? single.decode(String.self), let value = UInt64(text) {
+            rawValue = value
+        } else {
+            throw DecodingError.dataCorruptedError(in: single, debugDescription: "Expected UInt64 or numeric string")
+        }
+    }
+}
+
+public struct OpenDAccountSummary: Equatable, Sendable, Identifiable {
+    public let accID: UInt64
+    public let accType: Int
+    public let markets: [Market]
+    public let maskedLabel: String
+    public let hasAssets: Bool?
+    public var id: String { String(accID) }
+    public init(accID: UInt64, accType: Int, markets: [Market], maskedLabel: String, hasAssets: Bool? = nil) {
+        self.accID = accID
+        self.accType = accType
+        self.markets = markets
+        self.maskedLabel = maskedLabel
+        self.hasAssets = hasAssets
+    }
+    public static func maskedID(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count <= 4 ? "***\(trimmed)" : "***\(trimmed.suffix(4))"
+    }
+    public static func maskedAccountID(_ accID: UInt64) -> String {
+        maskedID(String(accID))
+    }
+}
+
+struct HandshakeReply: Decodable {
+    let serverVer: Int
+    let loginUserID: FlexibleUInt64?
+
+    private enum CodingKeys: String, CodingKey { case serverVer, loginUserID }
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        serverVer = try container.decode(Int.self, forKey: .serverVer)
+        loginUserID = try? container.decodeIfPresent(FlexibleUInt64.self, forKey: .loginUserID)
+    }
+}
+struct TrdGetAccListRequest: Encodable {
+    let userID: UInt64
+    let trdCategory: Int = 1 // TrdCategory_Security
+    let needGeneralSecAccount: Bool = true
+}
+struct TrdGetAccListReply: Decodable {
+    struct TrdAcc: Decodable {
+        let trdEnv: Int
+        let accID: FlexibleUInt64
+        let trdMarketAuthList: [Int]?
+        let accType: Int?
+        let accStatus: Int?
+        let securityFirm: Int?
+        let cardNum: String?
+        let uniCardNum: String?
+    }
+    let accList: [TrdAcc]?
+}
+struct TrdHeaderPayload: Encodable {
+    let trdEnv: Int
+    let accID: UInt64
+    let trdMarket: Int
+}
+struct TrdGetFundsRequest: Encodable {
+    let header: TrdHeaderPayload
+    let refreshCache: Bool
+    let currency: Int
+}
+struct TrdGetFundsReply: Decodable {
+    struct AccCashInfo: Decodable {
+        let currency: Int?
+        let cash: Double?
+        let availableBalance: Double?
+    }
+    struct Funds: Decodable {
+        let totalAssets: Double?
+        let cash: Double?
+        let currency: Int?
+        let cashInfoList: [AccCashInfo]?
+    }
+    let funds: Funds?
+}
+struct TrdGetPositionListRequest: Encodable {
+    let header: TrdHeaderPayload
+    let refreshCache: Bool
+}
+struct TrdGetPositionListReply: Decodable {
+    struct Position: Decodable {
+        let positionSide: Int?
+        let code: String
+        let qty: Double?
+        let canSellQty: Double?
+        let secMarket: Int?
+        let currency: Int?
+    }
+    let positionList: [Position]?
+}
 struct HandshakeRequest: Encodable {
     let clientVer = 300
     let clientID = "Lynx-Swift-Probe"
@@ -186,6 +293,97 @@ final class OpenDSession {
         guard response.retType == 0 else { throw OpenDError.rejected(protocolID: proto.rawValue, code: response.errCode, message: response.retMsg.map { String($0.prefix(500)) }) }
         guard let value = response.s2c else { throw OpenDError.invalidResponse }
         return value
+    }
+}
+
+extension OpenDClient {
+    public func listRealAccounts(timeout: Duration = .seconds(10)) async throws -> [OpenDAccountSummary] {
+        let port = self.port
+        let worker = Task.detached {
+            try Task.checkCancellation()
+            let session = try OpenDSession(port: port, timeout: timeout)
+            let handshake: HandshakeReply = try session.request(.initialize, HandshakeRequest())
+            guard handshake.serverVer > 0 else { throw OpenDError.invalidResponse }
+            let reply: TrdGetAccListReply = try session.request(
+                .trdGetAccList,
+                TrdGetAccListRequest(userID: handshake.loginUserID?.rawValue ?? 0)
+            )
+            let prelim = Self.extractRealAccounts(from: reply)
+            var assetsByAccID: [UInt64: Bool] = [:]
+            for account in prelim {
+                guard let firstMarket = account.markets.first else { continue }
+                let header = TrdHeaderPayload(trdEnv: 1, accID: account.accID, trdMarket: firstMarket.trdMarketCode)
+                let currencyCode = firstMarket == .us ? 2 : 1
+                if let fundsReply: TrdGetFundsReply = try? session.request(
+                    .trdGetFunds,
+                    TrdGetFundsRequest(header: header, refreshCache: false, currency: currencyCode)
+                ), let funds = fundsReply.funds {
+                    let positiveTotal = (funds.totalAssets ?? 0) > 0
+                    let positiveCash = (funds.cash ?? 0) > 0
+                    let positiveCurrencyCash = funds.cashInfoList?.contains { ($0.cash ?? 0) > 0 } ?? false
+                    assetsByAccID[account.accID] = positiveTotal || positiveCash || positiveCurrencyCash
+                }
+            }
+            return Self.extractRealAccounts(from: reply, assetsByAccID: assetsByAccID)
+        }
+        return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+    }
+
+    static func extractRealAccounts(
+        from reply: TrdGetAccListReply,
+        assetsByAccID: [UInt64: Bool] = [:]
+    ) -> [OpenDAccountSummary] {
+        let summaries: [OpenDAccountSummary] = (reply.accList ?? []).compactMap { acc in
+            guard acc.trdEnv == 1 else { return nil } // TrdEnv_Real only
+            guard (acc.accStatus ?? 0) == 0 else { return nil } // Active accounts only (exclude disabled/legacy)
+            let auth = Set(acc.trdMarketAuthList ?? [])
+            var markets: [Market] = []
+            if auth.contains(Market.us.trdMarketCode) { markets.append(.us) }
+            if auth.contains(Market.hk.trdMarketCode) { markets.append(.hk) }
+            guard !markets.isEmpty else { return nil }
+
+            let firmName: String? = switch acc.securityFirm {
+            case 1: "富途香港"
+            case 2: "富途美国"
+            case 3: "富途新加坡"
+            case 4: "富途澳洲"
+            case 5: "富途日本"
+            default: nil
+            }
+            let typeName: String = switch acc.accType ?? 0 {
+            case 1: "现金"
+            case 2: "保证金"
+            default: "证券"
+            }
+            let marketTags = markets.map(\.title).joined(separator: "/")
+            let displayID: String = {
+                if let uni = acc.uniCardNum?.trimmingCharacters(in: .whitespacesAndNewlines), !uni.isEmpty {
+                    return OpenDAccountSummary.maskedID(uni)
+                }
+                if let card = acc.cardNum?.trimmingCharacters(in: .whitespacesAndNewlines), !card.isEmpty {
+                    return OpenDAccountSummary.maskedID(card)
+                }
+                return OpenDAccountSummary.maskedAccountID(acc.accID.rawValue)
+            }()
+            let hasAssets = assetsByAccID[acc.accID.rawValue]
+            let prefix = [firmName, marketTags, typeName].compactMap { $0 }.joined(separator: " · ")
+            let assetSuffix = hasAssets.map { $0 ? " · 有资产" : " · 无资产" } ?? ""
+            let label = "\(prefix) (\(displayID))\(assetSuffix)"
+            return OpenDAccountSummary(
+                accID: acc.accID.rawValue,
+                accType: acc.accType ?? 0,
+                markets: markets,
+                maskedLabel: label,
+                hasAssets: hasAssets
+            )
+        }
+        return summaries.sorted { lhs, rhs in
+            let lRank = lhs.hasAssets == true ? 0 : (lhs.hasAssets == nil ? 1 : 2)
+            let rRank = rhs.hasAssets == true ? 0 : (rhs.hasAssets == nil ? 1 : 2)
+            if lRank != rRank { return lRank < rRank }
+            if lhs.markets.count != rhs.markets.count { return lhs.markets.count > rhs.markets.count }
+            return lhs.accID < rhs.accID
+        }
     }
 }
 

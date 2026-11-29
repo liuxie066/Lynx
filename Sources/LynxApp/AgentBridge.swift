@@ -43,6 +43,7 @@ extension AppStore {
             var futuInfo: [String: Any] = [
                 "enabled": futuPluginEnabled,
                 "port": futuPlugin.port,
+                "checkAccountCoverage": futuPlugin.checkAccountCoverage,
                 "status": connectionFault == nil ? (futuPluginEnabled ? "ready" : "disabled") : "fault"
             ]
             if let fault = connectionFault { futuInfo["fault"] = fault }
@@ -109,7 +110,7 @@ extension AppStore {
             if let error = setting.validationMessage(for: strategy) { throw AnalysisError.message(error) }
             settings(stockID: stock.id, strategy: strategy).wrappedValue = setting
         case "settings.set":
-            let allowed = Set(["port", "refreshMinutes", "recommendationNotifications", "connectionNotifications", "launchAtLogin", "appearance", "futuPluginEnabled"])
+            let allowed = Set(["port", "refreshMinutes", "recommendationNotifications", "connectionNotifications", "launchAtLogin", "appearance", "futuPluginEnabled", "checkAccountCoverage"])
             guard Set(args.keys).isSubset(of: allowed) else { throw AnalysisError.message("不支持的设置；费用不可更改") }
             var pref = preferences
             if let text = args["refreshMinutes"] { guard let value = Int(text) else { throw AnalysisError.message("刷新间隔需为整数") }; pref.refreshMinutes = value }
@@ -122,9 +123,11 @@ extension AppStore {
             try pref.validate()
             if let text = args["port"] { guard let port = UInt16(text), port > 0 else { throw ConfigurationError.invalidPort } }
             let futuEnabled = try args["futuPluginEnabled"].map(boolean)
+            let coverageCheck = try args["checkAccountCoverage"].map(boolean)
             let login = try args["launchAtLogin"].map(boolean)
             if let text = args["port"] { portText = text; savePort() }
             if let futuEnabled { setFutuPluginEnabled(futuEnabled) }
+            if let coverageCheck { setCheckAccountCoverage(coverageCheck) }
             setPreferences(pref)
             if let login { setLogin(login); if launchAtLogin != login { throw AnalysisError.message(integrationMessage ?? "登录启动尚未生效") } }
         default: break

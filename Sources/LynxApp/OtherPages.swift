@@ -8,7 +8,6 @@ private func pageSectionTitle(_ title: String) -> some View {
     Text(title)
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(.secondary)
-        .padding(.leading, 10)
         .padding(.top, 4)
 }
 
@@ -40,8 +39,9 @@ struct PluginsPage: View {
                     Image(systemName: "antenna.radiowaves.left.and.right")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Theme.accent)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 38, height: 38)
                         .background(Theme.selection, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.selectionBorder, lineWidth: 1))
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 3) {
@@ -73,6 +73,7 @@ struct PluginsPage: View {
                     )
                     .labelsHidden()
                     .toggleStyle(.switch)
+                    .tint(Theme.accentProminent)
 
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) { futuExpanded.toggle() }
@@ -80,7 +81,7 @@ struct PluginsPage: View {
                         Image(systemName: futuExpanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.secondary)
-                            .frame(width: 26, height: 28)
+                            .frame(width: 16, height: 28, alignment: .trailing)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
@@ -94,19 +95,28 @@ struct PluginsPage: View {
                     Divider()
                     VStack(alignment: .leading, spacing: 0) {
                         openDInstallSection
-                        Divider().padding(.vertical, 18)
+                            .padding(.horizontal, Theme.inset)
+                            .padding(.vertical, 18)
+                        Divider()
                         openDPortSection
-                        Divider().padding(.vertical, 18)
-                        openDMarketSection
+                            .padding(.horizontal, Theme.inset)
+                            .padding(.vertical, 18)
+                        Divider()
+                        openDCoverageSection
+                            .padding(.horizontal, Theme.inset)
+                            .padding(.vertical, 18)
                     }
-                    .padding(.horizontal, Theme.inset)
-                    .padding(.vertical, 20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background {
+                        Rectangle().fill(Theme.subtle)
+                    }
                 }
             }
         }
         .onAppear {
             store.refreshOpenDInstallation()
             if store.openDLatestRelease == nil { store.checkLatestOpenDRelease() }
+            if store.checkAccountCoverage && store.coverageAccounts.isEmpty { store.checkCoverageAccounts() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             store.refreshOpenDInstallation()
@@ -130,6 +140,7 @@ struct PluginsPage: View {
                     let versionSuffix = store.openDLatestRelease.map { " (\($0.version))" } ?? ""
                     Button("下载并安装 OpenD\(versionSuffix)") { store.startOpenDInstall() }
                         .buttonStyle(.borderedProminent)
+                        .tint(Theme.accentProminent)
                         .controlSize(.regular)
                         .disabled(store.preview || !store.futuPluginEnabled)
                     Button("选择已有位置…") { pickExistingOpenDApp() }
@@ -171,11 +182,20 @@ struct PluginsPage: View {
                             .accessibilityLabel("检查 OpenD 最新版本")
                         }
                         if store.openDUpdateAvailable, let latest = store.openDLatestRelease {
-                            Button("更新到 \(latest.version)") { store.startOpenDInstall() }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .tint(Theme.accent)
-                                .disabled(store.preview || !store.futuPluginEnabled)
+                            Button {
+                                store.startOpenDInstall()
+                            } label: {
+                                Text("更新到 \(latest.version)")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(Theme.selectionInk)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 4.5)
+                                    .background(Theme.selection, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Theme.selectionBorder, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.preview || !store.futuPluginEnabled)
+                            .opacity(store.preview || !store.futuPluginEnabled ? 0.5 : 1)
                         } else if store.openDLatestRelease != nil {
                             Text("已是最新").font(.system(size: 12)).foregroundStyle(.secondary)
                         }
@@ -189,7 +209,7 @@ struct PluginsPage: View {
                             .textSelection(.enabled)
                         Button("打开 OpenD") { store.launchOpenDApp() }
                             .buttonStyle(.borderless)
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(Theme.accent)
                         Button("更改位置…") { pickExistingOpenDApp() }
                             .buttonStyle(.borderless)
@@ -199,12 +219,13 @@ struct PluginsPage: View {
                     }
                     if openDState == .waitingLogin {
                         HStack(spacing: 14) {
-                            Text("安装已完成。请打开官方 OpenD 登录富途账号并开启 \(store.configuration.port) 端口，再点击检查连接。")
+                            Text("安装已完成。请打开官方 OpenD 登录富途账号并开启 \(String(store.configuration.port)) 端口，再点击检查连接。")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(Theme.ink)
                             Spacer(minLength: 12)
                             Button("打开 Futu OpenD") { store.launchOpenDApp() }
                                 .buttonStyle(.borderedProminent)
+                                .tint(Theme.accentProminent)
                                 .controlSize(.regular)
                             Button("检查连接") { store.checkConnection() }
                                 .buttonStyle(.bordered)
@@ -213,7 +234,7 @@ struct PluginsPage: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
-                        .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                     }
                     if let err = store.openDInstallError {
@@ -291,7 +312,7 @@ struct PluginsPage: View {
                         .padding(10)
                 }
                 .frame(maxHeight: 150)
-                .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
             }
         }
@@ -309,7 +330,7 @@ struct PluginsPage: View {
         case .fault:
             statusBadge("连接异常", color: Theme.error, bg: Theme.errorBackground)
         case .notInstalled:
-            statusBadge("未安装", color: .secondary, bg: Theme.subtle)
+            statusBadge("未安装", color: .secondary, bg: Theme.panel)
         }
     }
 
@@ -333,7 +354,7 @@ struct PluginsPage: View {
                     .foregroundStyle(portSectionStatusColor)
             }
             HStack(spacing: 10) {
-                HStack(spacing: 6) {
+                TahoeInputContainer(highlighted: !store.validPort, height: 34) {
                     Text("127.0.0.1 :")
                         .font(.system(size: 12.5, design: .monospaced))
                         .foregroundStyle(.secondary)
@@ -342,11 +363,14 @@ struct PluginsPage: View {
                         placeholder: "11111",
                         text: $store.portText,
                         label: "OpenD 端口",
-                        enabled: store.futuPluginEnabled && !store.checking && !store.refreshing
+                        enabled: store.futuPluginEnabled && !store.checking && !store.refreshing,
+                        alignment: .left,
+                        borderless: true
                     )
-                    .frame(width: 82, height: 30)
+                    .frame(height: 20)
                     .onChange(of: store.portText) { _, _ in store.savePort() }
                 }
+                .frame(width: 224)
                 Button("保存") { store.savePort() }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
@@ -368,22 +392,6 @@ struct PluginsPage: View {
             }
             if let fault = store.connectionFault {
                 Text(fault).font(.system(size: 12)).foregroundStyle(Theme.error).textSelection(.enabled)
-            }
-            Text("账号登录与安全验证只在官方 OpenD 客户端（~/.com.futunn.FutuOpenD）中完成。Lynx 仅读取本机只读行情，不保存任何富途账号或密码。")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if openDState != .notInstalled {
-                HStack(spacing: 4) {
-                    Text("使用 moomoo 国际版？前往").font(.system(size: 12)).foregroundStyle(.secondary)
-                    Button("moomoo OpenAPI 官方下载页 ↗") {
-                        NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.accent)
-                    Text("安装后，在此填入相同监听端口即可。").font(.system(size: 12)).foregroundStyle(.secondary)
-                }
             }
         }
     }
@@ -409,24 +417,78 @@ struct PluginsPage: View {
         }
     }
 
-    private var openDMarketSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("行情权限").font(.system(size: 14.5, weight: .semibold)).padding(.bottom, 2)
-            ForEach(Market.allCases) { market in
-                HStack {
-                    Text("\(market.title)期权行情").font(.system(size: 13)).foregroundStyle(.secondary)
-                    Spacer()
-                    Text(openDState == .notInstalled ? "安装并登录 OpenD 后自动验证" : store.record(market).message)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(openDState == .notInstalled ? .secondary : Theme.ink)
+    private var openDCoverageSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("资金与持仓覆盖校验").font(.system(size: 14.5, weight: .semibold))
+                    Text("只读查询实盘资金与持仓，筛除无法覆盖 1 手 CSP / CC 的合约，不请求交易密码或下单。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                Spacer(minLength: 20)
+                Toggle(
+                    "校验资金与持仓覆盖 CSP / CC",
+                    isOn: Binding(
+                        get: { store.checkAccountCoverage },
+                        set: { store.setCheckAccountCoverage($0) }
+                    )
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(Theme.accentProminent)
+                .disabled(!store.futuPluginEnabled || store.preview)
             }
-            if let checked = store.lastHandshake {
-                let ver = store.lastHandshakeServerVersion.map { " · OpenD \($0)" } ?? ""
-                Text("更新于 \(checked.formatted(date: .numeric, time: .standard))\(ver)")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 2)
+
+            if store.checkAccountCoverage {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 12) {
+                        Text("实盘账户")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                        if store.checkingCoverageAccounts {
+                            ProgressView().controlSize(.small)
+                            Text("正在读取实盘账户…").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                        } else if store.coverageAccounts.count == 1, let only = store.coverageAccounts.first {
+                            Text(only.maskedLabel)
+                                .font(.system(size: 13, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.ink)
+                        } else if store.coverageAccounts.count > 1 {
+                            Picker(
+                                "实盘账户",
+                                selection: Binding(
+                                    get: { store.coverageAccountID ?? "" },
+                                    set: { store.setCoverageAccountID($0.isEmpty ? nil : $0) }
+                                )
+                            ) {
+                                Text("请选择实盘账户").tag("")
+                                ForEach(store.coverageAccounts) { acc in
+                                    Text(acc.maskedLabel).tag(acc.id)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(maxWidth: 380)
+                        } else {
+                            Text("请先启动并登录 OpenD")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("检查账户") { store.checkCoverageAccounts() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.regular)
+                            .disabled(!store.futuPluginEnabled || store.checkingCoverageAccounts || store.preview)
+                    }
+
+                    if let err = store.coverageAccountError {
+                        Text(err)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.error)
+                            .textSelection(.enabled)
+                    }
+                }
             }
         }
     }
@@ -465,8 +527,9 @@ struct AIPage: View {
                             Image(systemName: icon)
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(Theme.accent)
-                                .frame(width: 34, height: 34)
-                                .background(Theme.selection, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .frame(width: 36, height: 36)
+                                .background(Theme.selection, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.selectionBorder, lineWidth: 1))
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(name).font(.system(size: 13.5, weight: .semibold))
@@ -491,9 +554,17 @@ struct AIPage: View {
                             Text(status?.client ?? "正在检查客户端…").font(.caption).foregroundStyle(.secondary)
                             Divider().padding(.top, 6)
                             HStack(spacing: 10) {
-                                Label(status?.installation ?? "正在检查技能…", systemImage: status?.installed == true ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(status?.installed == true ? Theme.success : .secondary)
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(status?.installed == true ? Theme.success : Color.secondary.opacity(0.65))
+                                        .frame(width: 6, height: 6)
+                                    Text(status?.installation ?? "正在检查技能…")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(status?.installed == true ? Theme.success : .secondary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(status?.installed == true ? Theme.successBackground : Theme.subtle, in: Capsule())
                                 Spacer()
                                 if status?.installed == true {
                                     Button("卸载", role: .destructive) {
@@ -512,6 +583,7 @@ struct AIPage: View {
                                     } catch { store.integrationMessage = error.localizedDescription }; reloadStatuses()
                                 }
                                 .buttonStyle(.borderedProminent)
+                                .tint(Theme.accentProminent)
                                 .controlSize(.regular)
                                 .disabled(store.preview || status == nil)
                             }
@@ -529,17 +601,31 @@ struct AIPage: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("安装后可在 Agent 中这样提问：").foregroundStyle(.secondary)
                     Divider()
-                    Label("看看美股 CSP 的前三推荐，解释它们为什么排在前面。", systemImage: "arrow.up.right")
+                    examplePromptRow("看看美股 CSP 的前三推荐，解释它们为什么排在前面。")
                     Divider()
-                    Label("把刷新间隔改成 30 分钟。", systemImage: "arrow.up.right")
+                    examplePromptRow("把刷新间隔改成 30 分钟。")
                     Divider()
-                    Text("Agent 通过本机入口操作正在运行的 App。不读取真实账户、持仓或交易，不修改费用。系统通知权限仍由你在 macOS 中批准。")
+                    Text("Agent 通过本机入口操作正在运行的 App。默认不读取真实账户、持仓或交易，不修改费用；开启「资金与持仓覆盖校验」后仅进行只读查询。系统通知权限仍由你在 macOS 中批准。")
                         .font(.callout).foregroundStyle(.secondary)
                     if let message = store.integrationMessage {
                         Text(message).font(.callout).textSelection(.enabled)
                     }
                 }.padding(Theme.inset).frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+    }
+
+    private func examplePromptRow(_ text: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 24, height: 24)
+                .background(Theme.selection, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.selectionBorder, lineWidth: 1))
+                .accessibilityHidden(true)
+            Text(text).font(.system(size: 13.5, weight: .medium))
+            Spacer()
         }
     }
     private func reloadStatuses() {
@@ -591,11 +677,11 @@ struct SettingsPage: View {
             pageSectionTitle("通知")
             Card {
                 settingRow("推荐前三变化", detail: "合约、顺序或数量变化时通知；首次成功不通知。") {
-                    Toggle("推荐变化通知", isOn: store.preference(\.recommendationNotifications)).labelsHidden().toggleStyle(.switch)
+                    Toggle("推荐变化通知", isOn: store.preference(\.recommendationNotifications)).labelsHidden().toggleStyle(.switch).tint(Theme.accentProminent)
                 }
                 Divider()
                 settingRow("连接异常", detail: "同一故障只提醒一次，恢复后重新计数。") {
-                    Toggle("连接异常通知", isOn: store.preference(\.connectionNotifications)).labelsHidden().toggleStyle(.switch)
+                    Toggle("连接异常通知", isOn: store.preference(\.connectionNotifications)).labelsHidden().toggleStyle(.switch).tint(Theme.accentProminent)
                 }
                 footer("\(store.notificationStatus)。开启时再申请系统通知权限。")
             }
@@ -605,7 +691,7 @@ struct SettingsPage: View {
             pageSectionTitle("启动与窗口")
             Card {
                 settingRow("登录时启动 Lynx", detail: "默认关闭，使用 macOS 登录项。") {
-                    Toggle("登录时启动", isOn: Binding(get: { store.launchAtLogin }, set: store.setLogin)).labelsHidden().toggleStyle(.switch)
+                    Toggle("登录时启动", isOn: Binding(get: { store.launchAtLogin }, set: store.setLogin)).labelsHidden().toggleStyle(.switch).tint(Theme.accentProminent)
                 }
                 Divider()
                 settingRow("关闭窗口后留在菜单栏", detail: "继续按设置刷新；退出 Lynx 不停止 OpenD。") {
@@ -631,7 +717,9 @@ struct SettingsPage: View {
             Divider()
             Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.inset).padding(.vertical, 14)
-                .background(Theme.subtle)
+                .background {
+                    Rectangle().fill(Theme.subtle)
+                }
         }
     }
 
@@ -653,13 +741,18 @@ private struct AppearanceOptionTile: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 7) {
+            VStack(spacing: 8) {
                 previewThumbnail
-                    .frame(width: 78, height: 50)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: 84, height: 54)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(selected ? Theme.accent : Theme.border, lineWidth: selected ? 2 : 1)
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(Theme.border, lineWidth: 1)
+                    )
+                    .padding(3)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(selected ? Theme.accent : .clear, lineWidth: 2)
                     )
                 Text(mode.title)
                     .font(.system(size: 12, weight: selected ? .semibold : .regular))
@@ -682,12 +775,12 @@ private struct AppearanceOptionTile: View {
         case .system:
             HStack(spacing: 0) {
                 windowSample(dark: false)
-                    .frame(width: 78, height: 50)
-                    .frame(width: 39, alignment: .leading)
+                    .frame(width: 84, height: 54)
+                    .frame(width: 42, alignment: .leading)
                     .clipped()
                 windowSample(dark: true)
-                    .frame(width: 78, height: 50)
-                    .frame(width: 39, alignment: .trailing)
+                    .frame(width: 84, height: 54)
+                    .frame(width: 42, alignment: .trailing)
                     .clipped()
             }
         }

@@ -124,6 +124,7 @@ struct ConfigurationPage: View {
                 Label("添加股票", systemImage: "plus")
             }
             .buttonStyle(.borderedProminent)
+            .tint(Theme.accentProminent)
             .controlSize(.large)
         }
 
@@ -131,7 +132,6 @@ struct ConfigurationPage: View {
             Text("通用配置")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .padding(.leading, 6)
             UniversalFilterCard(market: store.market, defaults: marketDefaults) { updated in
                 store.setMarketDefaults(updated, for: store.market)
             } onReset: {
@@ -143,18 +143,18 @@ struct ConfigurationPage: View {
             Text("标的配置")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .padding(.leading, 6)
                 .padding(.top, 4)
 
             ForEach(Strategy.allCases) { strategy in
                 Card {
                     HStack(spacing: 10) {
                         Text(strategy.rawValue)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 12.5, weight: .bold))
                             .foregroundStyle(Theme.selectionInk)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
+                            .padding(.vertical, 3.5)
                             .background(Theme.selection, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.selectionBorder, lineWidth: 1))
                         Text(strategy.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
                         Spacer(minLength: 16)
                         Text(store.market.currency)
@@ -210,10 +210,13 @@ struct ConfigurationPage: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("股票名称或代码").font(.system(size: 12.5, weight: .medium))
-                TextField(store.market == .us ? "例如：NVDA、英伟达" : "例如：00700、腾讯", text: $symbol)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("股票名称或代码")
-                    .disabled(resolving)
+                TahoeInputContainer(height: 36) {
+                    TextField(store.market == .us ? "例如：NVDA、英伟达" : "例如：00700、腾讯", text: $symbol)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .accessibilityLabel("股票名称或代码")
+                        .disabled(resolving)
+                }
             }
             .padding(.bottom, 16)
 
@@ -229,6 +232,7 @@ struct ConfigurationPage: View {
                     Toggle("启用 CSP", isOn: $addCSPEnabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
+                        .tint(Theme.accentProminent)
                         .controlSize(.small)
                         .disabled(resolving)
                 }
@@ -253,12 +257,13 @@ struct ConfigurationPage: View {
                     Toggle("启用 CC", isOn: $addCCEnabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
+                        .tint(Theme.accentProminent)
                         .controlSize(.small)
                         .disabled(resolving)
                 }
                 if addCCEnabled {
                     HStack(spacing: 12) {
-                        sheetStrikeField("最低行权价", placeholder: "自动", text: $addCCMinStrike, required: false)
+                        sheetStrikeField("最低行权价", placeholder: "必填", text: $addCCMinStrike, required: true)
                         sheetStrikeField("最高行权价", placeholder: "自动", text: $addCCMaxStrike, required: false)
                     }
                 }
@@ -289,6 +294,7 @@ struct ConfigurationPage: View {
                     submitAddStock()
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Theme.accentProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(resolving || symbol.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -307,9 +313,10 @@ struct ConfigurationPage: View {
                     Text("*").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
                 }
             }
-            HStack(spacing: 6) {
+            TahoeInputContainer(height: 34) {
                 TextField(placeholder, text: text)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
                     .disabled(resolving)
@@ -418,6 +425,10 @@ private struct UniversalFilterCard: View {
                     )
                 }
                 .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    Rectangle().fill(Theme.subtle)
+                }
             }
         }
     }
@@ -441,22 +452,20 @@ private struct UniversalFilterCard: View {
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
             Spacer(minLength: 10)
-            HStack(spacing: 6) {
+            TahoeInputContainer(height: 32) {
                 TextField(meta.title, value: value, format: .number)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
-                    .frame(width: 96)
                     .accessibilityLabel("通用 \(meta.title)")
                 if !meta.unit.isEmpty {
                     Text(meta.unit)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
-                        .frame(width: 28, alignment: .leading)
-                } else {
-                    Color.clear.frame(width: 28, height: 1)
                 }
             }
+            .frame(width: 116)
         }
         .frame(maxWidth: .infinity)
     }
@@ -484,16 +493,35 @@ private struct UniversalFilterCard: View {
     }
 }
 
+private enum ConfigTableLayout {
+    static let spacing: CGFloat = 20
+    static let symbolWidth: CGFloat = 132
+    static let enabledWidth: CGFloat = 64
+    static let inputWidth: CGFloat = 98
+    static let actionWidth: CGFloat = 82
+}
+
 private struct ConfigurationHeader: View {
     var body: some View {
-        HStack(spacing: 16) {
-            Text("标的").frame(width: 190, alignment: .leading)
-            Text("启用").frame(width: 48)
-            ForEach(["最低行权价", "最高行权价", "最短 DTE", "最长 DTE"], id: \.self) { Text($0).frame(maxWidth: .infinity, alignment: .leading) }
-            Text("").frame(width: 100)
-        }.font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-            .padding(.horizontal, Theme.inset).padding(.vertical, 10).background(Theme.subtle)
-        Divider()
+        VStack(spacing: 0) {
+            HStack(spacing: ConfigTableLayout.spacing) {
+                Text("标的").frame(width: ConfigTableLayout.symbolWidth, alignment: .leading)
+                Text("启用").frame(width: ConfigTableLayout.enabledWidth, alignment: .leading)
+                ForEach(["最低行权价", "最高行权价", "最短 DTE", "最长 DTE"], id: \.self) {
+                    Text($0).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Color.clear.frame(width: ConfigTableLayout.actionWidth, height: 1)
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, Theme.inset)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                Rectangle().fill(Theme.subtle)
+            }
+            Divider()
+        }
     }
 }
 
@@ -510,18 +538,19 @@ private struct ConfigurationRow: View {
     var body: some View {
         let count = settings.overrideCount
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 16) {
+            HStack(spacing: ConfigTableLayout.spacing) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(code).fontWeight(.semibold)
                     if let name, !name.isEmpty {
                         Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(name)
                     }
-                }.frame(width: 190, alignment: .leading)
+                }.frame(width: ConfigTableLayout.symbolWidth, alignment: .leading)
                 Toggle("启用 \(code) \(strategy.rawValue)", isOn: $settings.enabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
+                    .tint(Theme.accentProminent)
                     .controlSize(.small)
-                    .frame(width: 48)
+                    .frame(width: ConfigTableLayout.enabledWidth, alignment: .leading)
                 parameter("最低行权价", text: $settings.minStrike)
                 parameter("最高行权价", text: $settings.maxStrike)
                 parameter("最短 DTE", text: $settings.minDTE)
@@ -535,7 +564,7 @@ private struct ConfigurationRow: View {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
                     }
-                    .frame(width: 100, alignment: .trailing)
+                    .frame(width: ConfigTableLayout.actionWidth, alignment: .trailing)
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(count > 0 ? Theme.accent : .secondary)
@@ -587,7 +616,9 @@ private struct ConfigurationRow: View {
                 .padding(.horizontal, Theme.inset)
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.subtle)
+                .background {
+                    Rectangle().fill(Theme.subtle)
+                }
             }
 
             if let message = settings.validationMessage(for: strategy) {
@@ -608,15 +639,14 @@ private struct ConfigurationRow: View {
                 Text(meta.title).font(.system(size: 12)).foregroundStyle(.secondary)
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
-            TextField("跟随 \(formatDecimal(defaults.maxAbsoluteDelta))", text: $settings.maxAbsoluteDelta)
-                .textFieldStyle(.roundedBorder)
-                .monospacedDigit()
-                .multilineTextAlignment(.trailing)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(isOverridden ? Theme.accent : .clear, lineWidth: 1)
-                )
-                .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
+            TahoeInputContainer(highlighted: isOverridden, height: 32) {
+                TextField("跟随 \(formatDecimal(defaults.maxAbsoluteDelta))", text: $settings.maxAbsoluteDelta)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: isOverridden ? .medium : .regular))
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
+            }
         }
     }
 
@@ -645,15 +675,12 @@ private struct ConfigurationRow: View {
                 Text(meta.title).font(.system(size: 12)).foregroundStyle(.secondary)
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
-            HStack(spacing: 6) {
+            TahoeInputContainer(highlighted: current != nil, height: 32) {
                 TextField("跟随 \(formatDecimal(fallback))", text: textBinding)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: current != nil ? .medium : .regular))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(current != nil ? Theme.accent : .clear, lineWidth: 1)
-                    )
                     .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
                 if !meta.unit.isEmpty {
                     Text(meta.unit).font(.system(size: 11.5)).foregroundStyle(.secondary)
@@ -687,15 +714,12 @@ private struct ConfigurationRow: View {
                 Text(meta.title).font(.system(size: 12)).foregroundStyle(.secondary)
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
-            HStack(spacing: 6) {
+            TahoeInputContainer(highlighted: current != nil, height: 32) {
                 TextField("跟随 \(formatDecimal(fallback * 100))", text: textBinding)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: current != nil ? .medium : .regular))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(current != nil ? Theme.accent : .clear, lineWidth: 1)
-                    )
                     .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
                 Text("%").font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
@@ -703,18 +727,20 @@ private struct ConfigurationRow: View {
     }
 
     private func parameter(_ label: String, text: Binding<String>) -> some View {
-        HStack(spacing: 6) {
+        TahoeInputContainer(height: 32) {
             RoundedInput(
                 placeholder: label == "最短 DTE" ? "\(market.defaultMinDTE)" : label == "最长 DTE" ? "\(market.defaultMaxDTE)" : "自动",
                 text: text,
-                label: "\(code) \(strategy.rawValue) \(label)"
+                label: "\(code) \(strategy.rawValue) \(label)",
+                borderless: true
             )
-            .frame(width: 80, height: 30)
+            .frame(height: 20)
             Text(label.contains("DTE") ? "天" : market.currency)
-                .font(.system(size: 12))
+                .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         }
+        .frame(width: ConfigTableLayout.inputWidth)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

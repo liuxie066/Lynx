@@ -198,3 +198,123 @@ import Testing
     #expect(detected?.bundleIdentifier == "cn.futu.FutuOpenDGUI")
     #expect(detected?.path == app.path)
 }
+
+@Test func accountCoverageCSPMatchesOMCashShortPutAndCrossCurrencyFXRules() {
+    // Native USD cash 25,000 minus 10,000 existing short put collateral = 15,000 free USD.
+    let cash = AccountCashSnapshot(
+        cashByCurrency: ["USD": 25_000, "HKD": 78_000],
+        shortPutSecuredByCurrency: ["USD": 10_000, "HKD": 0]
+    )
+    let snapshot = AccountCoverageSnapshot(
+        market: .us,
+        accountLabel: "美股/港股 · 保证金账户 (***1234)",
+        cash: cash,
+        stockPositions: [:],
+        observedAt: Date()
+    )
+    let fullFX: [Market: Double] = [.us: 7.2, .hk: 0.92]
+
+    // Required 15,000 USD (strike 150 * 100) -> covered purely by native USD free cash.
+    let nativeOK = AccountCoverageEngine.evaluateCSP(strike: 150, multiplier: 100, market: .us, snapshot: snapshot, fxToCNY: fullFX)
+    #expect(nativeOK.accepted && nativeOK.maxNewContracts == 1)
+
+    // Required 22,000 USD -> native 15,000 + cross-currency HKD 78,000 * (0.92/7.2) ≈ 9,966.67 -> total ~24,966.67 >= 22,000 -> covered!
+    let crossOK = AccountCoverageEngine.evaluateCSP(strike: 220, multiplier: 100, market: .us, snapshot: snapshot, fxToCNY: fullFX)
+    #expect(crossOK.accepted && crossOK.maxNewContracts == 1)
+
+    // Required 30,000 USD -> exceeds combined free cash -> rejected with clear reason.
+    let tooHigh = AccountCoverageEngine.evaluateCSP(strike: 300, multiplier: 100, market: .us, snapshot: snapshot, fxToCNY: fullFX)
+    #expect(!tooHigh.accepted && tooHigh.maxNewContracts == 0)
+    #expect(tooHigh.reason.contains("可用现金不足"))
+
+    // Missing FX rate for cross-currency -> fail closed when native cash alone is insufficient.
+    let missingHKFX: [Market: Double] = [.us: 7.2]
+    let crossMissingFX = AccountCoverageEngine.evaluateCSP(strike: 220, multiplier: 100, market: .us, snapshot: snapshot, fxToCNY: missingHKFX)
+    #expect(!crossMissingFX.accepted)
+    #expect(crossMissingFX.reason.contains("缺少有效汇率"))
+
+    // Unavailable account snapshot -> fail closed.
+    let unavailable = AccountCoverageSnapshot(market: .us, accountLabel: "", unavailableReason: "未登录实盘账户")
+    let failClosed = AccountCoverageEngine.evaluateCSP(strike: 10, multiplier: 100, market: .us, snapshot: unavailable, fxToCNY: fullFX)
+    #expect(!failClosed.accepted)
+    #expect(failClosed.reason.contains("未登录实盘账户"))
+}
+
+@Test func accountCoverageCCMatchesOMEligibleSharesMinusShortCallRules() {
+    let snapshot = AccountCoverageSnapshot(
+        market: .hk,
+        accountLabel: "港股 · 现金账户 (***5678)",
+        cash: AccountCashSnapshot(),
+        stockPositions: [
+            "HK.00700": AccountStockPosition(stockID: "HK.00700", sharesTotal: 300, sharesCanSell: 200, shortCallLockedShares: 100),
+            "HK.03690": AccountStockPosition(stockID: "HK.03690", sharesTotal: 500, sharesCanSell: nil, shortCallLockedShares: 0),
+            "HK.09992": AccountStockPosition(stockID: "HK.09992", sharesTotal: 200, sharesCanSell: 200, shortCallLockedShares: 300)
+        ],
+        observedAt: Date()
+    )
+
+    // 00700: eligible = min(300, 200) = 200; minus 100 locked = 100 available -> covers 1 lot of 100, rejects 200.
+    let ccOK = AccountCoverageEngine.evaluateCC(stockID: "HK.00700", multiplier: 100, snapshot: snapshot)
+    #expect(ccOK.accepted && ccOK.maxNewContracts == 1)
+    #expect(!AccountCoverageEngine.evaluateCC(stockID: "HK.00700", multiplier: 200, snapshot: snapshot).accepted)
+
+    // 03690: missing canSellQty -> fail closed.
+    #expect(!AccountCoverageEngine.evaluateCC(stockID: "HK.03690", multiplier: 100, snapshot: snapshot).accepted)
+
+    // 09992: shortCallLockedShares > eligible -> fail closed.
+    #expect(!AccountCoverageEngine.evaluateCC(stockID: "HK.09992", multiplier: 100, snapshot: snapshot).accepted)
+
+    // Unheld stock -> rejected.
+    #expect(!AccountCoverageEngine.evaluateCC(stockID: "HK.00883", multiplier: 1000, snapshot: snapshot).accepted)
+}
+
+@Test func realAccountListExcludesSimulateAndMasksAccountIDs() throws {
+    let payload = """
+    {
+      "accList": [
+        {"trdEnv": 0, "accID": "111122223333", "trdMarketAuthList": [1, 2], "accType": 2, "accStatus": 0},
+        {"trdEnv": 1, "accID": "998877665544", "trdMarketAuthList": [1, 2], "accType": 2, "accStatus": 0, "securityFirm": 1, "uniCardNum": "1001888877771234"},
+        {"trdEnv": 1, "accID": 12345678, "trdMarketAuthList": [2], "accType": 1, "accStatus": 0, "securityFirm": 2},
+        {"trdEnv": 1, "accID": "555566667777", "trdMarketAuthList": [1, 2], "accType": 2, "accStatus": 1, "securityFirm": 1}
+      ]
+    }
+    """
+    let reply = try JSONDecoder().decode(TrdGetAccListReply.self, from: Data(payload.utf8))
+    let accounts = OpenDClient.extractRealAccounts(from: reply, assetsByAccID: [998877665544: false, 12345678: true])
+    // Excludes simulate (trdEnv == 0) AND disabled (accStatus == 1); sorts funded account first.
+    #expect(accounts.count == 2)
+    #expect(accounts[0].accID == 12345678)
+    #expect(accounts[0].markets == [.us])
+    #expect(accounts[0].hasAssets == true)
+    #expect(accounts[0].maskedLabel.contains("富途美国"))
+    #expect(accounts[0].maskedLabel.contains("***5678"))
+    #expect(accounts[0].maskedLabel.contains("有资产"))
+
+    #expect(accounts[1].accID == 998877665544)
+    #expect(accounts[1].markets == [.us, .hk])
+    #expect(accounts[1].hasAssets == false)
+    #expect(accounts[1].maskedLabel.contains("富途香港"))
+    #expect(accounts[1].maskedLabel.contains("***1234"))
+    #expect(!accounts[1].maskedLabel.contains("10018888"))
+    #expect(accounts[1].maskedLabel.contains("无资产"))
+}
+
+@Test func checkAccountCoverageDefaultsOffAndRoundTrips() throws {
+    let defaultConfig = FutuOpenDPluginConfig()
+    #expect(defaultConfig.checkAccountCoverage == false)
+    #expect(defaultConfig.coverageAccountID == nil)
+
+    // Legacy JSON without checkAccountCoverage must decode with default false.
+    let legacyJSON = #"{"enabled":true,"port":11111}"#
+    let decodedLegacy = try JSONDecoder().decode(FutuOpenDPluginConfig.self, from: Data(legacyJSON.utf8))
+    #expect(decodedLegacy.checkAccountCoverage == false)
+    #expect(decodedLegacy.coverageAccountID == nil)
+
+    var enabled = FutuOpenDPluginConfig()
+    enabled.checkAccountCoverage = true
+    enabled.coverageAccountID = "998877665544"
+    let encoded = try JSONEncoder().encode(enabled)
+    let roundTripped = try JSONDecoder().decode(FutuOpenDPluginConfig.self, from: encoded)
+    #expect(roundTripped.checkAccountCoverage == true)
+    #expect(roundTripped.coverageAccountID == "998877665544")
+}

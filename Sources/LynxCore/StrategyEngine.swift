@@ -198,6 +198,200 @@ public struct Evaluation: Sendable {
     public let incomplete: Bool
 }
 
+public struct AccountCashSnapshot: Codable, Equatable, Sendable {
+    public var cashByCurrency: [String: Double]
+    public var shortPutSecuredByCurrency: [String: Double]
+    public init(cashByCurrency: [String: Double] = [:], shortPutSecuredByCurrency: [String: Double] = [:]) {
+        self.cashByCurrency = cashByCurrency
+        self.shortPutSecuredByCurrency = shortPutSecuredByCurrency
+    }
+}
+
+public struct AccountStockPosition: Codable, Equatable, Sendable {
+    public var stockID: String
+    public var sharesTotal: Int
+    public var sharesCanSell: Int?
+    public var shortCallLockedShares: Int
+    public init(stockID: String, sharesTotal: Int, sharesCanSell: Int?, shortCallLockedShares: Int = 0) {
+        self.stockID = stockID
+        self.sharesTotal = sharesTotal
+        self.sharesCanSell = sharesCanSell
+        self.shortCallLockedShares = shortCallLockedShares
+    }
+}
+
+public struct AccountCoverageSnapshot: Codable, Equatable, Sendable {
+    public var market: Market
+    public var accountLabel: String
+    public var cash: AccountCashSnapshot
+    public var stockPositions: [String: AccountStockPosition]
+    public var observedAt: Date
+    public var unavailableReason: String?
+    public init(
+        market: Market,
+        accountLabel: String,
+        cash: AccountCashSnapshot = AccountCashSnapshot(),
+        stockPositions: [String: AccountStockPosition] = [:],
+        observedAt: Date = Date(),
+        unavailableReason: String? = nil
+    ) {
+        self.market = market
+        self.accountLabel = accountLabel
+        self.cash = cash
+        self.stockPositions = stockPositions
+        self.observedAt = observedAt
+        self.unavailableReason = unavailableReason
+    }
+}
+
+public struct CoverageEvaluation: Equatable, Sendable {
+    public let accepted: Bool
+    public let reason: String
+    public let maxNewContracts: Int
+    public init(accepted: Bool, reason: String, maxNewContracts: Int) {
+        self.accepted = accepted
+        self.reason = reason
+        self.maxNewContracts = maxNewContracts
+    }
+}
+
+// OM-aligned account cash (CSP) & underlying share (CC) coverage gate.
+public enum AccountCoverageEngine {
+    private static func normalizeCurrency(_ raw: String) -> String {
+        let upper = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return (upper == "RMB" || upper == "CNH") ? "CNY" : upper
+    }
+
+    private static func cnyRate(for currency: String, fxToCNY: [Market: Double]) -> Double? {
+        switch normalizeCurrency(currency) {
+        case "CNY": return 1.0
+        case "USD":
+            guard let r = fxToCNY[.us], r.isFinite, r > 0 else { return nil }
+            return r
+        case "HKD":
+            guard let r = fxToCNY[.hk], r.isFinite, r > 0 else { return nil }
+            return r
+        default: return nil
+        }
+    }
+
+    public static func evaluateCSP(
+        strike: Double,
+        multiplier: Int,
+        market: Market,
+        snapshot: AccountCoverageSnapshot?,
+        fxToCNY: [Market: Double]
+    ) -> CoverageEvaluation {
+        guard strike.isFinite, strike > 0, multiplier > 0 else {
+            return CoverageEvaluation(accepted: false, reason: "担保现金参数无效，无法校验资金覆盖", maxNewContracts: 0)
+        }
+        guard let snapshot else {
+            return CoverageEvaluation(accepted: false, reason: "账户资金数据不可用，无法校验 CSP 资金覆盖", maxNewContracts: 0)
+        }
+        if let reason = snapshot.unavailableReason, !reason.isEmpty {
+            return CoverageEvaluation(accepted: false, reason: "账户资金数据不可用：\(reason)", maxNewContracts: 0)
+        }
+        let native = normalizeCurrency(market.currency)
+        var cash: [String: Double] = [:]
+        for (rawCcy, amount) in snapshot.cash.cashByCurrency {
+            guard amount.isFinite else {
+                return CoverageEvaluation(accepted: false, reason: "账户分币种现金数据无效", maxNewContracts: 0)
+            }
+            let ccy = normalizeCurrency(rawCcy)
+            if !ccy.isEmpty { cash[ccy, default: 0] += amount }
+        }
+        guard !cash.isEmpty else {
+            return CoverageEvaluation(accepted: false, reason: "账户分币种现金缺失，无法校验 CSP 资金覆盖", maxNewContracts: 0)
+        }
+        var secured: [String: Double] = [:]
+        for (rawCcy, amount) in snapshot.cash.shortPutSecuredByCurrency {
+            guard amount.isFinite, amount >= 0 else {
+                return CoverageEvaluation(accepted: false, reason: "已有卖出看跌占用现金数据无效", maxNewContracts: 0)
+            }
+            let ccy = normalizeCurrency(rawCcy)
+            if !ccy.isEmpty { secured[ccy, default: 0] += amount }
+        }
+
+        let required = strike * Double(multiplier)
+        var totalNative = (cash[native] ?? 0) - (secured[native] ?? 0)
+        var usableComponents = (cash[native] != nil || secured[native] != nil) ? 1 : 0
+        var skippedPositive: [String] = []
+        let nativeToCNY = cnyRate(for: native, fxToCNY: fxToCNY)
+
+        for currency in Set(cash.keys).union(secured.keys).sorted() where currency != native {
+            let net = (cash[currency] ?? 0) - (secured[currency] ?? 0)
+            if net == 0 { continue }
+            guard let fromCNY = cnyRate(for: currency, fxToCNY: fxToCNY), let toCNY = nativeToCNY, toCNY > 0 else {
+                if net < 0 {
+                    return CoverageEvaluation(accepted: false, reason: "跨币种已占用现金（\(currency)）缺少有效汇率，无法确认可用现金", maxNewContracts: 0)
+                }
+                skippedPositive.append(currency)
+                continue
+            }
+            let converted = net * (fromCNY / toCNY)
+            usableComponents += 1
+            totalNative += converted
+        }
+
+        if usableComponents == 0 {
+            let missing = skippedPositive.isEmpty ? "" : "（缺少 \(skippedPositive.joined(separator: "/")) 汇率）"
+            return CoverageEvaluation(accepted: false, reason: "账户可用现金无法折算为 \(native)\(missing)", maxNewContracts: 0)
+        }
+        if !skippedPositive.isEmpty && totalNative < required {
+            return CoverageEvaluation(accepted: false, reason: "\(native) 现金不足且外币（\(skippedPositive.joined(separator: "/"))）缺少有效汇率", maxNewContracts: 0)
+        }
+        let freeNative = max(0, totalNative)
+        if freeNative >= required {
+            let contracts = Int(floor(freeNative / required))
+            return CoverageEvaluation(accepted: true, reason: "资金可覆盖 \(contracts) 手", maxNewContracts: contracts)
+        }
+        let reqText = required.formatted(.number.precision(.fractionLength(0...2)))
+        let freeText = freeNative.formatted(.number.precision(.fractionLength(0...2)))
+        return CoverageEvaluation(
+            accepted: false,
+            reason: "账户可用现金不足覆盖 1 手 CSP（需 \(native) \(reqText)，扣除已有 Short Put 后可用 \(native) \(freeText)）",
+            maxNewContracts: 0
+        )
+    }
+
+    public static func evaluateCC(
+        stockID: String,
+        multiplier: Int,
+        snapshot: AccountCoverageSnapshot?
+    ) -> CoverageEvaluation {
+        guard multiplier > 0 else {
+            return CoverageEvaluation(accepted: false, reason: "合约乘数无效，无法校验持仓覆盖", maxNewContracts: 0)
+        }
+        guard let snapshot else {
+            return CoverageEvaluation(accepted: false, reason: "账户持仓数据不可用，无法校验 CC 持仓覆盖", maxNewContracts: 0)
+        }
+        if let reason = snapshot.unavailableReason, !reason.isEmpty {
+            return CoverageEvaluation(accepted: false, reason: "账户持仓数据不可用：\(reason)", maxNewContracts: 0)
+        }
+        guard let pos = snapshot.stockPositions[stockID], pos.sharesTotal > 0 else {
+            return CoverageEvaluation(accepted: false, reason: "未持有该标的正股，无法覆盖 CC", maxNewContracts: 0)
+        }
+        guard let canSell = pos.sharesCanSell, canSell >= 0 else {
+            return CoverageEvaluation(accepted: false, reason: "正股可卖股数缺失，无法确认 CC 持仓覆盖", maxNewContracts: 0)
+        }
+        let eligible = min(pos.sharesTotal, canSell)
+        let locked = max(0, pos.shortCallLockedShares)
+        if locked > eligible {
+            return CoverageEvaluation(accepted: false, reason: "已有 Short Call 占用股数（\(locked)）超过可用正股（\(eligible)）", maxNewContracts: 0)
+        }
+        let available = eligible - locked
+        let contracts = available / multiplier
+        if contracts >= 1 {
+            return CoverageEvaluation(accepted: true, reason: "正股可覆盖 \(contracts) 手", maxNewContracts: contracts)
+        }
+        return CoverageEvaluation(
+            accepted: false,
+            reason: "正股可用持仓不足覆盖 1 手 CC（需 \(multiplier) 股，扣除已有 Short Call 后剩余 \(available) 股）",
+            maxNewContracts: 0
+        )
+    }
+}
+
 public enum StrategyEngine {
     public static let feeVersion = "futu_option_sell_fee.v1"
     public static func rounded(_ value: Double, digits: Int = 6) -> Double {

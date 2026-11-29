@@ -6,31 +6,89 @@ import LynxCore
 
 struct OptionsPage: View {
     @EnvironmentObject private var store: AppStore
+
+    private var statusInfo: (label: String, color: Color, background: Color) {
+        let record = store.record(store.market)
+        if store.preview { return ("离线预览", .secondary, Theme.subtle) }
+        if store.refreshing { return (store.progress.isEmpty ? "刷新中" : store.progress, Theme.selectionInk, Theme.selection) }
+        if !store.futuPluginEnabled { return ("插件已停用", .secondary, Theme.subtle) }
+        if store.connectionFault != nil || record.message.contains("失败") || record.message.contains("异常") || record.message.contains("无法") {
+            return ("连接异常", Theme.error, Theme.errorBackground)
+        }
+        if record.message.contains("休市") {
+            return ("休市", Theme.warning, Theme.warningBackground)
+        }
+        if record.result != nil || store.lastHandshake != nil {
+            return ("开市", Theme.success, Theme.successBackground)
+        }
+        return ("等待行情", .secondary, Theme.subtle)
+    }
+
+    private var cadenceText: String {
+        let minutes = store.preferences.refreshMinutes
+        if minutes <= 0 { return "手动刷新" }
+        if minutes == 60 { return "每 1 小时刷新" }
+        return "每 \(minutes) 分钟刷新"
+    }
+
     var body: some View {
         let record = store.record(store.market)
+        let badge = statusInfo
         HStack(spacing: 16) {
             MarketPicker()
             Spacer(minLength: 16)
-            VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 12) {
                 HStack(spacing: 6) {
-                    if store.refreshing { ProgressView().controlSize(.small) }
-                    Text(store.refreshing ? store.progress : record.message)
-                        .font(.callout).lineLimit(2)
+                    if store.refreshing {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Circle().fill(badge.color).frame(width: 6, height: 6)
+                    }
+                    Text(badge.label)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(badge.color)
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4.5)
+                .background(badge.background, in: Capsule())
+                .help(store.refreshing ? store.progress : record.message)
+
                 if let result = record.result {
-                    Label("\(result.completedAt.formatted(date: .abbreviated, time: .standard)) · \(record.stale ? "历史参考 / 不完整" : "已更新")",
-                          systemImage: record.stale ? "clock.badge.exclamationmark" : "clock")
-                        .font(.caption).foregroundStyle(record.stale ? Theme.warning : .secondary)
+                    Text("上次成功 \(result.completedAt.formatted(date: .omitted, time: .shortened))\(record.stale ? " · 历史参考" : "")")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(record.stale ? Theme.warning : .secondary)
+                        .monospacedDigit()
+                } else if !record.message.isEmpty && !store.refreshing {
+                    Text(record.message)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-            }.foregroundStyle(.secondary)
+
+                Text(cadenceText)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            }
+
             Button { store.refresh() } label: {
                 Label(store.refreshing ? "刷新中…" : "立即刷新", systemImage: "arrow.clockwise")
-                    .frame(minWidth: 65)
-            }.buttonStyle(.bordered).controlSize(.large).disabled(store.refreshing || store.preview).help("刷新两个市场的行情（⌘R）")
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(.horizontal, 4)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(store.refreshing || store.preview)
+            .help("刷新两个市场的行情（⌘R）")
         }
         ForEach(Strategy.allCases) { strategy in OptionsCard(strategy: strategy) }
-        Text("手续费为估算，以实际账户收费为准。仅做一手期权行情分析，不验证真实账户资金或持仓。")
-            .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(
+            store.checkAccountCoverage
+                ? "手续费为估算，以实际账户收费为准。已开启实盘资金与持仓覆盖校验（只读查询，自动扣除已有空头期权占用）。"
+                : "手续费为估算，以实际账户收费为准。仅做一手期权行情分析，不验证真实账户资金或持仓。"
+        )
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -150,9 +208,10 @@ struct OptionsCard: View {
                                 Text("推荐 \(rank)")
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(Theme.selectionInk)
-                                    .padding(.horizontal, 6)
+                                    .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
                                     .background(Theme.selection, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Theme.selectionBorder, lineWidth: 1))
                                     .accessibilityLabel("推荐第 \(rank) 位")
                             }
                         }
@@ -204,7 +263,7 @@ struct OptionsCard: View {
                 }
                 }
             }.width(28)
-        }.tableStyle(.bordered).alternatingRowBackgrounds(.disabled)
+        }.tableStyle(.inset).alternatingRowBackgrounds(.disabled)
             .scrollContentBackground(.hidden).background(Theme.panel)
             .font(.system(size: 13)).frame(height: OptionPresentation.tableHeight(rowCount: rows.count))
             .accessibilityLabel("\(store.market.title) \(strategy.rawValue) 合约")
@@ -260,6 +319,14 @@ private struct NativeOptionRowAppearance: NSViewRepresentable {
                     if row?.backgroundColor != color { row?.backgroundColor = color }
                     let spacing = NSSize(width: 16, height: 0)
                     if table.intercellSpacing != spacing { table.intercellSpacing = spacing }
+                    if table.gridStyleMask != .solidHorizontalGridLineMask {
+                        table.gridStyleMask = .solidHorizontalGridLineMask
+                    }
+                    table.gridColor = NSColor(Theme.divider)
+                    if let scrollView = table.enclosingScrollView {
+                        if scrollView.borderType != .noBorder { scrollView.borderType = .noBorder }
+                        if scrollView.drawsBackground { scrollView.drawsBackground = false }
+                    }
                     for (index, column) in table.tableColumns.enumerated() {
                         if !(column.headerCell is ReferenceHeaderCell) {
                             column.headerCell = ReferenceHeaderCell(textCell: column.title)
