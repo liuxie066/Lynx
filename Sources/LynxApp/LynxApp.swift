@@ -429,28 +429,29 @@ struct RootView: View {
                                 navigationButton(item)
                             }
                         }
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 6)
                         .padding(.top, 6)
 
                         Spacer()
 
-                        VStack(spacing: 2) {
-                            navigationButton(.settings)
-                        }
-                        .padding(.horizontal, 10)
-
                         Rectangle()
                             .fill(Theme.divider)
                             .frame(height: 1)
-                            .padding(.horizontal, 14)
-                            .padding(.top, 10)
-                            .padding(.bottom, 10)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 8)
 
-                        HStack(alignment: .center, spacing: 8) {
+                        VStack(spacing: 2) {
+                            navigationButton(.settings)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 6)
+
+                        HStack(alignment: .center, spacing: 10) {
                             Circle()
                                 .fill(sidebarStatusColor)
                                 .frame(width: 6.5, height: 6.5)
                                 .shadow(color: sidebarStatusColor.opacity(0.35), radius: 2, x: 0, y: 0)
+                                .frame(width: 18, alignment: .center)
                                 .accessibilityHidden(true)
                             Text(sidebarStatusText)
                                 .font(.system(size: 12))
@@ -458,8 +459,8 @@ struct RootView: View {
                                 .lineLimit(2)
                         }
                         .help(sidebarStatusText)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 16)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 14)
                     }
                     .frame(width: 224)
                     .frame(maxHeight: .infinity)
@@ -571,13 +572,13 @@ struct RootView: View {
                 Image(systemName: page.symbol)
                     .font(.system(size: 14, weight: .regular))
                     .foregroundStyle(controlActiveState == .inactive ? .secondary : Theme.accent)
-                    .frame(width: 20)
+                    .frame(width: 18, alignment: .center)
                 Text(page.rawValue)
                     .font(.system(size: 13.5, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(Theme.ink)
                 Spacer()
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 6)
             .frame(height: 34)
             .background(
                 isSelected
