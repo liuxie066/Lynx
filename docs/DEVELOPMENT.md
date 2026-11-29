@@ -6,7 +6,7 @@ Lynx.xcodeproj 是原生 macOS App，共享 Lynx scheme；Package.swift 用于�
 
 | 位置 | 职责 |
 | --- | --- |
-| Sources/LynxApp | 四页 SwiftUI、AppStore、菜单栏、系统通知 / 登录项、Agent 业务入口和技能安装 |
+| Sources/LynxApp | 五页 SwiftUI（期权、配置、插件、AI 集成、设置）、AppStore、菜单栏、系统通知 / 登录项、Agent 业务入口和技能安装 |
 | Sources/LynxCore | 配置、数据证据、策略 / 费用 / 排序、OpenD 只读适配、汇率、Unix socket 传输 |
 | Sources/OpenDProbe | 显式运行的只读连接 / 样本 / 扫描验证 |
 | macOS/Assets.xcassets | AppIcon 与透明品牌标记 |
@@ -61,7 +61,7 @@ Lynx.app/Contents/MacOS/Lynx --agent '{"command":"strategy.set","arguments":{"ma
 
 传输使用当前用户私有目录中的 Unix socket，校验对端用户，带独占入口锁；没有 TCP / HTTP 监听。CLI 与界面共享 AppStore，不直接改 JSON。结果含 ok、实际数据或错误；失败返回非零，写入错误同时返回实际配置。写入超时是结果未知，应先读状态，不盲目重复写。
 
-能力：list、status、recommendations、explain、watch.add、watch.remove、strategy.set、strategy.reset、settings.set、refresh。参数均为字符串，布尔值 true / false；市场 us / hk，方向 CSP / CC。具体参数由随 App 管理的 SKILL.md 说明。主动刷新返回任务启动 / 共用状态，不能当作扫描成功。
+能力：list、status、recommendations、explain、watch.add、watch.remove、strategy.set、strategy.reset、settings.set、refresh。参数均为字符串，布尔值 true / false；市场 us / hk，方向 CSP / CC；settings.set 支持 port、refreshMinutes、recommendationNotifications、connectionNotifications、launchAtLogin、appearance（light / dark / system）与 futuPluginEnabled。具体参数由随 App 管理的 SKILL.md 说明。主动刷新返回任务启动 / 共用状态，不能当作扫描成功。
 
 Codex 技能放在用户 .agents/skills/lynx，Claude Code 放在 .claude/skills/lynx。仅用户点击安装 / 更新后写入。卸载只删除带 Lynx 管理标记的技能文件，不覆盖其他技能或客户端配置；存在非托管同名目录时拒绝。技能记录 App 可执行路径，移动 App 后应更新。客户端检测只检查标准 CLI 路径，不检查账户或登录。
 
@@ -102,3 +102,12 @@ PresentationTests 覆盖 100 只股票 / 6,000 条候选的完整性、前三、
 随后按用户指定的高清设计图恢复左对齐页标题、侧栏品牌、文字策略标题、表格层级及四页尺寸。原生表格及数据准备方式保留，视口随 70 pt 行高调整为最多 526 pt。进一步修复子行连续底色、固定宽度圆角市场切换、表头对齐及按钮轮廓；配置和端口输入使用原生 NSTextField。最新构建、签名、差异检查及 32 项测试通过。
 
 本次原生预览已截图复核四页及浅深色展开子行；验证了市场切换、展开、实际键盘编辑后校验提示更新、Tab / Shift-Tab。新增测试覆盖输入绑定切换到其他标的后不写错股票。未请求新行情或保存预览设置。系统外观恢复为自动。本次没有重新执行完整 VoiceOver 审计；行底色和表头适配依赖 SwiftUI 当前采用 NSTableView 的层级，最低支持系统及长表格滚动复用仍需扩展实机验收。
+
+## 五页 Liquid Glass、插件管理与外观模式验证（2026-11-29）
+
+- 新增外观模式持久化与实时切换（`AppearanceMode`：`light` / `dark` / `system`，兼容无该字段的旧配置）以及券商插件配置（`BrokerPluginsConfiguration` / `FutuOpenDPluginConfig` 与 `port` 双向同步，停用插件时拦截刷新与解析并取消在途任务）。
+- 原生 SwiftUI 升级为五页（期权、配置、插件、AI 集成、设置）：悬浮毛玻璃侧栏、顶部边栏折叠按钮、无分割线标题区、16 pt 连续圆角卡片、期权 / 配置 / 插件三页统一方案 A 左对齐下沉展开层；插件页集中管理富途 / moomoo OpenD 连接且仅在异常时显示故障提示；设置页首项提供浅色 / 深色 / 跟随系统缩略图切换。
+- 自动化测试：35/35 项通过（含外观与插件向后兼容/校验、插件停用拦截、Agent `appearance` / `futuPluginEnabled` 读写及五页导航顺序测试）。
+- 原生构建：完整 Xcode Debug 构建成功，`codesign --verify --deep --strict` 通过，包内含 `Assets.car` 与 `AppIcon.icns`。
+- OpenD 10.11 只读验证：本机 11111 端口握手通过，美股 `AAPL` 与港股 `00700` 只读样本快照均正常返回；当日为周日休市，两市场 `--scan true` 均如实返回“休市 · 保留历史结果”（非交易时段完整开市港股扫描仍需在工作日开市时段验证）。
+- Agent 本地 Unix socket 独立目录实测：`list`、`status`、`settings.set`（切换 `appearance` 与 `futuPluginEnabled`）及状态回读全部通过，未触碰用户真实配置、通知权限、登录项或客户端技能目录。

@@ -13,6 +13,7 @@ import LynxCore
     @Published var storageError: String?
     @Published var historyError: String?
     @Published var connectionMessage = "尚未检查 OpenD"
+    @Published var connectionFault: String?
     @Published var checking = false
     @Published var lastHandshake: Date?
     @Published var portText = "11111"
@@ -72,14 +73,26 @@ import LynxCore
                     for key in records.keys {
                         records[key]?.stale = true
                         records[key]?.message = "历史结果 · 等待刷新"
-                        if saved.configuration.port != configuration.port || saved.configuration.stocks != configuration.stocks { records[key]?.invalidate() }
+                        if saved.configuration.port != configuration.port ||
+                           saved.configuration.effectivePlugins != configuration.effectivePlugins ||
+                           saved.configuration.stocks != configuration.stocks {
+                            records[key]?.invalidate()
+                        }
                     }
                 } catch { canSaveResults = false; historyError = "历史结果无法读取：\(error.localizedDescription)；已保留原文件" }
             }
         }
-        portText = String(configuration.port)
+        if let configuredPort = configuration.plugins?.futuOpenD.port, configuredPort > 0 {
+            configuration.port = configuredPort
+        }
+        portText = String(configuration.effectivePlugins.futuOpenD.port)
+        if !futuPluginEnabled {
+            connectionMessage = "富途 / moomoo 插件已停用"
+        }
     }
     var preferences: Preferences { configuration.preferences ?? Preferences() }
+    var futuPlugin: FutuOpenDPluginConfig { configuration.effectivePlugins.futuOpenD }
+    var futuPluginEnabled: Bool { futuPlugin.enabled }
     var stocks: [WatchStock] { configuration.stocks.filter { $0.market == market } }
     func record(_ market: Market) -> MarketRecord {
         var value = records[market.rawValue] ?? MarketRecord()
@@ -87,8 +100,19 @@ import LynxCore
         return value
     }
 
+    func applyAppearance(_ mode: AppearanceMode? = nil) {
+        let target = mode ?? preferences.appearance
+        guard let app = NSApp else { return }
+        switch target {
+        case .light: app.appearance = NSAppearance(named: .aqua)
+        case .dark: app.appearance = NSAppearance(named: .darkAqua)
+        case .system: app.appearance = nil
+        }
+    }
+
     func start() {
         guard !started, !preview else { return }; started = true
+        applyAppearance()
         launchAtLogin = SMAppService.mainApp.status == .enabled
         if Bundle.main.bundleIdentifier != nil {
             UNUserNotificationCenter.current().delegate = self
@@ -136,6 +160,7 @@ import LynxCore
         configuration.stocks.append(stock); invalidate(stock.market); save()
     }
     func resolveAndAdd(_ query: String, market: Market) async throws -> WatchStock {
+        guard futuPluginEnabled else { throw AnalysisError.message("富途 / moomoo 插件未启用，请先在插件页启用") }
         let stock = try await resolve(configuration.port, market, query)
         try Task.checkCancellation()
         try insertStock(stock)
@@ -159,9 +184,33 @@ import LynxCore
         records[market.rawValue, default: MarketRecord()].invalidate()
         refreshTask?.cancel()
     }
+    func setFutuPluginEnabled(_ enabled: Bool) {
+        var plugins = configuration.effectivePlugins
+        guard plugins.futuOpenD.enabled != enabled else { return }
+        plugins.futuOpenD.enabled = enabled
+        plugins.futuOpenD.port = configuration.port
+        configuration.plugins = plugins
+        connectionFault = nil
+        if !enabled {
+            refreshTask?.cancel()
+            checkTask?.cancel()
+            lastHandshake = nil
+            connectionMessage = "富途 / moomoo 插件已停用"
+        } else {
+            connectionMessage = "插件已启用，尚未检查 OpenD"
+        }
+        Market.allCases.forEach(invalidate)
+        save()
+    }
     func savePort() {
         guard let port = UInt16(portText), port > 0, configuration.port != port else { return }
-        configuration.port = port; lastHandshake = nil; connectionMessage = "端口已更改，尚未检查"
+        configuration.port = port
+        var plugins = configuration.effectivePlugins
+        plugins.futuOpenD.port = port
+        configuration.plugins = plugins
+        lastHandshake = nil
+        connectionFault = nil
+        connectionMessage = "端口已更改，尚未检查"
         cancelCheck(); Market.allCases.forEach(invalidate); save()
     }
     var validPort: Bool { UInt16(portText).map { $0 > 0 } ?? false }
@@ -180,7 +229,9 @@ import LynxCore
     func setPreferences(_ value: Preferences) {
         guard (try? value.validate()) != nil else { return }
         let old = preferences
-        configuration.preferences = value; save()
+        configuration.preferences = value
+        if old.appearance != value.appearance { applyAppearance(value.appearance) }
+        save()
         if (!old.recommendationNotifications && value.recommendationNotifications) || (!old.connectionNotifications && value.connectionNotifications) {
             requestNotifications()
         }
@@ -225,6 +276,10 @@ import LynxCore
     }
     func refresh(manual: Bool = true, now: Date = Date()) {
         guard !preview, !sleeping, !refreshing, !checking, canSave else { return }
+        guard futuPluginEnabled else {
+            if manual { progress = "富途 / moomoo 插件未启用，请在插件页启用" }
+            return
+        }
         let interval = preferences.refreshMinutes
         guard manual || interval > 0 else { return }
         let markets = Market.allCases.filter { market in
@@ -243,16 +298,22 @@ import LynxCore
                 do {
                     let outcome = try await scan(config.port, market, config.stocks.filter { $0.market == market })
                     try Task.checkCancellation()
-                    guard config.port == configuration.port, config.stocks == configuration.stocks else { break }
+                    guard config.port == configuration.port,
+                          config.effectivePlugins == configuration.effectivePlugins,
+                          config.stocks == configuration.stocks else { break }
                     switch outcome {
                     case .closed(let message):
                         records[market.rawValue, default: MarketRecord()].message = message
                         records[market.rawValue]?.stale = true
                         records[market.rawValue]?.faultNotified = false
+                        connectionFault = nil
                     case .result(let result):
                         let changed = records[market.rawValue, default: MarketRecord()].accept(result)
                         if let failure = result.connectionFailure { connectionFailed(failure, market: market) }
-                        else { records[market.rawValue]?.faultNotified = false }
+                        else {
+                            records[market.rawValue]?.faultNotified = false
+                            connectionFault = nil
+                        }
                         if preferences.recommendationNotifications {
                             for strategy in changed { notify("\(market.title) \(strategy.rawValue) 前三推荐已变化", market: market, page: .options) }
                         }
@@ -271,20 +332,32 @@ import LynxCore
     func connectionFailed(_ message: String, market: Market) {
         var value = record(market); value.stale = true; value.message = message
         if preferences.connectionNotifications && !value.faultNotified {
-            notify("\(market.title)行情连接异常", market: market, page: .settings); value.faultNotified = true
+            notify("\(market.title)行情连接异常", market: market, page: .plugins); value.faultNotified = true
         }
-        records[market.rawValue] = value; connectionMessage = message
+        records[market.rawValue] = value
+        connectionFault = message
+        connectionMessage = message
     }
     func checkConnection() {
         guard !checking, !refreshing, validPort, !preview else { return }
-        savePort(); let port = configuration.port; checking = true; connectionMessage = "正在检查本机 OpenD…"
+        guard futuPluginEnabled else {
+            connectionFault = nil
+            connectionMessage = "富途 / moomoo 插件已停用"
+            return
+        }
+        savePort(); let port = configuration.port; checking = true; connectionFault = nil; connectionMessage = "正在检查本机 OpenD…"
         checkTask = Task {
             defer { checking = false; checkTask = nil }
             do {
                 let report = try await OpenDClient(port: port).probe(timeout: .seconds(8)); try Task.checkCancellation()
-                lastHandshake = report.checkedAt; connectionMessage = "握手成功 · OpenD \(report.serverVersion)；刷新将检查行情权限"
+                lastHandshake = report.checkedAt
+                connectionFault = nil
+                connectionMessage = "握手成功 · OpenD \(report.serverVersion)；刷新将检查行情权限"
             } catch is CancellationError { connectionMessage = "检查已取消" }
-            catch { connectionMessage = error.localizedDescription }
+            catch {
+                connectionFault = error.localizedDescription
+                connectionMessage = error.localizedDescription
+            }
         }
     }
     func cancelCheck() { checkTask?.cancel() }

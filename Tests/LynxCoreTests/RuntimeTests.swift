@@ -127,3 +127,56 @@ actor ScanCounter {
     while store.refreshing { try await Task.sleep(for: .milliseconds(5)) }
     #expect(await count.count == 1)
 }
+
+@Test @MainActor func disabledFutuPluginBlocksScanAndAgentUpdatesAppearanceAndPlugin() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("configuration.json")
+    let store = AppStore(preview: false, configurationURL: url)
+    try store.addStock(code: "AAPL")
+    var setting = StrategySettings(); setting.enabled = true
+    store.settings(stockID: "us.AAPL", strategy: .cc).wrappedValue = setting
+
+    let count = ScanCounter()
+    store.scan = { _, _, _ in await count.step(); return .closed("closed") }
+    store.resolve = { _, market, code in try WatchStock(market: market, code: code) }
+
+    store.setFutuPluginEnabled(false)
+    #expect(!store.futuPluginEnabled)
+    store.refresh()
+    #expect(!store.refreshing)
+    #expect(await count.count == 0)
+    await #expect(throws: (any Error).self) { _ = try await store.resolveAndAdd("MSFT", market: .us) }
+
+    let reopened = AppStore(preview: false, configurationURL: url)
+    #expect(!reopened.futuPluginEnabled)
+
+    func call(_ command: String, _ args: [String: String] = [:]) async throws -> [String: Any] {
+        let result = await store.agentHandle(try JSONEncoder().encode(AgentRequest(command: command, arguments: args)))
+        return try #require(JSONSerialization.jsonObject(with: result) as? [String: Any])
+    }
+
+    let badAppearance = try await call("settings.set", ["appearance": "neon"])
+    #expect(badAppearance["ok"] as? Bool == false)
+    #expect(store.preferences.appearance == .system)
+
+    let okUpdate = try await call("settings.set", ["appearance": "dark", "futuPluginEnabled": "true", "port": "11112"])
+    #expect(okUpdate["ok"] as? Bool == true)
+    #expect(store.preferences.appearance == .dark)
+    #expect(store.futuPluginEnabled)
+    #expect(store.configuration.port == 11112)
+    #expect(store.configuration.effectivePlugins.futuOpenD.port == 11112)
+
+    let status = try await call("status")
+    let data = try #require(status["data"] as? [String: Any])
+    #expect(data["appearance"] as? String == "dark")
+    let plugins = try #require(data["plugins"] as? [String: Any])
+    let futu = try #require(plugins["futuOpenD"] as? [String: Any])
+    #expect(futu["enabled"] as? Bool == true)
+    #expect(futu["port"] as? Int == 11112)
+
+    let persisted = AppStore(preview: false, configurationURL: url)
+    #expect(persisted.preferences.appearance == .dark)
+    #expect(persisted.futuPluginEnabled)
+    #expect(persisted.configuration.port == 11112)
+}
