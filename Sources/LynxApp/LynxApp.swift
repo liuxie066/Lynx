@@ -89,7 +89,9 @@ enum Theme {
     static let selectionInk = adaptive(light: 0x0057BA, dark: 0x93C4FF)
     static let selection = adaptiveAlpha(light: (0x0067D9, 0.11), dark: (0x6AA9FF, 0.18))
     static let selectionBorder = adaptiveAlpha(light: (0x0067D9, 0.16), dark: (0x6AA9FF, 0.24))
-    static let inactiveSelection = adaptiveAlpha(light: (0x0F172A, 0.07), dark: (0xFFFFFF, 0.09))
+    static let sidebarSelection = adaptiveAlpha(light: (0x0F172A, 0.075), dark: (0xFFFFFF, 0.115))
+    static let sidebarDivider = adaptiveAlpha(light: (0x0F172A, 0.09), dark: (0x000000, 0.42))
+    static let inactiveSelection = adaptiveAlpha(light: (0x0F172A, 0.05), dark: (0xFFFFFF, 0.075))
     static let inset: CGFloat = 22
     static let gap: CGFloat = 22
     static let cardRadius: CGFloat = 16
@@ -271,7 +273,23 @@ enum MenuBarBrandIcon {
     }()
 }
 
-// Configures the native unified macOS titlebar so traffic lights align cleanly inside the floating sidebar header.
+// Native macOS behind-window sidebar vibrancy matching App Store / Finder.
+private struct SidebarVibrancyBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+    }
+}
+
+// Configures the native unified macOS titlebar so traffic lights align cleanly at the top-left of the sidebar.
 private struct WindowChromeConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> ChromeProbe { ChromeProbe() }
     func updateNSView(_ view: ChromeProbe, context: Context) { view.configureWindow() }
@@ -335,40 +353,51 @@ struct RootView: View {
         HStack(spacing: 0) {
             if sidebarVisible {
                 VStack(alignment: .leading, spacing: 0) {
-                    // Single unified top row aligned with the native macOS unified traffic lights (y ≈ 26pt from top).
-                    HStack(spacing: 6) {
-                        Image(colorScheme == .dark ? "BrandMarkDark" : "BrandMarkLight")
-                            .resizable().scaledToFit().frame(width: 20, height: 20).accessibilityHidden(true)
-                        Text("Lynx").font(.system(size: 14.5, weight: .semibold))
-                        Spacer(minLength: 6)
+                    // Clean titlebar strip: native traffic lights on the left, subtle collapse toggle on the right.
+                    HStack(spacing: 0) {
+                        Spacer()
                         Button {
                             withAnimation(.easeInOut(duration: 0.16)) { sidebarVisible.toggle() }
                         } label: {
                             Image(systemName: "sidebar.left")
-                                .font(.system(size: 14, weight: .regular))
+                                .font(.system(size: 13.5, weight: .regular))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 28, height: 28)
-                                .contentShape(Circle())
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                         .help("隐藏边栏")
                         .accessibilityLabel("隐藏边栏")
                     }
-                    .frame(height: 32)
-                    .padding(.leading, 76)
+                    .frame(height: 52)
                     .padding(.trailing, 10)
-                    .padding(.top, 1)
-                    .padding(.bottom, 18)
 
-                    VStack(spacing: 3) {
+                    // Brand row below traffic lights, matching App Store sidebar rhythm.
+                    HStack(spacing: 8) {
+                        Image(colorScheme == .dark ? "BrandMarkDark" : "BrandMarkLight")
+                            .resizable().scaledToFit().frame(width: 20, height: 20).accessibilityHidden(true)
+                        Text("Lynx")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 2)
+                    .padding(.bottom, 16)
+
+                    VStack(spacing: 2) {
                         ForEach(Page.primaryPages) { item in
                             navigationButton(item)
                         }
-                    }.padding(.horizontal, 10)
+                    }
+                    .padding(.horizontal, 10)
 
                     Spacer()
 
-                    navigationButton(.settings).padding(.horizontal, 10)
+                    VStack(spacing: 2) {
+                        navigationButton(.settings)
+                    }
+                    .padding(.horizontal, 10)
 
                     Rectangle()
                         .fill(Theme.divider)
@@ -381,7 +410,7 @@ struct RootView: View {
                         Circle()
                             .fill(sidebarStatusColor)
                             .frame(width: 6.5, height: 6.5)
-                            .shadow(color: sidebarStatusColor.opacity(0.35), radius: 2.5, x: 0, y: 0)
+                            .shadow(color: sidebarStatusColor.opacity(0.35), radius: 2, x: 0, y: 0)
                             .accessibilityHidden(true)
                         Text(sidebarStatusText)
                             .font(.system(size: 12))
@@ -390,27 +419,22 @@ struct RootView: View {
                     }
                     .help(sidebarStatusText)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 16)
                 }
-                .frame(width: 228)
+                .frame(width: 214)
+                .frame(maxHeight: .infinity)
                 .background {
-                    let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
                     if reduceTransparency {
-                        shape.fill(Theme.sidebar)
+                        Theme.sidebar
                     } else {
-                        shape.fill(.regularMaterial)
-                            .overlay(shape.fill(Theme.sidebar.opacity(colorScheme == .dark ? 0.52 : 0.72)))
+                        SidebarVibrancyBackground()
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(contrast == .increased ? Color.primary.opacity(0.6) : Theme.border, lineWidth: 1)
-                )
-                .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.34 : 0.07), radius: 16, x: 0, y: 5)
-                .padding(.top, 10)
-                .padding(.bottom, 12)
-                .padding(.leading, 12)
+                .overlay(alignment: .trailing) {
+                    Rectangle()
+                        .fill(contrast == .increased ? Color.primary.opacity(0.45) : Theme.sidebarDivider)
+                        .frame(width: 1)
+                }
                 .onMoveCommand { direction in
                     let pages = Page.allCases
                     let index = pages.firstIndex(of: store.page ?? .options) ?? 0
@@ -438,8 +462,8 @@ struct RootView: View {
                         .accessibilityLabel("显示边栏")
                     }
                     Text((store.page ?? .options).rawValue)
-                        .font(.system(size: 24, weight: .semibold))
-                        .tracking(-0.3)
+                        .font(.system(size: 26, weight: .bold))
+                        .tracking(-0.35)
                     Spacer()
                 }
                 .frame(height: 52)
@@ -476,8 +500,9 @@ struct RootView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CanvasBackground())
         }
-        .background(CanvasBackground().ignoresSafeArea())
         .background(WindowChromeConfigurator())
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(store.preferences.appearance.colorScheme)
@@ -498,24 +523,21 @@ struct RootView: View {
         return Button { store.page = page } label: {
             HStack(spacing: 10) {
                 Image(systemName: page.symbol)
-                    .font(.system(size: 14, weight: isSelected ? .medium : .regular))
-                    .frame(width: 18)
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundStyle(controlActiveState == .inactive ? .secondary : Theme.accent)
+                    .frame(width: 20)
                 Text(page.rawValue)
+                    .font(.system(size: 13.5, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(Theme.ink)
                 Spacer()
             }
-            .font(.system(size: 14, weight: isSelected ? .medium : .regular))
-            .foregroundStyle(isSelected && controlActiveState != .inactive ? Theme.selectionInk : Theme.ink)
-            .padding(.horizontal, 12)
-            .frame(height: 38)
+            .padding(.horizontal, 10)
+            .frame(height: 34)
             .background(
                 isSelected
-                    ? (controlActiveState == .inactive ? Theme.inactiveSelection : Theme.selection)
+                    ? (controlActiveState == .inactive ? Theme.inactiveSelection : Theme.sidebarSelection)
                     : .clear,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(isSelected && controlActiveState != .inactive ? Theme.selectionBorder : .clear, lineWidth: 1)
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
             .contentShape(Rectangle())
         }
