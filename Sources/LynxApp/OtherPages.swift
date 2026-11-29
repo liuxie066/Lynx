@@ -81,7 +81,7 @@ struct PluginsPage: View {
                         Image(systemName: futuExpanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.secondary)
-                            .frame(width: 26, height: 28)
+                            .frame(width: 16, height: 28, alignment: .trailing)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
@@ -95,15 +95,21 @@ struct PluginsPage: View {
                     Divider()
                     VStack(alignment: .leading, spacing: 0) {
                         openDInstallSection
-                        Divider().padding(.vertical, 18)
+                            .padding(.horizontal, Theme.inset)
+                            .padding(.vertical, 18)
+                        Divider()
                         openDPortSection
-                        Divider().padding(.vertical, 18)
+                            .padding(.horizontal, Theme.inset)
+                            .padding(.vertical, 18)
+                        Divider()
                         openDMarketSection
-                        Divider().padding(.vertical, 18)
+                            .padding(.horizontal, Theme.inset)
+                            .padding(.vertical, 18)
+                        Divider()
                         openDCoverageSection
+                            .padding(.horizontal, Theme.inset)
+                            .padding(.vertical, 18)
                     }
-                    .padding(.horizontal, Theme.inset)
-                    .padding(.vertical, 20)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background {
                         Rectangle().fill(Theme.subtle)
@@ -391,20 +397,20 @@ struct PluginsPage: View {
             if let fault = store.connectionFault {
                 Text(fault).font(.system(size: 12)).foregroundStyle(Theme.error).textSelection(.enabled)
             }
-            Text("账号登录与安全验证只在官方 OpenD 客户端（~/.com.futunn.FutuOpenD）中完成。Lynx 仅读取本机只读行情，不保存任何富途账号或密码。")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if openDState != .notInstalled {
-                HStack(spacing: 4) {
-                    Text("使用 moomoo 国际版？前往").font(.system(size: 12)).foregroundStyle(.secondary)
-                    Button("moomoo OpenAPI 官方下载页 ↗") {
+            HStack(spacing: 4) {
+                Text("仅连接本机 OpenD，不保存账号或密码。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                if openDState != .notInstalled {
+                    Text("moomoo 国际版请前往")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Button("官方下载页 ↗") {
                         NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
                     }
                     .buttonStyle(.borderless)
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.accent)
-                    Text("安装后，在此填入相同监听端口即可。").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
         }
@@ -432,8 +438,17 @@ struct PluginsPage: View {
     }
 
     private var openDMarketSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("行情权限").font(.system(size: 14.5, weight: .semibold)).padding(.bottom, 2)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("行情权限").font(.system(size: 14.5, weight: .semibold))
+                Spacer()
+                if let checked = store.lastHandshake {
+                    Text("更新于 \(checked.formatted(date: .omitted, time: .standard))")
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
             ForEach(Market.allCases) { market in
                 HStack {
                     Text("\(market.title)期权行情").font(.system(size: 13)).foregroundStyle(.secondary)
@@ -443,29 +458,15 @@ struct PluginsPage: View {
                         .foregroundStyle(openDState == .notInstalled ? .secondary : Theme.ink)
                 }
             }
-            if let checked = store.lastHandshake {
-                let ver = store.lastHandshakeServerVersion.map { " · OpenD \($0)" } ?? ""
-                Text("更新于 \(checked.formatted(date: .numeric, time: .standard))\(ver)")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 2)
-            }
         }
     }
 
     private var openDCoverageSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("资金与持仓覆盖校验").font(.system(size: 14.5, weight: .semibold))
-                        statusBadge(
-                            store.checkAccountCoverage ? "已开启" : "已关闭",
-                            color: store.checkAccountCoverage ? Theme.success : .secondary,
-                            bg: store.checkAccountCoverage ? Theme.successBackground : Theme.panel
-                        )
-                    }
-                    Text("默认关闭。开启后只读查询本机 OpenD 实盘资金与正股持仓（扣除已有空头期权占用），按 OM 口径筛除无法覆盖 1 手 CSP / CC 的合约。")
+                    Text("资金与持仓覆盖校验").font(.system(size: 14.5, weight: .semibold))
+                    Text("只读查询实盘资金与持仓，筛除无法覆盖 1 手 CSP / CC 的合约，不请求交易密码或下单。")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -487,17 +488,18 @@ struct PluginsPage: View {
             if store.checkAccountCoverage {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 12) {
+                        Text("实盘账户")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
                         if store.checkingCoverageAccounts {
                             ProgressView().controlSize(.small)
-                            Text("正在读取实盘账户列表…").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                            Text("正在读取实盘账户…").font(.system(size: 12.5)).foregroundStyle(.secondary)
                         } else if store.coverageAccounts.count == 1, let only = store.coverageAccounts.first {
-                            Text("实盘账户").font(.system(size: 12.5)).foregroundStyle(.secondary)
                             Text(only.maskedLabel)
-                                .font(.system(size: 12.5, weight: .medium))
+                                .font(.system(size: 13, weight: .medium))
                                 .monospacedDigit()
                                 .foregroundStyle(Theme.ink)
                         } else if store.coverageAccounts.count > 1 {
-                            Text("实盘账户").font(.system(size: 12.5)).foregroundStyle(.secondary)
                             Picker(
                                 "实盘账户",
                                 selection: Binding(
@@ -511,16 +513,16 @@ struct PluginsPage: View {
                                 }
                             }
                             .labelsHidden()
-                            .frame(maxWidth: 280)
+                            .frame(maxWidth: 380)
                         } else {
-                            Text("尚未读取到实盘账户；请先启动并登录 OpenD。")
+                            Text("请先启动并登录 OpenD")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button("检查账户") { store.checkCoverageAccounts() }
                             .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .controlSize(.regular)
                             .disabled(!store.futuPluginEnabled || store.checkingCoverageAccounts || store.preview)
                     }
 
@@ -530,15 +532,7 @@ struct PluginsPage: View {
                             .foregroundStyle(Theme.error)
                             .textSelection(.enabled)
                     }
-
-                    Text("仅调用只读查询（Trd_GetAccList / Trd_GetFunds / Trd_GetPositionList），绝不请求交易密码或发起下单。")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
             }
         }
     }

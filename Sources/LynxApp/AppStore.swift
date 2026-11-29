@@ -228,8 +228,20 @@ import LynxCore
             do {
                 let accounts = try await OpenDClient(port: port).listRealAccounts(timeout: .seconds(8))
                 try Task.checkCancellation()
-                self?.coverageAccounts = accounts
-                self?.coverageAccountError = nil
+                guard let self else { return }
+                self.coverageAccounts = accounts
+                self.coverageAccountError = nil
+                let currentValid = self.coverageAccountID.map { id in accounts.contains(where: { $0.id == id }) } ?? false
+                if !currentValid {
+                    let funded = accounts.filter { $0.hasAssets == true }
+                    if accounts.count == 1, let only = accounts.first {
+                        self.setCoverageAccountID(only.id)
+                    } else if funded.count == 1, let onlyFunded = funded.first {
+                        self.setCoverageAccountID(onlyFunded.id)
+                    } else if self.coverageAccountID != nil {
+                        self.setCoverageAccountID(nil)
+                    }
+                }
             } catch is CancellationError {
             } catch {
                 self?.coverageAccountError = error.localizedDescription

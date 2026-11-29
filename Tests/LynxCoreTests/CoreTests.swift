@@ -272,22 +272,31 @@ import Testing
     let payload = """
     {
       "accList": [
-        {"trdEnv": 0, "accID": "111122223333", "trdMarketAuthList": [1, 2], "accType": 2},
-        {"trdEnv": 1, "accID": "998877665544", "trdMarketAuthList": [1, 2], "accType": 2},
-        {"trdEnv": 1, "accID": 12345678, "trdMarketAuthList": [2], "accType": 1}
+        {"trdEnv": 0, "accID": "111122223333", "trdMarketAuthList": [1, 2], "accType": 2, "accStatus": 0},
+        {"trdEnv": 1, "accID": "998877665544", "trdMarketAuthList": [1, 2], "accType": 2, "accStatus": 0, "securityFirm": 1, "uniCardNum": "1001888877771234"},
+        {"trdEnv": 1, "accID": 12345678, "trdMarketAuthList": [2], "accType": 1, "accStatus": 0, "securityFirm": 2},
+        {"trdEnv": 1, "accID": "555566667777", "trdMarketAuthList": [1, 2], "accType": 2, "accStatus": 1, "securityFirm": 1}
       ]
     }
     """
     let reply = try JSONDecoder().decode(TrdGetAccListReply.self, from: Data(payload.utf8))
-    let accounts = OpenDClient.extractRealAccounts(from: reply)
+    let accounts = OpenDClient.extractRealAccounts(from: reply, assetsByAccID: [998877665544: false, 12345678: true])
+    // Excludes simulate (trdEnv == 0) AND disabled (accStatus == 1); sorts funded account first.
     #expect(accounts.count == 2)
-    #expect(accounts[0].accID == 998877665544)
-    #expect(accounts[0].markets == [.us, .hk])
-    #expect(accounts[0].maskedLabel.contains("***5544"))
-    #expect(!accounts[0].maskedLabel.contains("998877"))
-    #expect(accounts[1].accID == 12345678)
-    #expect(accounts[1].markets == [.us])
-    #expect(accounts[1].maskedLabel.contains("***5678"))
+    #expect(accounts[0].accID == 12345678)
+    #expect(accounts[0].markets == [.us])
+    #expect(accounts[0].hasAssets == true)
+    #expect(accounts[0].maskedLabel.contains("富途美国"))
+    #expect(accounts[0].maskedLabel.contains("***5678"))
+    #expect(accounts[0].maskedLabel.contains("有资产"))
+
+    #expect(accounts[1].accID == 998877665544)
+    #expect(accounts[1].markets == [.us, .hk])
+    #expect(accounts[1].hasAssets == false)
+    #expect(accounts[1].maskedLabel.contains("富途香港"))
+    #expect(accounts[1].maskedLabel.contains("***1234"))
+    #expect(!accounts[1].maskedLabel.contains("10018888"))
+    #expect(accounts[1].maskedLabel.contains("无资产"))
 }
 
 @Test func checkAccountCoverageDefaultsOffAndRoundTrips() throws {
