@@ -217,3 +217,34 @@ actor ScanCounter {
     #expect(reloaded.marketDefaults(.us).minIVRV == 1.08)
     #expect(reloaded.configuration.stocks.count == 2)
 }
+
+@Test @MainActor func coverageToggleDefaultsOffPersistsAndUpdatesViaAgentBridge() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("configuration.json")
+    let store = AppStore(preview: false, configurationURL: url)
+
+    #expect(store.checkAccountCoverage == false)
+
+    func call(_ command: String, _ arguments: [String: String] = [:]) async throws -> [String: Any] {
+        let reply = await store.agentHandle(try JSONEncoder().encode(AgentRequest(command: command, arguments: arguments)))
+        return try #require(JSONSerialization.jsonObject(with: reply) as? [String: Any])
+    }
+
+    let initialStatus = try await call("status")
+    let initialData = try #require(initialStatus["data"] as? [String: Any])
+    let initialPlugins = try #require(initialData["plugins"] as? [String: Any])
+    let initialFutu = try #require(initialPlugins["futuOpenD"] as? [String: Any])
+    #expect(initialFutu["checkAccountCoverage"] as? Bool == false)
+
+    let enableResp = try await call("settings.set", ["checkAccountCoverage": "true"])
+    #expect(enableResp["ok"] as? Bool == true)
+    #expect(store.checkAccountCoverage == true)
+
+    let reloaded = AppStore(preview: false, configurationURL: url)
+    #expect(reloaded.checkAccountCoverage == true)
+
+    let disableResp = try await call("settings.set", ["checkAccountCoverage": "false"])
+    #expect(disableResp["ok"] as? Bool == true)
+    #expect(store.checkAccountCoverage == false)
+}

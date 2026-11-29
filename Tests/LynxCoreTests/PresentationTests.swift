@@ -107,3 +107,10 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(Page.primaryPages == [.options, .configuration, .plugins, .ai])
     #expect(Page.plugins.rawValue == "插件")
 }
+
+@Test func menuBarBrandIconIsTemplateLogoImage() {
+    let icon = MenuBarBrandIcon.templateImage
+    #expect(icon.isTemplate)
+    #expect(icon.size == NSSize(width: 18, height: 18))
+    #expect(icon.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil)
+}

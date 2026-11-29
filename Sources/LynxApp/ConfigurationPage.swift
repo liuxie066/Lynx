@@ -124,6 +124,7 @@ struct ConfigurationPage: View {
                 Label("添加股票", systemImage: "plus")
             }
             .buttonStyle(.borderedProminent)
+            .tint(Theme.accentProminent)
             .controlSize(.large)
         }
 
@@ -150,11 +151,12 @@ struct ConfigurationPage: View {
                 Card {
                     HStack(spacing: 10) {
                         Text(strategy.rawValue)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 12.5, weight: .bold))
                             .foregroundStyle(Theme.selectionInk)
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
+                            .padding(.vertical, 3.5)
                             .background(Theme.selection, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.selectionBorder, lineWidth: 1))
                         Text(strategy.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
                         Spacer(minLength: 16)
                         Text(store.market.currency)
@@ -210,10 +212,13 @@ struct ConfigurationPage: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("股票名称或代码").font(.system(size: 12.5, weight: .medium))
-                TextField(store.market == .us ? "例如：NVDA、英伟达" : "例如：00700、腾讯", text: $symbol)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("股票名称或代码")
-                    .disabled(resolving)
+                TahoeInputContainer(height: 36) {
+                    TextField(store.market == .us ? "例如：NVDA、英伟达" : "例如：00700、腾讯", text: $symbol)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .accessibilityLabel("股票名称或代码")
+                        .disabled(resolving)
+                }
             }
             .padding(.bottom, 16)
 
@@ -229,6 +234,7 @@ struct ConfigurationPage: View {
                     Toggle("启用 CSP", isOn: $addCSPEnabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
+                        .tint(Theme.accentProminent)
                         .controlSize(.small)
                         .disabled(resolving)
                 }
@@ -253,6 +259,7 @@ struct ConfigurationPage: View {
                     Toggle("启用 CC", isOn: $addCCEnabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
+                        .tint(Theme.accentProminent)
                         .controlSize(.small)
                         .disabled(resolving)
                 }
@@ -289,6 +296,7 @@ struct ConfigurationPage: View {
                     submitAddStock()
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Theme.accentProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(resolving || symbol.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -307,9 +315,10 @@ struct ConfigurationPage: View {
                     Text("*").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
                 }
             }
-            HStack(spacing: 6) {
+            TahoeInputContainer(height: 34) {
                 TextField(placeholder, text: text)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
                     .disabled(resolving)
@@ -441,22 +450,20 @@ private struct UniversalFilterCard: View {
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
             Spacer(minLength: 10)
-            HStack(spacing: 6) {
+            TahoeInputContainer(height: 32) {
                 TextField(meta.title, value: value, format: .number)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
-                    .frame(width: 96)
                     .accessibilityLabel("通用 \(meta.title)")
                 if !meta.unit.isEmpty {
                     Text(meta.unit)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
-                        .frame(width: 28, alignment: .leading)
-                } else {
-                    Color.clear.frame(width: 28, height: 1)
                 }
             }
+            .frame(width: 116)
         }
         .frame(maxWidth: .infinity)
     }
@@ -520,6 +527,7 @@ private struct ConfigurationRow: View {
                 Toggle("启用 \(code) \(strategy.rawValue)", isOn: $settings.enabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
+                    .tint(Theme.accentProminent)
                     .controlSize(.small)
                     .frame(width: 48)
                 parameter("最低行权价", text: $settings.minStrike)
@@ -608,15 +616,14 @@ private struct ConfigurationRow: View {
                 Text(meta.title).font(.system(size: 12)).foregroundStyle(.secondary)
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
-            TextField("跟随 \(formatDecimal(defaults.maxAbsoluteDelta))", text: $settings.maxAbsoluteDelta)
-                .textFieldStyle(.roundedBorder)
-                .monospacedDigit()
-                .multilineTextAlignment(.trailing)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(isOverridden ? Theme.accent : .clear, lineWidth: 1)
-                )
-                .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
+            TahoeInputContainer(highlighted: isOverridden, height: 32) {
+                TextField("跟随 \(formatDecimal(defaults.maxAbsoluteDelta))", text: $settings.maxAbsoluteDelta)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: isOverridden ? .medium : .regular))
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
+            }
         }
     }
 
@@ -645,15 +652,12 @@ private struct ConfigurationRow: View {
                 Text(meta.title).font(.system(size: 12)).foregroundStyle(.secondary)
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
-            HStack(spacing: 6) {
+            TahoeInputContainer(highlighted: current != nil, height: 32) {
                 TextField("跟随 \(formatDecimal(fallback))", text: textBinding)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: current != nil ? .medium : .regular))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(current != nil ? Theme.accent : .clear, lineWidth: 1)
-                    )
                     .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
                 if !meta.unit.isEmpty {
                     Text(meta.unit).font(.system(size: 11.5)).foregroundStyle(.secondary)
@@ -687,15 +691,12 @@ private struct ConfigurationRow: View {
                 Text(meta.title).font(.system(size: 12)).foregroundStyle(.secondary)
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
-            HStack(spacing: 6) {
+            TahoeInputContainer(highlighted: current != nil, height: 32) {
                 TextField("跟随 \(formatDecimal(fallback * 100))", text: textBinding)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: current != nil ? .medium : .regular))
                     .monospacedDigit()
                     .multilineTextAlignment(.trailing)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(current != nil ? Theme.accent : .clear, lineWidth: 1)
-                    )
                     .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
                 Text("%").font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
@@ -704,14 +705,18 @@ private struct ConfigurationRow: View {
 
     private func parameter(_ label: String, text: Binding<String>) -> some View {
         HStack(spacing: 6) {
-            RoundedInput(
-                placeholder: label == "最短 DTE" ? "\(market.defaultMinDTE)" : label == "最长 DTE" ? "\(market.defaultMaxDTE)" : "自动",
-                text: text,
-                label: "\(code) \(strategy.rawValue) \(label)"
-            )
-            .frame(width: 80, height: 30)
+            TahoeInputContainer(height: 32) {
+                RoundedInput(
+                    placeholder: label == "最短 DTE" ? "\(market.defaultMinDTE)" : label == "最长 DTE" ? "\(market.defaultMaxDTE)" : "自动",
+                    text: text,
+                    label: "\(code) \(strategy.rawValue) \(label)",
+                    borderless: true
+                )
+                .frame(height: 20)
+            }
+            .frame(width: 82)
             Text(label.contains("DTE") ? "天" : market.currency)
-                .font(.system(size: 12))
+                .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         }

@@ -3,12 +3,27 @@ import Foundation
 public struct BrokerScanner: Sendable {
     public let port: UInt16
     public init(port: UInt16) { self.port = port }
-    public func scan(market: Market, stocks: [WatchStock], defaults: MarketFilterDefaults = MarketFilterDefaults()) async throws -> ScanOutcome {
+    public func scan(
+        market: Market,
+        stocks: [WatchStock],
+        defaults: MarketFilterDefaults = MarketFilterDefaults(),
+        checkAccountCoverage: Bool = false,
+        preferredAccID: UInt64? = nil
+    ) async throws -> ScanOutcome {
         // FX is only requested after the broker proves the regular market is open.
         let state = try await worker { try BrokerSession(port: port).marketOpen(market) }
         guard state else { return .closed("休市 · 保留历史结果") }
         let rates = (try? await ExchangeRates.fetch()) ?? [:]
-        return try await worker { try BrokerSession(port: port).scan(market: market, stocks: stocks, fx: rates[market], defaults: defaults) }
+        return try await worker {
+            try BrokerSession(port: port).scan(
+                market: market,
+                stocks: stocks,
+                fxToCNY: rates,
+                defaults: defaults,
+                checkAccountCoverage: checkAccountCoverage,
+                preferredAccID: preferredAccID
+            )
+        }
     }
     public func resolve(market: Market, query: String) async throws -> WatchStock {
         try await worker { try BrokerSession(port: port).resolve(market: market, query: query) }
@@ -46,6 +61,7 @@ private struct StaticReply: Decodable { let staticInfoList: [ChainReply.StaticIn
 
 private final class BrokerSession {
     let session: OpenDSession
+    let loginUserID: UInt64
     var calls: [UInt32: Date] = [:]
     var lastKeepAlive = Date()
     var connectionFailure: String?
@@ -53,6 +69,7 @@ private final class BrokerSession {
         session = try OpenDSession(port: port, timeout: .seconds(20))
         let handshake: HandshakeReply = try session.request(.initialize, HandshakeRequest())
         guard handshake.serverVer > 0 else { throw OpenDError.invalidResponse }
+        loginUserID = handshake.loginUserID?.rawValue ?? 0
     }
     func request<I: Encodable, O: Decodable>(_ proto: QuoteProtocol, _ input: I) throws -> O {
         // Conservative per-protocol pacing, including snapshot batches. Wait remains cancellable.
@@ -103,15 +120,31 @@ private final class BrokerSession {
         }
         var stock = try WatchStock(market: market, code: item.basic.security.code); stock.name = item.basic.name; return stock
     }
-    func scan(market: Market, stocks: [WatchStock], fx: Double?, defaults: MarketFilterDefaults) throws -> ScanOutcome {
+    func scan(
+        market: Market,
+        stocks: [WatchStock],
+        fxToCNY: [Market: Double],
+        defaults: MarketFilterDefaults,
+        checkAccountCoverage: Bool,
+        preferredAccID: UInt64?
+    ) throws -> ScanOutcome {
         let start = Date(), today = MarketDate.day(start, market: market)
         guard try marketOpen(market) else { return .closed("休市 · 保留历史结果") }
+        let coverage: AccountCoverageSnapshot? = checkAccountCoverage
+            ? fetchAccountCoverage(market: market, preferredAccID: preferredAccID)
+            : nil
         var results: [StockResult] = []
         for stock in stocks where stock.market == market {
             try Task.checkCancellation()
             let enabled = Strategy.allCases.filter { stock[$0].enabled }
             guard !enabled.isEmpty else { continue }
-            do { results += try scanStock(stock, enabled: enabled, today: today, fx: fx, defaults: defaults) }
+            do {
+                var stockResults = try scanStock(stock, enabled: enabled, today: today, fx: fxToCNY[market], defaults: defaults)
+                if checkAccountCoverage {
+                    applyAccountCoverage(to: &stockResults, market: market, coverage: coverage, fxToCNY: fxToCNY)
+                }
+                results += stockResults
+            }
             catch is CancellationError { throw CancellationError() }
             catch {
                 results += enabled.map { direction in
@@ -124,6 +157,204 @@ private final class BrokerSession {
         result.connectionFailure = connectionFailure
         result.finish(at: Date())
         return .result(result)
+    }
+
+    private func applyAccountCoverage(
+        to stockResults: inout [StockResult],
+        market: Market,
+        coverage: AccountCoverageSnapshot?,
+        fxToCNY: [Market: Double]
+    ) {
+        for index in stockResults.indices {
+            let strategy = stockResults[index].strategy
+            var kept: [Candidate] = []
+            var rejectedReasons: [String] = []
+            for candidate in stockResults[index].candidates {
+                guard let multiplier = candidate.evidence.multiplier, multiplier > 0 else {
+                    stockResults[index].incomplete = true
+                    rejectedReasons.append("\(candidate.id)：合约乘数未知，无法校验账户覆盖")
+                    continue
+                }
+                let eval: CoverageEvaluation
+                if strategy == .csp {
+                    eval = AccountCoverageEngine.evaluateCSP(
+                        strike: candidate.evidence.strike,
+                        multiplier: multiplier,
+                        market: market,
+                        snapshot: coverage,
+                        fxToCNY: fxToCNY
+                    )
+                } else {
+                    eval = AccountCoverageEngine.evaluateCC(
+                        stockID: candidate.evidence.stockID,
+                        multiplier: multiplier,
+                        snapshot: coverage
+                    )
+                }
+                if eval.accepted {
+                    kept.append(candidate)
+                } else {
+                    if coverage == nil || coverage?.unavailableReason != nil {
+                        stockResults[index].incomplete = true
+                    }
+                    rejectedReasons.append("\(candidate.id)：\(eval.reason)")
+                }
+            }
+            stockResults[index].candidates = kept
+            if !rejectedReasons.isEmpty {
+                stockResults[index].reasons.append(contentsOf: rejectedReasons.prefix(5))
+            }
+        }
+    }
+
+    private func fetchAccountCoverage(market: Market, preferredAccID: UInt64?) -> AccountCoverageSnapshot {
+        do {
+            let accReply: TrdGetAccListReply = try request(
+                .trdGetAccList,
+                TrdGetAccListRequest(userID: loginUserID)
+            )
+            let eligible = OpenDClient.extractRealAccounts(from: accReply).filter { $0.markets.contains(market) }
+            let chosen: OpenDAccountSummary
+            if let preferredAccID, let matched = eligible.first(where: { $0.accID == preferredAccID }) {
+                chosen = matched
+            } else if eligible.count == 1, let only = eligible.first {
+                chosen = only
+            } else if eligible.isEmpty {
+                return AccountCoverageSnapshot(market: market, accountLabel: "未找到实盘账户", unavailableReason: "未找到支持\(market.title)的实盘证券账户")
+            } else {
+                return AccountCoverageSnapshot(market: market, accountLabel: "多个实盘账户", unavailableReason: "检测到多个\(market.title)实盘账户，请在插件页指定校验账户")
+            }
+
+            let header = TrdHeaderPayload(trdEnv: 1, accID: chosen.accID, trdMarket: market.trdMarketCode)
+            let currencyCode = market == .us ? 2 : 1 // Currency_USD = 2, Currency_HKD = 1
+            let fundsReply: TrdGetFundsReply = try request(
+                .trdGetFunds,
+                TrdGetFundsRequest(header: header, refreshCache: true, currency: currencyCode)
+            )
+            var cashByCurrency: [String: Double] = [:]
+            if let items = fundsReply.funds?.cashInfoList, !items.isEmpty {
+                for item in items {
+                    guard let ccy = currencyLabel(item.currency), let amount = item.cash, amount.isFinite else { continue }
+                    cashByCurrency[ccy, default: 0] += amount
+                }
+            } else if let ccy = currencyLabel(fundsReply.funds?.currency ?? currencyCode),
+                      let amount = fundsReply.funds?.cash, amount.isFinite {
+                cashByCurrency[ccy] = amount
+            }
+
+            let posReply: TrdGetPositionListReply = try request(
+                .trdGetPositionList,
+                TrdGetPositionListRequest(header: header, refreshCache: true)
+            )
+
+            var stockPositions: [String: AccountStockPosition] = [:]
+            var shortOptionPositions: [(security: QuoteSecurity, qty: Int, currency: String)] = []
+            for pos in posReply.positionList ?? [] {
+                guard let posMarket = marketFromSecMarket(pos.secMarket, fallback: market) else { continue }
+                let qty = pos.qty ?? 0
+                if pos.positionSide == 1 || qty < 0 {
+                    // Potential short option contract; resolve via Qot_GetStaticInfo/Snapshot to get exact type/owner/strike/multiplier.
+                    let count = Int(abs(qty).rounded())
+                    if count > 0 {
+                        shortOptionPositions.append((
+                            security: QuoteSecurity(market: posMarket.openDCode, code: pos.code),
+                            qty: count,
+                            currency: currencyLabel(pos.currency) ?? posMarket.currency
+                        ))
+                    }
+                } else if qty > 0, let stock = try? WatchStock(market: posMarket, code: pos.code) {
+                    let canSell = pos.canSellQty.map { Int($0.rounded(.towardZero)) }
+                    stockPositions[stock.id] = AccountStockPosition(
+                        stockID: stock.id,
+                        sharesTotal: Int(qty.rounded(.towardZero)),
+                        sharesCanSell: canSell,
+                        shortCallLockedShares: 0
+                    )
+                }
+            }
+
+            var shortPutSecuredByCurrency: [String: Double] = [:]
+            if !shortOptionPositions.isEmpty {
+                let securities = shortOptionPositions.map(\.security)
+                let snapReply: SnapshotReply = try request(.snapshot, SnapshotRequest(securityList: securities))
+                let snapMap = Dictionary((snapReply.snapshotList ?? []).map { ($0.basic.security, $0) }, uniquingKeysWith: { first, _ in first })
+                let staticReply: StaticReply = try request(.staticInfo, StaticRequest(market: nil, secType: nil, securityList: securities))
+                let staticMap = Dictionary((staticReply.staticInfoList ?? []).map { ($0.basic.security, $0) }, uniquingKeysWith: { first, _ in first })
+
+                for shortPos in shortOptionPositions {
+                    // Only treat verified option positions as short put / short call obligations.
+                    let snap = snapMap[shortPos.security]
+                    let stat = staticMap[shortPos.security]
+                    let snapOpt = snap?.optionExData
+                    let statOpt = stat?.optionExData
+                    guard snapOpt != nil || statOpt != nil else {
+                        continue // Short equity position, not an option.
+                    }
+                    let optType = snapOpt?.type ?? statOpt?.type
+                    guard optType == 1 || optType == 2 else { continue }
+                    let rawMult = snapOpt?.contractMultiplier ?? snapOpt?.contractSizeFloat ?? snapOpt?.contractSize.map(Double.init)
+                    guard let multDouble = rawMult, multDouble.isFinite, multDouble > 0, multDouble.rounded() == multDouble else {
+                        return AccountCoverageSnapshot(
+                            market: market,
+                            accountLabel: chosen.maskedLabel,
+                            unavailableReason: "已有空头期权 \(shortPos.security.code) 合约乘数未知，无法准确扣减占用"
+                        )
+                    }
+                    let multiplier = Int(multDouble)
+                    if optType == 2 {
+                        guard let strike = snapOpt?.strikePrice ?? statOpt?.strikePrice, strike.isFinite, strike > 0 else {
+                            return AccountCoverageSnapshot(
+                                market: market,
+                                accountLabel: chosen.maskedLabel,
+                                unavailableReason: "已有 Short Put \(shortPos.security.code) 行权价缺失，无法扣减占用现金"
+                            )
+                        }
+                        shortPutSecuredByCurrency[shortPos.currency, default: 0] += strike * Double(multiplier) * Double(shortPos.qty)
+                    } else if optType == 1 {
+                        if let owner = snapOpt?.owner ?? statOpt?.owner,
+                           let ownerMarket: Market = owner.market == Market.us.openDCode ? .us : (owner.market == Market.hk.openDCode ? .hk : nil),
+                           let ownerStock = try? WatchStock(market: ownerMarket, code: owner.code) {
+                            var entry = stockPositions[ownerStock.id] ?? AccountStockPosition(stockID: ownerStock.id, sharesTotal: 0, sharesCanSell: 0, shortCallLockedShares: 0)
+                            entry.shortCallLockedShares += shortPos.qty * multiplier
+                            stockPositions[ownerStock.id] = entry
+                        }
+                    }
+                }
+            }
+
+            return AccountCoverageSnapshot(
+                market: market,
+                accountLabel: chosen.maskedLabel,
+                cash: AccountCashSnapshot(cashByCurrency: cashByCurrency, shortPutSecuredByCurrency: shortPutSecuredByCurrency),
+                stockPositions: stockPositions,
+                observedAt: Date(),
+                unavailableReason: nil
+            )
+        } catch {
+            return AccountCoverageSnapshot(
+                market: market,
+                accountLabel: "读取失败",
+                unavailableReason: error.localizedDescription
+            )
+        }
+    }
+
+    private func currencyLabel(_ code: Int?) -> String? {
+        switch code {
+        case 1: return "HKD"
+        case 2: return "USD"
+        case 3: return "CNY"
+        default: return nil
+        }
+    }
+
+    private func marketFromSecMarket(_ secMarket: Int?, fallback: Market) -> Market? {
+        switch secMarket {
+        case 1: return .hk
+        case 2: return .us
+        case nil, 0: return fallback
+        default: return nil
+        }
     }
     func scanStock(_ stock: WatchStock, enabled: [Strategy], today: String, fx: Double?, defaults: MarketFilterDefaults) throws -> [StockResult] {
         let owner = QuoteSecurity(market: stock.market.openDCode, code: stock.code)

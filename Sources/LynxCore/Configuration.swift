@@ -6,6 +6,7 @@ public enum Market: String, Codable, CaseIterable, Sendable, Identifiable {
     public var title: String { self == .us ? "美股" : "港股" }
     public var currency: String { self == .us ? "USD" : "HKD" }
     public var openDCode: Int { self == .us ? 11 : 1 }
+    public var trdMarketCode: Int { self == .us ? 2 : 1 }
     public var defaultMinDTE: Int { 7 }
     public var defaultMaxDTE: Int { self == .us ? 60 : 90 }
 }
@@ -88,16 +89,28 @@ public struct FutuOpenDPluginConfig: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var port: UInt16
     public var customAppPath: String?
-    public init(enabled: Bool = true, port: UInt16 = 11111, customAppPath: String? = nil) {
+    public var checkAccountCoverage: Bool
+    public var coverageAccountID: String?
+    public init(
+        enabled: Bool = true,
+        port: UInt16 = 11111,
+        customAppPath: String? = nil,
+        checkAccountCoverage: Bool = false,
+        coverageAccountID: String? = nil
+    ) {
         self.enabled = enabled
         self.port = port
         self.customAppPath = customAppPath
+        self.checkAccountCoverage = checkAccountCoverage
+        self.coverageAccountID = coverageAccountID
     }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         port = try container.decodeIfPresent(UInt16.self, forKey: .port) ?? 11111
         customAppPath = try container.decodeIfPresent(String.self, forKey: .customAppPath)
+        checkAccountCoverage = try container.decodeIfPresent(Bool.self, forKey: .checkAccountCoverage) ?? false
+        coverageAccountID = try container.decodeIfPresent(String.self, forKey: .coverageAccountID)
     }
 }
 

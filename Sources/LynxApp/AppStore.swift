@@ -28,6 +28,9 @@ import LynxCore
     @Published var openDInstallLogs: [String] = []
     @Published var openDInstallStartedAt: Date?
     @Published var openDInstallError: String?
+    @Published var coverageAccounts: [OpenDAccountSummary] = []
+    @Published var checkingCoverageAccounts = false
+    @Published var coverageAccountError: String?
     @Published var records: [String: MarketRecord] = [:]
     @Published var refreshing = false
     @Published var progress = ""
@@ -44,6 +47,7 @@ import LynxCore
     private var timerTask: Task<Void, Never>?
     private var openDReleaseTask: Task<Void, Never>?
     private var openDInstallTask: Task<Void, Never>?
+    private var coverageAccountsTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private var sleeping = false
     private var started = false
@@ -106,6 +110,8 @@ import LynxCore
     var preferences: Preferences { configuration.preferences ?? Preferences() }
     var futuPlugin: FutuOpenDPluginConfig { configuration.effectivePlugins.futuOpenD }
     var futuPluginEnabled: Bool { futuPlugin.enabled }
+    var checkAccountCoverage: Bool { futuPlugin.checkAccountCoverage }
+    var coverageAccountID: String? { futuPlugin.coverageAccountID }
     var stocks: [WatchStock] { configuration.stocks.filter { $0.market == market } }
     func marketDefaults(_ market: Market) -> MarketFilterDefaults {
         configuration.effectiveMarketDefaults(for: market)
@@ -178,8 +184,56 @@ import LynxCore
     func systemDidWake() { sleeping = false; refresh(manual: false) }
     func stop() {
         refreshTask?.cancel(); checkTask?.cancel(); timerTask?.cancel()
-        openDReleaseTask?.cancel(); openDInstallTask?.cancel()
+        openDReleaseTask?.cancel(); openDInstallTask?.cancel(); coverageAccountsTask?.cancel()
         agentBridge?.stop()
+    }
+    func setCheckAccountCoverage(_ enabled: Bool) {
+        var plugins = configuration.effectivePlugins
+        guard plugins.futuOpenD.checkAccountCoverage != enabled else { return }
+        plugins.futuOpenD.checkAccountCoverage = enabled
+        plugins.futuOpenD.port = configuration.port
+        configuration.plugins = plugins
+        if !enabled {
+            coverageAccountsTask?.cancel()
+            coverageAccounts = []
+            coverageAccountError = nil
+        } else {
+            checkCoverageAccounts()
+        }
+        Market.allCases.forEach(invalidate)
+        save()
+    }
+    func setCoverageAccountID(_ id: String?) {
+        var plugins = configuration.effectivePlugins
+        let normalized = id?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = (normalized?.isEmpty == false) ? normalized : nil
+        guard plugins.futuOpenD.coverageAccountID != target else { return }
+        plugins.futuOpenD.coverageAccountID = target
+        configuration.plugins = plugins
+        Market.allCases.forEach(invalidate)
+        save()
+    }
+    func checkCoverageAccounts() {
+        guard !preview, futuPluginEnabled, checkAccountCoverage, validPort else { return }
+        coverageAccountsTask?.cancel()
+        checkingCoverageAccounts = true
+        coverageAccountError = nil
+        let port = configuration.port
+        coverageAccountsTask = Task { [weak self] in
+            defer {
+                self?.checkingCoverageAccounts = false
+                self?.coverageAccountsTask = nil
+            }
+            do {
+                let accounts = try await OpenDClient(port: port).listRealAccounts(timeout: .seconds(8))
+                try Task.checkCancellation()
+                self?.coverageAccounts = accounts
+                self?.coverageAccountError = nil
+            } catch is CancellationError {
+            } catch {
+                self?.coverageAccountError = error.localizedDescription
+            }
+        }
     }
     func refreshOpenDInstallation() {
         openDInstallation = OpenDInstallation.detect(customPath: futuPlugin.customAppPath)
@@ -440,10 +494,13 @@ import LynxCore
                     if let customScan = scan {
                         outcome = try await customScan(config.port, market, marketStocks)
                     } else {
+                        let pluginCfg = config.effectivePlugins.futuOpenD
                         outcome = try await BrokerScanner(port: config.port).scan(
                             market: market,
                             stocks: marketStocks,
-                            defaults: config.effectiveMarketDefaults(for: market)
+                            defaults: config.effectiveMarketDefaults(for: market),
+                            checkAccountCoverage: pluginCfg.checkAccountCoverage,
+                            preferredAccID: pluginCfg.coverageAccountID.flatMap(UInt64.init)
                         )
                     }
                     try Task.checkCancellation()
