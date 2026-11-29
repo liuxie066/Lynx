@@ -13,6 +13,71 @@ public struct AdvancedSettings: Codable, Equatable, Sendable {
     }
 }
 
+public struct MarketFilterDefaults: Codable, Equatable, Sendable {
+    public var maxAbsoluteDelta = 0.40
+    public var maxSpread = 0.40
+    public var minAnnualYield = 0.10
+    public var minNetPremiumCNY = 50.0
+    public var minIVRV = 1.10
+    public var minIVMinusRV = 0.05
+    public init() {}
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        maxAbsoluteDelta = try container.decodeIfPresent(Double.self, forKey: .maxAbsoluteDelta) ?? 0.40
+        maxSpread = try container.decodeIfPresent(Double.self, forKey: .maxSpread) ?? 0.40
+        minAnnualYield = try container.decodeIfPresent(Double.self, forKey: .minAnnualYield) ?? 0.10
+        minNetPremiumCNY = try container.decodeIfPresent(Double.self, forKey: .minNetPremiumCNY) ?? 50.0
+        minIVRV = try container.decodeIfPresent(Double.self, forKey: .minIVRV) ?? 1.10
+        minIVMinusRV = try container.decodeIfPresent(Double.self, forKey: .minIVMinusRV) ?? 0.05
+    }
+    public var advancedDefaults: AdvancedSettings {
+        var value = AdvancedSettings()
+        value.minAnnualYield = minAnnualYield
+        value.minNetPremiumCNY = minNetPremiumCNY
+        value.maxSpread = maxSpread
+        value.minIVRV = minIVRV
+        value.minIVMinusRV = minIVMinusRV
+        return value
+    }
+    public var validationMessage: String? {
+        guard maxAbsoluteDelta.isFinite, (0...1).contains(maxAbsoluteDelta) else {
+            return "通用配置的最大绝对 Delta 必须在 0 到 1 之间"
+        }
+        return advancedDefaults.validationMessage
+    }
+}
+
+public struct AdvancedOverrides: Codable, Equatable, Sendable {
+    public var minAnnualYield: Double?
+    public var minNetPremiumCNY: Double?
+    public var maxSpread: Double?
+    public var minIVRV: Double?
+    public var minIVMinusRV: Double?
+    public init() {}
+    public var isEmpty: Bool {
+        minAnnualYield == nil && minNetPremiumCNY == nil && maxSpread == nil && minIVRV == nil && minIVMinusRV == nil
+    }
+    public var count: Int {
+        [minAnnualYield, minNetPremiumCNY, maxSpread, minIVRV, minIVMinusRV].compactMap { $0 }.count
+    }
+    public var validationMessage: String? {
+        for value in [minAnnualYield, minNetPremiumCNY, maxSpread, minIVRV, minIVMinusRV].compactMap({ $0 }) {
+            guard value.isFinite, value >= 0 else { return "覆盖参数必须为有效非负数" }
+        }
+        if let spread = maxSpread, spread > 2 { return "价差比例不能超过 2" }
+        return nil
+    }
+    public func applying(to base: AdvancedSettings) -> AdvancedSettings {
+        var resolved = base
+        if let v = minAnnualYield { resolved.minAnnualYield = v }
+        if let v = minNetPremiumCNY { resolved.minNetPremiumCNY = v }
+        if let v = maxSpread { resolved.maxSpread = v }
+        if let v = minIVRV { resolved.minIVRV = v }
+        if let v = minIVMinusRV { resolved.minIVMinusRV = v }
+        return resolved
+    }
+}
+
 public enum AppearanceMode: String, Codable, CaseIterable, Sendable, Identifiable {
     case light, dark, system
     public var id: Self { self }
@@ -57,7 +122,8 @@ public struct EffectivePolicy: Codable, Equatable, Sendable {
     public let maxDTE: Int
     public let maxDelta: Double
     public let advanced: AdvancedSettings
-    public init(settings: StrategySettings, strategy: Strategy, market: Market, spot: Double) throws {
+    public init(settings: StrategySettings, strategy: Strategy, market: Market, spot: Double, defaults: MarketFilterDefaults = MarketFilterDefaults()) throws {
+        if let error = defaults.validationMessage { throw AnalysisError.message(error) }
         if let error = settings.validationMessage(for: strategy) { throw AnalysisError.message(error) }
         guard spot.isFinite, spot > 0 else { throw AnalysisError.message("标的现价不可用") }
         if strategy == .csp {
@@ -67,10 +133,11 @@ public struct EffectivePolicy: Codable, Equatable, Sendable {
             minStrike = max(Double(settings.minStrike) ?? spot, spot)
             maxStrike = min(Double(settings.maxStrike) ?? .greatestFiniteMagnitude, minStrike * 1.20)
         }
-        minDTE = Int(settings.minDTE) ?? 7
-        maxDTE = Int(settings.maxDTE) ?? (market == .us ? 60 : 90)
-        maxDelta = Double(settings.maxAbsoluteDelta) ?? 0.40
-        advanced = settings.advanced ?? AdvancedSettings()
+        minDTE = Int(settings.minDTE) ?? market.defaultMinDTE
+        maxDTE = Int(settings.maxDTE) ?? market.defaultMaxDTE
+        maxDelta = Double(settings.maxAbsoluteDelta) ?? defaults.maxAbsoluteDelta
+        let baseAdvanced = settings.advanced ?? defaults.advancedDefaults
+        advanced = settings.overrides?.applying(to: baseAdvanced) ?? baseAdvanced
         guard maxDTE >= minDTE, minDTE > 0, maxDTE <= 365 else { throw AnalysisError.message("DTE 需在 1–365 天内，且下限不超过上限") }
     }
 }

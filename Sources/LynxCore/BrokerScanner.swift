@@ -3,12 +3,12 @@ import Foundation
 public struct BrokerScanner: Sendable {
     public let port: UInt16
     public init(port: UInt16) { self.port = port }
-    public func scan(market: Market, stocks: [WatchStock]) async throws -> ScanOutcome {
+    public func scan(market: Market, stocks: [WatchStock], defaults: MarketFilterDefaults = MarketFilterDefaults()) async throws -> ScanOutcome {
         // FX is only requested after the broker proves the regular market is open.
         let state = try await worker { try BrokerSession(port: port).marketOpen(market) }
         guard state else { return .closed("休市 · 保留历史结果") }
         let rates = (try? await ExchangeRates.fetch()) ?? [:]
-        return try await worker { try BrokerSession(port: port).scan(market: market, stocks: stocks, fx: rates[market]) }
+        return try await worker { try BrokerSession(port: port).scan(market: market, stocks: stocks, fx: rates[market], defaults: defaults) }
     }
     public func resolve(market: Market, query: String) async throws -> WatchStock {
         try await worker { try BrokerSession(port: port).resolve(market: market, query: query) }
@@ -103,7 +103,7 @@ private final class BrokerSession {
         }
         var stock = try WatchStock(market: market, code: item.basic.security.code); stock.name = item.basic.name; return stock
     }
-    func scan(market: Market, stocks: [WatchStock], fx: Double?) throws -> ScanOutcome {
+    func scan(market: Market, stocks: [WatchStock], fx: Double?, defaults: MarketFilterDefaults) throws -> ScanOutcome {
         let start = Date(), today = MarketDate.day(start, market: market)
         guard try marketOpen(market) else { return .closed("休市 · 保留历史结果") }
         var results: [StockResult] = []
@@ -111,7 +111,7 @@ private final class BrokerSession {
             try Task.checkCancellation()
             let enabled = Strategy.allCases.filter { stock[$0].enabled }
             guard !enabled.isEmpty else { continue }
-            do { results += try scanStock(stock, enabled: enabled, today: today, fx: fx) }
+            do { results += try scanStock(stock, enabled: enabled, today: today, fx: fx, defaults: defaults) }
             catch is CancellationError { throw CancellationError() }
             catch {
                 results += enabled.map { direction in
@@ -125,7 +125,7 @@ private final class BrokerSession {
         result.finish(at: Date())
         return .result(result)
     }
-    func scanStock(_ stock: WatchStock, enabled: [Strategy], today: String, fx: Double?) throws -> [StockResult] {
+    func scanStock(_ stock: WatchStock, enabled: [Strategy], today: String, fx: Double?, defaults: MarketFilterDefaults) throws -> [StockResult] {
         let owner = QuoteSecurity(market: stock.market.openDCode, code: stock.code)
         var results = enabled.map { StockResult(stock: stock, strategy: $0) }
         for i in results.indices {
@@ -141,7 +141,7 @@ private final class BrokerSession {
         let dates = Array(Set((expiries.dateList ?? []).compactMap(\.strikeTime))).sorted()
         var policies: [Strategy: EffectivePolicy] = [:]
         for i in results.indices where results[i].reasons.isEmpty {
-            do { policies[results[i].strategy] = try EffectivePolicy(settings: stock[results[i].strategy], strategy: results[i].strategy, market: stock.market, spot: spot) }
+            do { policies[results[i].strategy] = try EffectivePolicy(settings: stock[results[i].strategy], strategy: results[i].strategy, market: stock.market, spot: spot, defaults: defaults) }
             catch { results[i].reasons = [error.localizedDescription] }
         }
         let selected = dates.filter { expiry in

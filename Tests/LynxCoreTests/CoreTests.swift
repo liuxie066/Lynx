@@ -119,8 +119,82 @@ import Testing
     badPluginPort.plugins = BrokerPluginsConfiguration(futuOpenD: FutuOpenDPluginConfig(enabled: true, port: 0))
     #expect(throws: ConfigurationError.self) { try file.validate(badPluginPort) }
 
-    // Catalog exposes bundled Futu plugin and reserved OM placeholder.
-    #expect(BrokerPluginDescriptor.catalog.map(\.id) == [.futuOpenD, .omOther])
+    // Catalog exposes bundled Futu plugin only (no placeholder plugin).
+    #expect(BrokerPluginDescriptor.catalog.map(\.id) == [.futuOpenD])
     #expect(BrokerPluginDescriptor.catalog[0].available && BrokerPluginDescriptor.catalog[0].bundled)
-    #expect(!BrokerPluginDescriptor.catalog[1].available)
+}
+
+@Test func marketFilterDefaultsAndSparseStockOverridesResolveCleanly() throws {
+    var defaults = MarketFilterDefaults()
+    defaults.maxAbsoluteDelta = 0.35
+    defaults.maxSpread = 0.40
+    defaults.minAnnualYield = 0.10
+    defaults.minNetPremiumCNY = 50
+    defaults.minIVRV = 1.08
+    defaults.minIVMinusRV = 0.04
+
+    // Inherit everything when stock has no overrides.
+    var plain = StrategySettings()
+    plain.enabled = true
+    plain.maxStrike = "400"
+    let inherited = try EffectivePolicy(settings: plain, strategy: .csp, market: .hk, spot: 420, defaults: defaults)
+    #expect(inherited.maxDelta == 0.35)
+    #expect(inherited.advanced.minIVRV == 1.08)
+    #expect(inherited.advanced.minIVMinusRV == 0.04)
+    #expect(inherited.minDTE == 7 && inherited.maxDTE == 90)
+    #expect(plain.overrideCount == 0)
+
+    // Sparse overrides replace only specified fields.
+    var custom = plain
+    var ov = AdvancedOverrides()
+    ov.minIVRV = 1.0
+    ov.minIVMinusRV = 0.0
+    custom.overrides = ov
+    #expect(custom.overrideCount == 2)
+    let resolved = try EffectivePolicy(settings: custom, strategy: .csp, market: .hk, spot: 420, defaults: defaults)
+    #expect(resolved.maxDelta == 0.35)
+    #expect(resolved.advanced.maxSpread == 0.40)
+    #expect(resolved.advanced.minIVRV == 1.0)
+    #expect(resolved.advanced.minIVMinusRV == 0.0)
+
+    custom.clearOverrides()
+    #expect(custom.overrideCount == 0 && custom.maxStrike == "400" && custom.enabled)
+}
+
+@Test func openDInstallerValidatesOfficialURLVersionAndLocalBundle() throws {
+    let official = URL(string: "https://softwaredownload.futunn.com/Futu_OpenD_10.12.7208_Mac.tar.gz")!
+    try OpenDInstaller.validateOfficialDownloadURL(official)
+    #expect(OpenDInstaller.parseVersion(from: official) == "10.12.7208")
+    #expect(OpenDInstaller.isNewer(remote: "10.12.7208", than: "10.11.7108"))
+    #expect(!OpenDInstaller.isNewer(remote: "10.11.7108", than: "10.11.7108"))
+    #expect(!OpenDInstaller.isNewer(remote: "10.10.9999", than: "10.11.7108"))
+    #expect(OpenDInstaller.isNewer(remote: "10.12.7208", than: nil))
+
+    #expect(throws: (any Error).self) {
+        try OpenDInstaller.validateOfficialDownloadURL(URL(string: "http://softwaredownload.futunn.com/Futu_OpenD_10.12.7208_Mac.tar.gz")!)
+    }
+    #expect(throws: (any Error).self) {
+        try OpenDInstaller.validateOfficialDownloadURL(URL(string: "https://evil.example.com/Futu_OpenD_10.12.7208_Mac.tar.gz")!)
+    }
+    #expect(throws: (any Error).self) {
+        try OpenDInstaller.validateOfficialDownloadURL(URL(string: "https://softwaredownload.futunn.com/Futu_OpenD.exe")!)
+    }
+
+    // Inspect temporary synthetic Futu_OpenD.app bundle.
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let app = dir.appendingPathComponent("Futu_OpenD.app", isDirectory: true)
+    let contents = app.appendingPathComponent("Contents", isDirectory: true)
+    try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+    let plist: [String: Any] = [
+        "CFBundleIdentifier": "cn.futu.FutuOpenDGUI",
+        "CFBundleShortVersionString": "10.11.7108"
+    ]
+    let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+    try data.write(to: contents.appendingPathComponent("Info.plist"))
+
+    let detected = OpenDInstallation.detect(searchPaths: [app.path])
+    #expect(detected?.version == "10.11.7108")
+    #expect(detected?.bundleIdentifier == "cn.futu.FutuOpenDGUI")
+    #expect(detected?.path == app.path)
 }

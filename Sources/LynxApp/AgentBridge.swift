@@ -93,11 +93,18 @@ extension AppStore {
                 if let value = args["minStrike"] { setting.minStrike = value }; if let value = args["maxStrike"] { setting.maxStrike = value }
                 if let value = args["minDTE"] { setting.minDTE = value }; if let value = args["maxDTE"] { setting.maxDTE = value }
                 if let value = args["maxAbsoluteDelta"] { setting.maxAbsoluteDelta = value }
-                var advanced = setting.advanced ?? AdvancedSettings()
-                for (name, key) in [("minAnnualYield", \AdvancedSettings.minAnnualYield), ("minNetPremiumCNY", \.minNetPremiumCNY), ("maxSpread", \.maxSpread), ("minIVRV", \.minIVRV), ("minIVMinusRV", \.minIVMinusRV)] {
-                    if let text = args[name] { guard let value = Double(text) else { throw AnalysisError.message("\(name) 必须为数字") }; advanced[keyPath: key] = value }
+                var overrides = setting.overrides ?? AdvancedOverrides()
+                var changedOverride = false
+                for (name, key) in [("minAnnualYield", \AdvancedOverrides.minAnnualYield), ("minNetPremiumCNY", \.minNetPremiumCNY), ("maxSpread", \.maxSpread), ("minIVRV", \.minIVRV), ("minIVMinusRV", \.minIVMinusRV)] {
+                    if let text = args[name] {
+                        if text.isEmpty { overrides[keyPath: key] = nil; changedOverride = true }
+                        else { guard let value = Double(text) else { throw AnalysisError.message("\(name) 必须为数字") }; overrides[keyPath: key] = value; changedOverride = true }
+                    }
                 }
-                setting.advanced = advanced
+                if changedOverride {
+                    setting.overrides = overrides.isEmpty ? nil : overrides
+                    setting.advanced = nil
+                }
             }
             if let error = setting.validationMessage(for: strategy) { throw AnalysisError.message(error) }
             settings(stockID: stock.id, strategy: strategy).wrappedValue = setting

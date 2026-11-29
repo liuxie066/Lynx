@@ -154,17 +154,21 @@ struct RootView: View {
     private var sidebarStatusColor: Color {
         if store.preview { return .secondary }
         if !store.futuPluginEnabled { return .secondary }
+        if store.installingOpenD { return Theme.accent }
+        if store.openDInstallation == nil { return .secondary }
         if store.connectionFault != nil { return Theme.error }
         if store.lastHandshake != nil || Market.allCases.contains(where: { store.record($0).lastSuccess != nil }) {
             return Theme.success
         }
-        return .secondary
+        return Theme.warning
     }
 
     private var sidebarStatusText: String {
         if store.preview { return "界面预览 · 离线数据" }
-        if store.refreshing { return store.progress.isEmpty ? "正在刷新…" : store.progress }
+        if store.installingOpenD { return "正在安装 OpenD…" }
         if !store.futuPluginEnabled { return "OpenD 插件已停用" }
+        if store.openDInstallation == nil { return "OpenD 未安装" }
+        if store.refreshing { return store.progress.isEmpty ? "正在刷新…" : store.progress }
         return store.connectionMessage
     }
 
