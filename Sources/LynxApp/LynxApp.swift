@@ -421,7 +421,7 @@ struct RootView: View {
             HStack(spacing: 0) {
                 if store.sidebarVisible {
                     VStack(alignment: .leading, spacing: 0) {
-                        // Compact 40pt titlebar zone matching Cindy (occupied by traffic lights + pinned Lynx brand & toggle).
+                        // Compact 40pt titlebar zone matching macOS compact chrome (traffic lights + pinned toggle).
                         Color.clear.frame(height: 40)
 
                         VStack(spacing: 2) {
@@ -429,29 +429,28 @@ struct RootView: View {
                                 navigationButton(item)
                             }
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.top, 6)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 8)
 
                         Spacer()
 
                         Rectangle()
                             .fill(Theme.divider)
                             .frame(height: 1)
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 8)
 
                         VStack(spacing: 2) {
                             navigationButton(.settings)
                         }
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 8)
                         .padding(.bottom, 6)
 
-                        HStack(alignment: .center, spacing: 10) {
+                        HStack(alignment: .center, spacing: 8) {
                             Circle()
                                 .fill(sidebarStatusColor)
                                 .frame(width: 6.5, height: 6.5)
                                 .shadow(color: sidebarStatusColor.opacity(0.35), radius: 2, x: 0, y: 0)
-                                .frame(width: 18, alignment: .center)
+                                .frame(width: 16, alignment: .center)
                                 .accessibilityHidden(true)
                             Text(sidebarStatusText)
                                 .font(.system(size: 12))
@@ -459,10 +458,10 @@ struct RootView: View {
                                 .lineLimit(2)
                         }
                         .help(sidebarStatusText)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 14)
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 12)
                     }
-                    .frame(width: 224)
+                    .frame(width: 216)
                     .frame(maxHeight: .infinity)
                     .background {
                         if reduceTransparency {
@@ -568,23 +567,23 @@ struct RootView: View {
     private func navigationButton(_ page: Page) -> some View {
         let isSelected = store.page == page
         return Button { store.page = page } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: page.symbol)
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.system(size: 13.5, weight: .regular))
                     .foregroundStyle(controlActiveState == .inactive ? .secondary : Theme.accent)
-                    .frame(width: 18, alignment: .center)
+                    .frame(width: 16, alignment: .center)
                 Text(page.rawValue)
-                    .font(.system(size: 13.5, weight: isSelected ? .medium : .regular))
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(Theme.ink)
                 Spacer()
             }
-            .padding(.horizontal, 6)
-            .frame(height: 34)
+            .padding(.horizontal, 8)
+            .frame(height: 31)
             .background(
                 isSelected
                     ? (controlActiveState == .inactive ? Theme.inactiveSelection : Theme.sidebarSelection)
                     : .clear,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
             )
             .contentShape(Rectangle())
         }
