@@ -104,6 +104,10 @@ struct PluginsPage: View {
                     }
                     .padding(.horizontal, Theme.inset)
                     .padding(.vertical, 20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background {
+                        Rectangle().fill(Theme.subtle)
+                    }
                 }
             }
         }
@@ -228,7 +232,7 @@ struct PluginsPage: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 12)
-                        .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                     }
                     if let err = store.openDInstallError {
@@ -306,7 +310,7 @@ struct PluginsPage: View {
                         .padding(10)
                 }
                 .frame(maxHeight: 150)
-                .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
             }
         }
@@ -324,7 +328,7 @@ struct PluginsPage: View {
         case .fault:
             statusBadge("连接异常", color: Theme.error, bg: Theme.errorBackground)
         case .notInstalled:
-            statusBadge("未安装", color: .secondary, bg: Theme.subtle)
+            statusBadge("未安装", color: .secondary, bg: Theme.panel)
         }
     }
 
@@ -458,7 +462,7 @@ struct PluginsPage: View {
                         statusBadge(
                             store.checkAccountCoverage ? "已开启" : "已关闭",
                             color: store.checkAccountCoverage ? Theme.success : .secondary,
-                            bg: store.checkAccountCoverage ? Theme.successBackground : Theme.subtle
+                            bg: store.checkAccountCoverage ? Theme.successBackground : Theme.panel
                         )
                     }
                     Text("默认关闭。开启后只读查询本机 OpenD 实盘资金与正股持仓（扣除已有空头期权占用），按 OM 口径筛除无法覆盖 1 手 CSP / CC 的合约。")
@@ -533,7 +537,7 @@ struct PluginsPage: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
-                .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
             }
         }
