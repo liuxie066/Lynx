@@ -16,7 +16,18 @@ import LynxCore
     @Published var connectionFault: String?
     @Published var checking = false
     @Published var lastHandshake: Date?
+    @Published var lastHandshakeServerVersion: Int?
     @Published var portText = "11111"
+    @Published var openDInstallation: OpenDInstallation?
+    @Published var openDRunning = false
+    @Published var openDLatestRelease: OpenDReleaseInfo?
+    @Published var checkingOpenDRelease = false
+    @Published var openDReleaseError: String?
+    @Published var installingOpenD = false
+    @Published var openDInstallProgress: OpenDInstallProgress?
+    @Published var openDInstallLogs: [String] = []
+    @Published var openDInstallStartedAt: Date?
+    @Published var openDInstallError: String?
     @Published var records: [String: MarketRecord] = [:]
     @Published var refreshing = false
     @Published var progress = ""
@@ -31,14 +42,14 @@ import LynxCore
     private var checkTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var timerTask: Task<Void, Never>?
+    private var openDReleaseTask: Task<Void, Never>?
+    private var openDInstallTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private var sleeping = false
     private var started = false
     var openMainWindow: (() -> Void)?
     var agentBridge: AgentBridge?
-    var scan: @Sendable (UInt16, Market, [WatchStock]) async throws -> ScanOutcome = { port, market, stocks in
-        try await BrokerScanner(port: port).scan(market: market, stocks: stocks)
-    }
+    var scan: (@Sendable (UInt16, Market, [WatchStock]) async throws -> ScanOutcome)?
 
     var resolve: @Sendable (UInt16, Market, String) async throws -> WatchStock = { port, market, query in
         try await BrokerScanner(port: port).resolve(market: market, query: query)
@@ -75,6 +86,7 @@ import LynxCore
                         records[key]?.message = "历史结果 · 等待刷新"
                         if saved.configuration.port != configuration.port ||
                            saved.configuration.effectivePlugins != configuration.effectivePlugins ||
+                           saved.configuration.marketDefaults != configuration.marketDefaults ||
                            saved.configuration.stocks != configuration.stocks {
                             records[key]?.invalidate()
                         }
@@ -89,11 +101,29 @@ import LynxCore
         if !futuPluginEnabled {
             connectionMessage = "富途 / moomoo 插件已停用"
         }
+        refreshOpenDInstallation()
     }
     var preferences: Preferences { configuration.preferences ?? Preferences() }
     var futuPlugin: FutuOpenDPluginConfig { configuration.effectivePlugins.futuOpenD }
     var futuPluginEnabled: Bool { futuPlugin.enabled }
     var stocks: [WatchStock] { configuration.stocks.filter { $0.market == market } }
+    func marketDefaults(_ market: Market) -> MarketFilterDefaults {
+        configuration.effectiveMarketDefaults(for: market)
+    }
+    func setMarketDefaults(_ value: MarketFilterDefaults, for market: Market) {
+        guard value.validationMessage == nil else { return }
+        guard configuration.effectiveMarketDefaults(for: market) != value else { return }
+        configuration.setMarketDefaults(value, for: market)
+        invalidate(market)
+        save()
+    }
+    func resetMarketDefaults(for market: Market) {
+        setMarketDefaults(MarketFilterDefaults(), for: market)
+    }
+    var openDUpdateAvailable: Bool {
+        guard let latest = openDLatestRelease else { return false }
+        return OpenDInstaller.isNewer(remote: latest.version, than: openDInstallation?.version)
+    }
     func record(_ market: Market) -> MarketRecord {
         var value = records[market.rawValue] ?? MarketRecord()
         if let date = value.result?.completedAt, Date().timeIntervalSince(date) > 300 { value.stale = true }
@@ -146,7 +176,92 @@ import LynxCore
     }
     func systemWillSleep() { sleeping = true; refreshTask?.cancel(); checkTask?.cancel() }
     func systemDidWake() { sleeping = false; refresh(manual: false) }
-    func stop() { refreshTask?.cancel(); checkTask?.cancel(); timerTask?.cancel(); agentBridge?.stop() }
+    func stop() {
+        refreshTask?.cancel(); checkTask?.cancel(); timerTask?.cancel()
+        openDReleaseTask?.cancel(); openDInstallTask?.cancel()
+        agentBridge?.stop()
+    }
+    func refreshOpenDInstallation() {
+        openDInstallation = OpenDInstallation.detect(customPath: futuPlugin.customAppPath)
+        openDRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "cn.futu.FutuOpenDGUI").isEmpty
+    }
+    func setCustomOpenDAppPath(_ path: String) {
+        var plugins = configuration.effectivePlugins
+        plugins.futuOpenD.customAppPath = path
+        configuration.plugins = plugins
+        save()
+        refreshOpenDInstallation()
+    }
+    func checkLatestOpenDRelease() {
+        guard !checkingOpenDRelease, !preview else { return }
+        checkingOpenDRelease = true
+        openDReleaseError = nil
+        openDReleaseTask = Task {
+            defer { checkingOpenDRelease = false; openDReleaseTask = nil }
+            do {
+                let info = try await OpenDInstaller.checkLatestRelease()
+                try Task.checkCancellation()
+                openDLatestRelease = info
+            } catch is CancellationError {
+            } catch {
+                openDReleaseError = error.localizedDescription
+            }
+        }
+    }
+    func startOpenDInstall() {
+        guard !installingOpenD, !preview else { return }
+        installingOpenD = true
+        openDInstallError = nil
+        openDInstallLogs = []
+        openDInstallStartedAt = Date()
+        openDInstallProgress = OpenDInstallProgress(step: 1, title: "解析富途官方最新版本…", detail: OpenDReleaseInfo.officialRedirectURL.absoluteString, fraction: 0.02)
+        openDInstallTask = Task { [weak self] in
+            defer {
+                self?.installingOpenD = false
+                self?.openDInstallTask = nil
+            }
+            guard let self else { return }
+            do {
+                let release: OpenDReleaseInfo
+                if let cached = self.openDLatestRelease {
+                    release = cached
+                } else {
+                    release = try await OpenDInstaller.checkLatestRelease()
+                    self.openDLatestRelease = release
+                }
+                let installed = try await OpenDInstaller.install(
+                    release: release,
+                    onProgress: { [weak self] progress in
+                        Task { @MainActor in self?.openDInstallProgress = progress }
+                    },
+                    onLog: { [weak self] line in
+                        Task { @MainActor in self?.openDInstallLogs.append(line) }
+                    }
+                )
+                try Task.checkCancellation()
+                var plugins = self.configuration.effectivePlugins
+                plugins.futuOpenD.customAppPath = installed.path
+                self.configuration.plugins = plugins
+                self.save()
+                self.refreshOpenDInstallation()
+                self.connectionFault = nil
+                self.connectionMessage = "安装完成 · 请打开官方 OpenD 登录"
+            } catch is CancellationError {
+                self.openDInstallLogs.append("安装已取消")
+            } catch {
+                self.openDInstallError = error.localizedDescription
+                self.openDInstallLogs.append("失败：\(error.localizedDescription)")
+            }
+        }
+    }
+    func cancelOpenDInstall() { openDInstallTask?.cancel() }
+    func launchOpenDApp() {
+        guard let path = openDInstallation?.path else { return }
+        let url = URL(fileURLWithPath: path)
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, _ in
+            Task { @MainActor in self?.refreshOpenDInstallation() }
+        }
+    }
     func showCloseReminder() {
         guard !preferences.closeReminderShown, !preview else { return }
         var pref = preferences; pref.closeReminderShown = true; setPreferences(pref)
@@ -163,6 +278,30 @@ import LynxCore
         guard futuPluginEnabled else { throw AnalysisError.message("富途 / moomoo 插件未启用，请先在插件页启用") }
         let stock = try await resolve(configuration.port, market, query)
         try Task.checkCancellation()
+        try insertStock(stock)
+        if let storageError { throw AnalysisError.message(storageError) }
+        return stock
+    }
+    func addConfiguredStock(query: String, market: Market, csp: StrategySettings, cc: StrategySettings) async throws -> WatchStock {
+        var preparedCSP = csp
+        var preparedCC = cc
+        if preparedCSP.minDTE.isEmpty { preparedCSP.minDTE = String(market.defaultMinDTE) }
+        if preparedCSP.maxDTE.isEmpty { preparedCSP.maxDTE = String(market.defaultMaxDTE) }
+        if preparedCC.minDTE.isEmpty { preparedCC.minDTE = String(market.defaultMinDTE) }
+        if preparedCC.maxDTE.isEmpty { preparedCC.maxDTE = String(market.defaultMaxDTE) }
+        if let err = preparedCSP.validationMessage(for: .csp) { throw AnalysisError.message("CSP：\(err)") }
+        if let err = preparedCC.validationMessage(for: .cc) { throw AnalysisError.message("CC：\(err)") }
+
+        var stock: WatchStock
+        if preview {
+            stock = try WatchStock(market: market, code: query)
+        } else {
+            guard futuPluginEnabled else { throw AnalysisError.message("富途 / moomoo 插件未启用，请先在插件页启用") }
+            stock = try await resolve(configuration.port, market, query)
+            try Task.checkCancellation()
+        }
+        stock.csp = preparedCSP
+        stock.cc = preparedCC
         try insertStock(stock)
         if let storageError { throw AnalysisError.message(storageError) }
         return stock
@@ -296,10 +435,21 @@ import LynxCore
                 records[market.rawValue, default: MarketRecord()].lastAttempt = now
                 progress = "正在刷新\(market.title)…"
                 do {
-                    let outcome = try await scan(config.port, market, config.stocks.filter { $0.market == market })
+                    let marketStocks = config.stocks.filter { $0.market == market }
+                    let outcome: ScanOutcome
+                    if let customScan = scan {
+                        outcome = try await customScan(config.port, market, marketStocks)
+                    } else {
+                        outcome = try await BrokerScanner(port: config.port).scan(
+                            market: market,
+                            stocks: marketStocks,
+                            defaults: config.effectiveMarketDefaults(for: market)
+                        )
+                    }
                     try Task.checkCancellation()
                     guard config.port == configuration.port,
                           config.effectivePlugins == configuration.effectivePlugins,
+                          config.marketDefaults == configuration.marketDefaults,
                           config.stocks == configuration.stocks else { break }
                     switch outcome {
                     case .closed(let message):
@@ -351,7 +501,9 @@ import LynxCore
             do {
                 let report = try await OpenDClient(port: port).probe(timeout: .seconds(8)); try Task.checkCancellation()
                 lastHandshake = report.checkedAt
+                lastHandshakeServerVersion = report.serverVersion
                 connectionFault = nil
+                refreshOpenDInstallation()
                 connectionMessage = "握手成功 · OpenD \(report.serverVersion)；刷新将检查行情权限"
             } catch is CancellationError { connectionMessage = "检查已取消" }
             catch {

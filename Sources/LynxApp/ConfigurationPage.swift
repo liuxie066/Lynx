@@ -3,69 +3,484 @@ import SwiftUI
 import LynxCore
 #endif
 
+private struct ThresholdFieldMeta: Identifiable {
+    let id: String
+    let title: String
+    let unit: String
+    let description: String
+    let isPercent: Bool
+
+    static let all: [ThresholdFieldMeta] = [
+        ThresholdFieldMeta(
+            id: "maxDelta",
+            title: "最大绝对 Delta",
+            unit: "",
+            description: "限制期权被行权的近似概率上限。数值越小越保守，例如 0.35 表示 |Delta| 不超过 0.35。",
+            isPercent: false
+        ),
+        ThresholdFieldMeta(
+            id: "maxSpread",
+            title: "最大价差比例",
+            unit: "",
+            description: "买卖价差与中间价的比值上限：(Ask − Bid) / Mid。用于过滤流动性差、滑点过大的合约。",
+            isPercent: false
+        ),
+        ThresholdFieldMeta(
+            id: "minAnnual",
+            title: "最低年化收益率",
+            unit: "%",
+            description: "扣除估算手续费后的年化净权利金收益率下限。低于此阈值的合约会被筛除。",
+            isPercent: true
+        ),
+        ThresholdFieldMeta(
+            id: "minPrem",
+            title: "最低净权利金",
+            unit: "CNY",
+            description: "单手合约扣除手续费后的最低净权利金（按公开汇率折算人民币），避免收益过低不划算。",
+            isPercent: false
+        ),
+        ThresholdFieldMeta(
+            id: "minIVRV",
+            title: "最低 IV / RV",
+            unit: "",
+            description: "隐含波动率与历史波动率的比值下限。大于 1 表示当前期权定价相对历史波动偏贵，更利于卖方。",
+            isPercent: false
+        ),
+        ThresholdFieldMeta(
+            id: "minIVMinusRV",
+            title: "最低 IV − RV",
+            unit: "",
+            description: "隐含波动率减去历史波动率的绝对差值下限（小数表示，如 0.04 = 4 个百分点），与 IV/RV 共同把关溢价空间。",
+            isPercent: false
+        )
+    ]
+}
+
+private struct InfoPopoverButton: View {
+    let title: String
+    let description: String
+    @ViewState<Bool> private var presented = false
+
+    var body: some View {
+        Button { presented.toggle() } label: {
+            Image(systemName: "info.circle")
+                .font(.system(size: 12))
+                .foregroundStyle(presented ? Theme.accent : .secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("查看\(title)说明")
+        .popover(isPresented: $presented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(description)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(width: 270, alignment: .leading)
+        }
+    }
+}
+
+private func formatDecimal(_ value: Double) -> String {
+    if value == value.rounded() { return String(format: "%.0f", value) }
+    var text = String(format: "%.4f", value)
+    while text.hasSuffix("0") { text.removeLast() }
+    if text.hasSuffix(".") { text.removeLast() }
+    return text
+}
+
 struct ConfigurationPage: View {
     @EnvironmentObject private var store: AppStore
     @ViewState<Bool> private var adding = false
     @ViewState<Bool> private var resolving = false
     @ViewState<Task<Void, Never>?> private var addTask = nil
     @ViewState<String> private var symbol = ""
+    @ViewState<Bool> private var addCSPEnabled = true
+    @ViewState<String> private var addCSPMinStrike = ""
+    @ViewState<String> private var addCSPMaxStrike = ""
+    @ViewState<Bool> private var addCCEnabled = false
+    @ViewState<String> private var addCCMinStrike = ""
+    @ViewState<String> private var addCCMaxStrike = ""
     @ViewState<String?> private var addError = nil
+
     var body: some View {
+        let marketDefaults = store.marketDefaults(store.market)
         HStack(spacing: 16) {
             MarketPicker()
             Spacer()
-            Text(store.preview ? "预览修改不保存" : "更改自动保存在本机").font(.callout).foregroundStyle(.secondary)
-            Button { addError = nil; symbol = ""; adding = true } label: { Label("添加股票", systemImage: "plus") }.buttonStyle(.borderedProminent).controlSize(.large)
+            Button {
+                addError = nil
+                symbol = ""
+                addCSPEnabled = true
+                addCSPMinStrike = ""
+                addCSPMaxStrike = ""
+                addCCEnabled = false
+                addCCMinStrike = ""
+                addCCMaxStrike = ""
+                adding = true
+            } label: {
+                Label("添加股票", systemImage: "plus")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
         }
-        ForEach(Strategy.allCases) { strategy in
-            Card {
-                StrategyHeader(strategy: strategy, detail: "\(store.market.currency) · 两个方向独立配置")
-                Divider()
-                ConfigurationHeader()
-                if store.stocks.isEmpty {
-                    EmptyState(symbol: "plus.circle", title: "还没有关注股票", detail: "添加股票后，分别设置 CSP 和 CC 的行权价与期限。")
-                }
-                ForEach(store.stocks) { stock in
-                    ConfigurationRow(code: stock.code, name: stock.name, market: stock.market, strategy: strategy, settings: store.settings(stockID: stock.id, strategy: strategy))
-                        .contextMenu { Button("移除关注股票", role: .destructive) { store.removeStock(stock.id) } }
+
+        VStack(alignment: .leading, spacing: 8) {
+            Text("通用配置")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 6)
+            UniversalFilterCard(market: store.market, defaults: marketDefaults) { updated in
+                store.setMarketDefaults(updated, for: store.market)
+            } onReset: {
+                store.resetMarketDefaults(for: store.market)
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 8) {
+            Text("标的配置")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 6)
+                .padding(.top, 4)
+
+            ForEach(Strategy.allCases) { strategy in
+                Card {
+                    HStack(spacing: 10) {
+                        Text(strategy.rawValue)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.selectionInk)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Theme.selection, in: Capsule())
+                        Text(strategy.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
+                        Spacer(minLength: 16)
+                        Text(store.market.currency)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, Theme.inset)
+                    .frame(minHeight: 56)
                     Divider()
+                    ConfigurationHeader()
+                    if store.stocks.isEmpty {
+                        EmptyState(symbol: "plus.circle", title: "还没有关注股票", detail: "添加股票并设定行权价，DTE 自动按市场默认填入。")
+                    }
+                    ForEach(store.stocks) { stock in
+                        ConfigurationRow(
+                            code: stock.code,
+                            name: stock.name,
+                            market: stock.market,
+                            strategy: strategy,
+                            defaults: marketDefaults,
+                            settings: store.settings(stockID: stock.id, strategy: strategy),
+                            onRemove: { store.removeStock(stock.id) }
+                        )
+                        .contextMenu { Button("移除关注股票", role: .destructive) { store.removeStock(stock.id) } }
+                        Divider()
+                    }
+                    Text(strategy == .csp
+                         ? "最高行权价作为接货上限；空白 DTE 默认美股 7–60 天、港股 7–90 天。"
+                         : "不填写持仓成本；收益率基数采用当前股价 × 一手期权对应的真实股数。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, Theme.inset)
+                        .padding(.vertical, 13)
                 }
-                Text(strategy == .csp ? "最高行权价作为接货上限。空白 DTE 默认美股 7–60 天、港股 7–90 天；默认 Delta 上限 0.40。" : "不填写持仓成本。收益率基数采用当前股价 × 一手期权对应的真实股数。")
-                    .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Theme.inset).padding(.vertical, 14)
             }
         }
         .sheet(isPresented: $adding) {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("添加\(store.market.title)股票").font(.title2.weight(.semibold))
-                TextField(store.market == .us ? "股票代码，例如 AAPL" : "股票代码，例如 00700", text: $symbol).textFieldStyle(.roundedBorder).accessibilityLabel("股票名称或代码").disabled(resolving)
-                Text("可输入股票名称或代码；通过 OpenD 验证，名称不唯一时会提示选择。").font(.callout).foregroundStyle(.secondary)
-                if let addError { Text(addError).foregroundStyle(.red).font(.callout) }
-                HStack {
-                    Spacer()
-                    Button("取消", role: .cancel) {
-                        if resolving { addTask?.cancel() } else { adding = false }
-                    }.keyboardShortcut(.cancelAction)
-                    Button(resolving ? "识别中…" : "添加") {
-                        resolving = true
-                        let query = symbol, market = store.market
-                        addTask = Task {
-                            defer { resolving = false; addTask = nil }
-                            do {
-                                if store.preview { try store.addStock(code: query) }
-                                else { _ = try await store.resolveAndAdd(query, market: market) }
-                                symbol = ""; addError = nil; adding = false
-                            } catch {
-                                if Task.isCancelled { adding = false }
-                                else { addError = error.localizedDescription }
-                            }
-                        }
-                    }.keyboardShortcut(.defaultAction).disabled(resolving || symbol.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }.padding(28).frame(width: 420)
-                .interactiveDismissDisabled(resolving)
-                .onDisappear { addTask?.cancel() }
+            addStockSheet
         }
+    }
+
+    private var addStockSheet: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("添加股票").font(.system(size: 17, weight: .semibold))
+                Spacer()
+                Text("\(store.market.title) · \(store.market.currency)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.bottom, 16)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("股票名称或代码").font(.system(size: 12.5, weight: .medium))
+                TextField(store.market == .us ? "例如：NVDA、英伟达" : "例如：00700、腾讯", text: $symbol)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("股票名称或代码")
+                    .disabled(resolving)
+            }
+            .padding(.bottom, 16)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("CSP").font(.system(size: 13.5, weight: .semibold))
+                        Text("现金担保卖出看跌").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("启用 CSP", isOn: $addCSPEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(resolving)
+                }
+                if addCSPEnabled {
+                    HStack(spacing: 12) {
+                        sheetStrikeField("最低行权价", placeholder: "自动", text: $addCSPMinStrike, required: false)
+                        sheetStrikeField("最高行权价（接货上限）", placeholder: "必填", text: $addCSPMaxStrike, required: true)
+                    }
+                }
+            }
+            .padding(.vertical, 15)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("CC").font(.system(size: 13.5, weight: .semibold))
+                        Text("备兑卖出看涨").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("启用 CC", isOn: $addCCEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(resolving)
+                }
+                if addCCEnabled {
+                    HStack(spacing: 12) {
+                        sheetStrikeField("最低行权价", placeholder: "自动", text: $addCCMinStrike, required: false)
+                        sheetStrikeField("最高行权价", placeholder: "自动", text: $addCCMaxStrike, required: false)
+                    }
+                }
+            }
+            .padding(.vertical, 15)
+
+            Text("DTE 自动按市场默认填入（美股 7–60 天 / 港股 7–90 天），添加后可在列表中修改。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+                .padding(.bottom, 16)
+
+            if let addError {
+                Text(addError)
+                    .foregroundStyle(Theme.error)
+                    .font(.system(size: 12))
+                    .padding(.bottom, 12)
+            }
+
+            HStack(spacing: 10) {
+                Spacer()
+                Button("取消", role: .cancel) {
+                    if resolving { addTask?.cancel() } else { adding = false }
+                }
+                .keyboardShortcut(.cancelAction)
+                Button(resolving ? "识别中…" : "添加") {
+                    submitAddStock()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(resolving || symbol.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 440)
+        .interactiveDismissDisabled(resolving)
+        .onDisappear { addTask?.cancel() }
+    }
+
+    private func sheetStrikeField(_ label: String, placeholder: String, text: Binding<String>, required: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 2) {
+                Text(label).font(.system(size: 12)).foregroundStyle(.secondary)
+                if required {
+                    Text("*").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                }
+            }
+            HStack(spacing: 6) {
+                TextField(placeholder, text: text)
+                    .textFieldStyle(.roundedBorder)
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .disabled(resolving)
+                Text(store.market.currency)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func submitAddStock() {
+        var csp = StrategySettings()
+        csp.enabled = addCSPEnabled
+        csp.minStrike = addCSPMinStrike.trimmingCharacters(in: .whitespacesAndNewlines)
+        csp.maxStrike = addCSPMaxStrike.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var cc = StrategySettings()
+        cc.enabled = addCCEnabled
+        cc.minStrike = addCCMinStrike.trimmingCharacters(in: .whitespacesAndNewlines)
+        cc.maxStrike = addCCMaxStrike.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let query = symbol, market = store.market
+        addError = nil
+        resolving = true
+        addTask = Task {
+            defer { resolving = false; addTask = nil }
+            do {
+                _ = try await store.addConfiguredStock(query: query, market: market, csp: csp, cc: cc)
+                symbol = ""; addError = nil; adding = false
+            } catch {
+                if Task.isCancelled { adding = false }
+                else { addError = error.localizedDescription }
+            }
+        }
+    }
+}
+
+private struct UniversalFilterCard: View {
+    let market: Market
+    let defaults: MarketFilterDefaults
+    let onChange: (MarketFilterDefaults) -> Void
+    let onReset: () -> Void
+    @ViewState<Bool> private var expanded = false
+
+    private var summary: String {
+        let ann = formatDecimal(defaults.minAnnualYield * 100)
+        return "Delta ≤ \(formatDecimal(defaults.maxAbsoluteDelta)) · 价差 ≤ \(formatDecimal(defaults.maxSpread)) · 年化 ≥ \(ann)% · 净权利金 ≥ \(formatDecimal(defaults.minNetPremiumCNY)) CNY · IV/RV ≥ \(formatDecimal(defaults.minIVRV))"
+    }
+
+    var body: some View {
+        Card {
+            HStack(spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text("\(market.title)筛选门槛")
+                        .font(.system(size: 14.5, weight: .semibold))
+                    Text(expanded ? "CSP 与 CC 共用" : summary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 16)
+                if expanded {
+                    Button("恢复默认", action: onReset)
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Theme.accent)
+                }
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
+                } label: {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("\(expanded ? "收起" : "展开")\(market.title)通用配置")
+                .accessibilityValue(expanded ? "已展开" : "已收起")
+            }
+            .padding(.horizontal, Theme.inset)
+            .padding(.vertical, 15)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
+            }
+
+            if expanded {
+                Divider()
+                VStack(spacing: 0) {
+                    universalPairRow(
+                        left: ThresholdFieldMeta.all[0], leftValue: binding(\.maxAbsoluteDelta),
+                        right: ThresholdFieldMeta.all[1], rightValue: binding(\.maxSpread)
+                    )
+                    Divider().padding(.horizontal, Theme.inset)
+                    universalPairRow(
+                        left: ThresholdFieldMeta.all[2], leftValue: percentBinding(\.minAnnualYield),
+                        right: ThresholdFieldMeta.all[3], rightValue: binding(\.minNetPremiumCNY)
+                    )
+                    Divider().padding(.horizontal, Theme.inset)
+                    universalPairRow(
+                        left: ThresholdFieldMeta.all[4], leftValue: binding(\.minIVRV),
+                        right: ThresholdFieldMeta.all[5], rightValue: binding(\.minIVMinusRV)
+                    )
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    private func universalPairRow(
+        left: ThresholdFieldMeta, leftValue: Binding<Double>,
+        right: ThresholdFieldMeta, rightValue: Binding<Double>
+    ) -> some View {
+        HStack(spacing: 36) {
+            universalFieldCell(meta: left, value: leftValue)
+            universalFieldCell(meta: right, value: rightValue)
+        }
+        .padding(.horizontal, Theme.inset)
+        .padding(.vertical, 11)
+    }
+
+    private func universalFieldCell(meta: ThresholdFieldMeta, value: Binding<Double>) -> some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 5) {
+                Text(meta.title).font(.system(size: 13))
+                InfoPopoverButton(title: meta.title, description: meta.description)
+            }
+            Spacer(minLength: 10)
+            HStack(spacing: 6) {
+                TextField(meta.title, value: value, format: .number)
+                    .textFieldStyle(.roundedBorder)
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 96)
+                    .accessibilityLabel("通用 \(meta.title)")
+                if !meta.unit.isEmpty {
+                    Text(meta.unit)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, alignment: .leading)
+                } else {
+                    Color.clear.frame(width: 28, height: 1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func binding(_ keyPath: WritableKeyPath<MarketFilterDefaults, Double>) -> Binding<Double> {
+        Binding(
+            get: { defaults[keyPath: keyPath] },
+            set: { newValue in
+                var updated = defaults
+                updated[keyPath: keyPath] = newValue
+                onChange(updated)
+            }
+        )
+    }
+
+    private func percentBinding(_ keyPath: WritableKeyPath<MarketFilterDefaults, Double>) -> Binding<Double> {
+        Binding(
+            get: { (defaults[keyPath: keyPath] * 10000).rounded() / 100 },
+            set: { newPercent in
+                var updated = defaults
+                updated[keyPath: keyPath] = newPercent / 100
+                onChange(updated)
+            }
+        )
     }
 }
 
@@ -75,7 +490,7 @@ private struct ConfigurationHeader: View {
             Text("标的").frame(width: 190, alignment: .leading)
             Text("启用").frame(width: 48)
             ForEach(["最低行权价", "最高行权价", "最短 DTE", "最长 DTE"], id: \.self) { Text($0).frame(maxWidth: .infinity, alignment: .leading) }
-            Text("").frame(width: 90)
+            Text("").frame(width: 100)
         }.font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
             .padding(.horizontal, Theme.inset).padding(.vertical, 10).background(Theme.subtle)
         Divider()
@@ -87,79 +502,219 @@ private struct ConfigurationRow: View {
     let name: String?
     let market: Market
     let strategy: Strategy
+    let defaults: MarketFilterDefaults
     @Binding var settings: StrategySettings
+    let onRemove: () -> Void
     @ViewState<Bool> private var expanded = false
+
     var body: some View {
+        let count = settings.overrideCount
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(code).fontWeight(.semibold)
-                    if let name, !name.isEmpty { Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(name) }
+                    if let name, !name.isEmpty {
+                        Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(name)
+                    }
                 }.frame(width: 190, alignment: .leading)
-                Toggle("启用 \(code) \(strategy.rawValue)", isOn: $settings.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small).frame(width: 48)
+                Toggle("启用 \(code) \(strategy.rawValue)", isOn: $settings.enabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .frame(width: 48)
                 parameter("最低行权价", text: $settings.minStrike)
                 parameter("最高行权价", text: $settings.maxStrike)
                 parameter("最短 DTE", text: $settings.minDTE)
                 parameter("最长 DTE", text: $settings.maxDTE)
-                Button { expanded.toggle() } label: {
-                    HStack(spacing: 5) { Text("高级参数"); Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .semibold)) }
-                }.buttonStyle(.borderless).foregroundStyle(Theme.accent).frame(width: 90).accessibilityLabel("\(code) \(strategy.rawValue) 高级参数")
-                    .accessibilityValue(expanded ? "已展开" : "已收起")
-            }.padding(.horizontal, Theme.inset).frame(minHeight: 76)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(count > 0 ? "已覆盖 \(count) 项" : "自定义")
+                            .font(.system(size: 12.5, weight: count > 0 ? .semibold : .regular))
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .frame(width: 100, alignment: .trailing)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(count > 0 ? Theme.accent : .secondary)
+                .accessibilityLabel("\(code) \(strategy.rawValue) 自定义筛选门槛")
+                .accessibilityValue(expanded ? "已展开" : "已收起")
+            }
+            .padding(.horizontal, Theme.inset)
+            .frame(minHeight: 72)
+
             if expanded {
                 Divider()
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 12) {
-                        Text("最大绝对 Delta").font(.system(size: 12.5)).foregroundStyle(.secondary)
-                        TextField("0.40", text: $settings.maxAbsoluteDelta)
-                            .textFieldStyle(.roundedBorder)
-                            .monospacedDigit()
-                            .frame(width: 90)
-                            .accessibilityLabel("\(code) \(strategy.rawValue) 最大绝对 Delta")
-                        Text("留空使用默认值；右键标的可移除关注").font(.system(size: 12)).foregroundStyle(.secondary)
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: 24),
+                            GridItem(.flexible(), spacing: 24),
+                            GridItem(.flexible(), spacing: 24)
+                        ],
+                        alignment: .leading,
+                        spacing: 12
+                    ) {
+                        deltaOverrideField
+                        doubleOverrideField(meta: ThresholdFieldMeta.all[1], keyPath: \.maxSpread, fallback: defaults.maxSpread)
+                        percentOverrideField(meta: ThresholdFieldMeta.all[2], keyPath: \.minAnnualYield, fallback: defaults.minAnnualYield)
+                        doubleOverrideField(meta: ThresholdFieldMeta.all[3], keyPath: \.minNetPremiumCNY, fallback: defaults.minNetPremiumCNY)
+                        doubleOverrideField(meta: ThresholdFieldMeta.all[4], keyPath: \.minIVRV, fallback: defaults.minIVRV)
+                        doubleOverrideField(meta: ThresholdFieldMeta.all[5], keyPath: \.minIVMinusRV, fallback: defaults.minIVMinusRV)
+                    }
+                    Divider()
+                    HStack {
+                        Text("留空跟随通用配置，填写即覆盖当前标的")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
                         Spacer()
-                        Button("恢复默认") {
-                            let enabled = settings.enabled, ceiling = settings.maxStrike
-                            settings = StrategySettings(); settings.enabled = enabled
-                            if strategy == .csp { settings.maxStrike = ceiling }
-                        }.buttonStyle(.bordered).controlSize(.regular)
-                    }
-                    HStack(spacing: 16) {
-                        advanced("最低年化", key: \.minAnnualYield)
-                        advanced("最低净权利金 CNY", key: \.minNetPremiumCNY)
-                        advanced("最大价差比例", key: \.maxSpread)
-                        advanced("最低 IV/RV", key: \.minIVRV)
-                        advanced("最低 IV−RV", key: \.minIVMinusRV)
-                    }
-                    Text("比例按小数填写（如 0.10 = 10%）。恢复默认保留开关和 CSP 接货上限；费用不可修改。")
+                        Button("恢复跟随通用") {
+                            settings.clearOverrides()
+                        }
+                        .buttonStyle(.borderless)
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.accent)
+                        .disabled(count == 0 && settings.advanced == nil)
+                        Button("移除关注", role: .destructive, action: onRemove)
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.error)
+                            .padding(.leading, 12)
+                    }
                 }
                 .padding(.horizontal, Theme.inset)
-                .padding(.vertical, 18)
+                .padding(.vertical, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Theme.subtle)
             }
+
             if let message = settings.validationMessage(for: strategy) {
-                Label(message, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(Theme.warning)
-                    .padding(.horizontal, Theme.inset).padding(.bottom, 14)
+                Label(message, systemImage: "exclamationmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(Theme.warning)
+                    .padding(.horizontal, Theme.inset)
+                    .padding(.bottom, 14)
             }
         }
     }
-    private func advanced(_ label: String, key: WritableKeyPath<AdvancedSettings, Double>) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(.caption)
-            TextField(label, value: Binding(get: { (settings.advanced ?? AdvancedSettings())[keyPath: key] }, set: { value in
-                var advanced = settings.advanced ?? AdvancedSettings(); advanced[keyPath: key] = value; settings.advanced = advanced
-            }), format: .number).textFieldStyle(.roundedBorder).monospacedDigit().frame(maxWidth: .infinity).accessibilityLabel("\(code) \(strategy.rawValue) \(label)")
+
+    private var deltaOverrideField: some View {
+        let meta = ThresholdFieldMeta.all[0]
+        let isOverridden = !settings.maxAbsoluteDelta.trimmingCharacters(in: .whitespaces).isEmpty
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Text(meta.title).font(.system(size: 12)).foregroundStyle(.secondary)
+                InfoPopoverButton(title: meta.title, description: meta.description)
+            }
+            TextField("跟随 \(formatDecimal(defaults.maxAbsoluteDelta))", text: $settings.maxAbsoluteDelta)
+                .textFieldStyle(.roundedBorder)
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(isOverridden ? Theme.accent : .clear, lineWidth: 1)
+                )
+                .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
         }
     }
+
+    private func doubleOverrideField(
+        meta: ThresholdFieldMeta,
+        keyPath: WritableKeyPath<AdvancedOverrides, Double?>,
+        fallback: Double
+    ) -> some View {
+        let current = settings.overrides?[keyPath: keyPath]
+        let textBinding = Binding<String>(
+            get: { current.map(formatDecimal) ?? "" },
+            set: { raw in
+                let trimmed = raw.trimmingCharacters(in: .whitespaces)
+                var overrides = settings.overrides ?? AdvancedOverrides()
+                if trimmed.isEmpty {
+                    overrides[keyPath: keyPath] = nil
+                } else if let number = Double(trimmed) {
+                    overrides[keyPath: keyPath] = number
+                }
+                settings.overrides = overrides.isEmpty ? nil : overrides
+                settings.advanced = nil
+            }
+        )
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Text(meta.title).font(.system(size: 12)).foregroundStyle(.secondary)
+                InfoPopoverButton(title: meta.title, description: meta.description)
+            }
+            HStack(spacing: 6) {
+                TextField("跟随 \(formatDecimal(fallback))", text: textBinding)
+                    .textFieldStyle(.roundedBorder)
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(current != nil ? Theme.accent : .clear, lineWidth: 1)
+                    )
+                    .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
+                if !meta.unit.isEmpty {
+                    Text(meta.unit).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func percentOverrideField(
+        meta: ThresholdFieldMeta,
+        keyPath: WritableKeyPath<AdvancedOverrides, Double?>,
+        fallback: Double
+    ) -> some View {
+        let current = settings.overrides?[keyPath: keyPath]
+        let textBinding = Binding<String>(
+            get: { current.map { formatDecimal($0 * 100) } ?? "" },
+            set: { raw in
+                let trimmed = raw.trimmingCharacters(in: .whitespaces)
+                var overrides = settings.overrides ?? AdvancedOverrides()
+                if trimmed.isEmpty {
+                    overrides[keyPath: keyPath] = nil
+                } else if let pct = Double(trimmed) {
+                    overrides[keyPath: keyPath] = pct / 100
+                }
+                settings.overrides = overrides.isEmpty ? nil : overrides
+                settings.advanced = nil
+            }
+        )
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Text(meta.title).font(.system(size: 12)).foregroundStyle(.secondary)
+                InfoPopoverButton(title: meta.title, description: meta.description)
+            }
+            HStack(spacing: 6) {
+                TextField("跟随 \(formatDecimal(fallback * 100))", text: textBinding)
+                    .textFieldStyle(.roundedBorder)
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(current != nil ? Theme.accent : .clear, lineWidth: 1)
+                    )
+                    .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
+                Text("%").font(.system(size: 11.5)).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private func parameter(_ label: String, text: Binding<String>) -> some View {
         HStack(spacing: 6) {
-        RoundedInput(placeholder: label == "最短 DTE" ? "7" : label == "最长 DTE" ? (market == .us ? "60" : "90") : "自动",
-                     text: text, label: "\(code) \(strategy.rawValue) \(label)")
+            RoundedInput(
+                placeholder: label == "最短 DTE" ? "\(market.defaultMinDTE)" : label == "最长 DTE" ? "\(market.defaultMaxDTE)" : "自动",
+                text: text,
+                label: "\(code) \(strategy.rawValue) \(label)"
+            )
             .frame(width: 80, height: 30)
-        Text(label.contains("DTE") ? "天" : market.currency).font(.system(size: 12)).foregroundStyle(.secondary).accessibilityHidden(true)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+            Text(label.contains("DTE") ? "天" : market.currency)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

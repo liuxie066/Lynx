@@ -6,6 +6,8 @@ public enum Market: String, Codable, CaseIterable, Sendable, Identifiable {
     public var title: String { self == .us ? "美股" : "港股" }
     public var currency: String { self == .us ? "USD" : "HKD" }
     public var openDCode: Int { self == .us ? 11 : 1 }
+    public var defaultMinDTE: Int { 7 }
+    public var defaultMaxDTE: Int { self == .us ? 60 : 90 }
 }
 
 public enum Strategy: String, CaseIterable, Identifiable, Sendable, Codable {
@@ -23,7 +25,18 @@ public struct StrategySettings: Codable, Equatable, Sendable {
     public var maxDTE = ""
     public var maxAbsoluteDelta = ""
     public var advanced: AdvancedSettings?
+    public var overrides: AdvancedOverrides?
     public init() {}
+
+    public var overrideCount: Int {
+        (!maxAbsoluteDelta.isEmpty ? 1 : 0) + (overrides?.count ?? 0)
+    }
+
+    public mutating func clearOverrides() {
+        maxAbsoluteDelta = ""
+        overrides = nil
+        advanced = nil
+    }
 
     public func validationMessage(for strategy: Strategy) -> String? {
         for (name, text) in [("最低行权价", minStrike), ("最高行权价", maxStrike)] where !text.isEmpty {
@@ -38,6 +51,7 @@ public struct StrategySettings: Codable, Equatable, Sendable {
             guard let value = Double(maxAbsoluteDelta), value.isFinite, (0...1).contains(value) else { return "绝对 Delta 必须在 0 到 1 之间" }
         }
         if let error = advanced?.validationMessage { return error }
+        if let error = overrides?.validationMessage { return error }
         if enabled && strategy == .csp && maxStrike.isEmpty { return "待设置：填写最高行权价作为接货上限" }
         return nil
     }
@@ -67,21 +81,23 @@ public struct WatchStock: Codable, Equatable, Identifiable, Sendable {
 
 public enum BrokerPluginID: String, Codable, CaseIterable, Sendable, Identifiable {
     case futuOpenD = "futu_opend"
-    case omOther = "om_other"
     public var id: Self { self }
 }
 
 public struct FutuOpenDPluginConfig: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var port: UInt16
-    public init(enabled: Bool = true, port: UInt16 = 11111) {
+    public var customAppPath: String?
+    public init(enabled: Bool = true, port: UInt16 = 11111, customAppPath: String? = nil) {
         self.enabled = enabled
         self.port = port
+        self.customAppPath = customAppPath
     }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         port = try container.decodeIfPresent(UInt16.self, forKey: .port) ?? 11111
+        customAppPath = try container.decodeIfPresent(String.self, forKey: .customAppPath)
     }
 }
 
@@ -106,16 +122,9 @@ public struct BrokerPluginDescriptor: Equatable, Sendable, Identifiable {
         BrokerPluginDescriptor(
             id: .futuOpenD,
             name: "富途 / moomoo",
-            subtitle: "通过本机 OpenD 接入美股与港股期权行情",
+            subtitle: "美股、港股行情与期权链",
             bundled: true,
             available: true
-        ),
-        BrokerPluginDescriptor(
-            id: .omOther,
-            name: "OM 其他插件",
-            subtitle: "预留扩展位，支持接入其他券商或行情数据源",
-            bundled: false,
-            available: false
         )
     ]
 }
@@ -126,6 +135,7 @@ public struct AppConfiguration: Codable, Equatable, Sendable {
     public var stocks: [WatchStock] = []
     public var preferences: Preferences?
     public var plugins: BrokerPluginsConfiguration?
+    public var marketDefaults: [String: MarketFilterDefaults]?
     public init() {}
     public var effectivePlugins: BrokerPluginsConfiguration {
         if var configured = plugins {
@@ -133,6 +143,14 @@ public struct AppConfiguration: Codable, Equatable, Sendable {
             return configured
         }
         return BrokerPluginsConfiguration(futuOpenD: FutuOpenDPluginConfig(enabled: true, port: port))
+    }
+    public func effectiveMarketDefaults(for market: Market) -> MarketFilterDefaults {
+        marketDefaults?[market.rawValue] ?? MarketFilterDefaults()
+    }
+    public mutating func setMarketDefaults(_ defaults: MarketFilterDefaults, for market: Market) {
+        var map = marketDefaults ?? [:]
+        map[market.rawValue] = defaults
+        marketDefaults = map
     }
 }
 
@@ -169,6 +187,12 @@ public struct ConfigurationFile: Sendable {
         if let preferences = value.preferences { try preferences.validate() }
         guard value.port > 0 else { throw ConfigurationError.invalidPort }
         if let plugins = value.plugins, plugins.futuOpenD.port == 0 { throw ConfigurationError.invalidPort }
+        if let defaultsMap = value.marketDefaults {
+            for (key, defaults) in defaultsMap {
+                guard Market(rawValue: key) != nil else { throw AnalysisError.message("未知市场通用配置：\(key)") }
+                if let error = defaults.validationMessage { throw AnalysisError.message(error) }
+            }
+        }
         var ids = Set<String>()
         for stock in value.stocks {
             guard let canonical = try? WatchStock(market: stock.market, code: stock.code),

@@ -180,3 +180,40 @@ actor ScanCounter {
     #expect(persisted.futuPluginEnabled)
     #expect(persisted.configuration.port == 11112)
 }
+
+@Test @MainActor func addConfiguredStockAutoFillsMarketDTEAndPersistsMarketDefaults() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("configuration.json")
+    let store = AppStore(preview: false, configurationURL: url)
+    store.resolve = { _, market, code in try WatchStock(market: market, code: code) }
+
+    var usDefaults = MarketFilterDefaults()
+    usDefaults.maxAbsoluteDelta = 0.35
+    usDefaults.minIVRV = 1.08
+    store.setMarketDefaults(usDefaults, for: .us)
+
+    var csp = StrategySettings()
+    csp.enabled = true
+    csp.maxStrike = "150"
+    var cc = StrategySettings()
+    cc.enabled = true
+    cc.minStrike = "190"
+
+    let addedUS = try await store.addConfiguredStock(query: "NVDA", market: .us, csp: csp, cc: cc)
+    #expect(addedUS.csp.minDTE == "7" && addedUS.csp.maxDTE == "60")
+    #expect(addedUS.cc.minDTE == "7" && addedUS.cc.maxDTE == "60")
+    #expect(addedUS.csp.maxStrike == "150" && addedUS.cc.minStrike == "190")
+
+    var hkCSP = StrategySettings()
+    hkCSP.enabled = true
+    hkCSP.maxStrike = "400"
+    let addedHK = try await store.addConfiguredStock(query: "700", market: .hk, csp: hkCSP, cc: StrategySettings())
+    #expect(addedHK.code == "00700")
+    #expect(addedHK.csp.minDTE == "7" && addedHK.csp.maxDTE == "90")
+
+    let reloaded = AppStore(preview: false, configurationURL: url)
+    #expect(reloaded.marketDefaults(.us).maxAbsoluteDelta == 0.35)
+    #expect(reloaded.marketDefaults(.us).minIVRV == 1.08)
+    #expect(reloaded.configuration.stocks.count == 2)
+}

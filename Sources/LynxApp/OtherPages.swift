@@ -15,6 +15,21 @@ private func pageSectionTitle(_ title: String) -> some View {
 struct PluginsPage: View {
     @EnvironmentObject private var store: AppStore
     @ViewState<Bool> private var futuExpanded = true
+    @ViewState<Bool> private var installLogExpanded = false
+
+    private enum OpenDVisualState {
+        case installing, notInstalled, ready, waitingLogin, fault
+    }
+
+    private var openDState: OpenDVisualState {
+        if store.installingOpenD { return .installing }
+        if store.openDInstallation == nil { return .notInstalled }
+        if store.connectionFault != nil { return .fault }
+        if store.lastHandshake != nil || Market.allCases.contains(where: { store.record($0).lastSuccess != nil }) {
+            return .ready
+        }
+        return .waitingLogin
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -32,14 +47,14 @@ struct PluginsPage: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("富途 / moomoo")
                             .font(.system(size: 14, weight: .semibold))
-                        Text("通过本机 OpenD 接入美股与港股期权行情")
+                        Text("美股、港股行情与期权链")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
 
                     Spacer(minLength: 16)
 
-                    if let fault = store.connectionFault {
+                    if let fault = store.connectionFault, !futuExpanded {
                         Label("连接异常", systemImage: "exclamationmark.triangle.fill")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(Theme.error)
@@ -77,111 +92,355 @@ struct PluginsPage: View {
 
                 if futuExpanded {
                     Divider()
-                    VStack(spacing: 0) {
-                        recessedRow("本机 OpenD", detail: "请自行安装并登录官方 OpenD。") {
-                            Text(store.connectionMessage)
-                                .font(.system(size: 12))
-                                .foregroundStyle(store.connectionFault != nil ? Theme.error : .secondary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.trailing)
-                                .textSelection(.enabled)
-                            Button(store.checking ? "检查中…" : "检查连接") { store.checkConnection() }
+                    VStack(alignment: .leading, spacing: 0) {
+                        openDInstallSection
+                        Divider().padding(.vertical, 18)
+                        openDPortSection
+                        Divider().padding(.vertical, 18)
+                        openDMarketSection
+                    }
+                    .padding(.horizontal, Theme.inset)
+                    .padding(.vertical, 20)
+                }
+            }
+        }
+        .onAppear {
+            store.refreshOpenDInstallation()
+            if store.openDLatestRelease == nil { store.checkLatestOpenDRelease() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            store.refreshOpenDInstallation()
+        }
+    }
+
+    private var openDInstallSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("富途 OpenD").font(.system(size: 14.5, weight: .semibold))
+                Spacer()
+                openDStatusPill
+            }
+
+            switch openDState {
+            case .notInstalled:
+                Text("未在「应用程序」中检测到官方 Futu OpenD。可直接从富途官方下载安装，或指定本机已有位置。")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    let versionSuffix = store.openDLatestRelease.map { " (\($0.version))" } ?? ""
+                    Button("下载并安装 OpenD\(versionSuffix)") { store.startOpenDInstall() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.regular)
+                        .disabled(store.preview || !store.futuPluginEnabled)
+                    Button("选择已有位置…") { pickExistingOpenDApp() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .disabled(store.preview)
+                    Button("moomoo 官方下载页 ↗") {
+                        NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.accent)
+                    .padding(.leading, 4)
+                }
+                if let err = store.openDInstallError {
+                    Text(err).font(.system(size: 12)).foregroundStyle(Theme.error).textSelection(.enabled)
+                }
+
+            case .installing:
+                installingProgressView
+
+            case .waitingLogin, .ready, .fault:
+                if let installed = store.openDInstallation {
+                    HStack(spacing: 12) {
+                        Text("版本").font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
+                        Text(installed.version ?? "未知")
+                            .font(.system(size: 13))
+                            .monospacedDigit()
+                        if store.checkingOpenDRelease {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button { store.checkLatestOpenDRelease() } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("检查官方最新版本")
+                            .accessibilityLabel("检查 OpenD 最新版本")
+                        }
+                        if store.openDUpdateAvailable, let latest = store.openDLatestRelease {
+                            Button("更新到 \(latest.version)") { store.startOpenDInstall() }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .tint(Theme.accent)
+                                .disabled(store.preview || !store.futuPluginEnabled)
+                        } else if store.openDLatestRelease != nil {
+                            Text("已是最新").font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    HStack(spacing: 12) {
+                        Text("位置").font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
+                        Text(installed.path)
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .foregroundStyle(Theme.ink)
+                            .textSelection(.enabled)
+                        Button("打开 OpenD") { store.launchOpenDApp() }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.accent)
+                        Button("更改位置…") { pickExistingOpenDApp() }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    if openDState == .waitingLogin {
+                        HStack(spacing: 14) {
+                            Text("安装已完成。请打开官方 OpenD 登录富途账号并开启 \(store.configuration.port) 端口，再点击检查连接。")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Theme.ink)
+                            Spacer(minLength: 12)
+                            Button("打开 Futu OpenD") { store.launchOpenDApp() }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.regular)
+                            Button("检查连接") { store.checkConnection() }
                                 .buttonStyle(.bordered)
                                 .controlSize(.regular)
                                 .disabled(!store.futuPluginEnabled || store.checking || store.refreshing || !store.validPort || store.preview)
-                            if store.checking {
-                                ProgressView().controlSize(.small)
-                                Button("取消") { store.cancelCheck() }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.regular)
-                            }
                         }
-                        Divider().padding(.horizontal, Theme.inset)
-                        recessedRow("连接端口", detail: "连接本机 127.0.0.1；与 OpenD 的监听端口保持一致。") {
-                            if !store.validPort {
-                                Text("端口必须为 1–65535。")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(Theme.warning)
-                            }
-                            RoundedInput(
-                                placeholder: "端口",
-                                text: $store.portText,
-                                label: "OpenD 端口",
-                                enabled: store.futuPluginEnabled && !store.checking && !store.refreshing
-                            )
-                            .frame(width: 85, height: 30)
-                            .onChange(of: store.portText) { _, _ in store.savePort() }
-                        }
-                        Divider().padding(.horizontal, Theme.inset)
-                        recessedRow("行情权限", detail: "刷新时分别检查美股与港股权限；不读取交易账户。") {
-                            HStack(alignment: .top, spacing: 24) {
-                                ForEach(Market.allCases) { market in
-                                    VStack(alignment: .trailing, spacing: 4) {
-                                        Text("\(market.title)：\(store.record(market).message)")
-                                            .font(.system(size: 12.5))
-                                            .foregroundStyle(.secondary)
-                                        if let date = store.record(market).lastSuccess {
-                                            Text("上次成功：\(date.formatted(date: .abbreviated, time: .standard))")
-                                                .font(.system(size: 11.5))
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                     }
-                    .background(Theme.subtle)
-                }
-            }
-
-            Card {
-                HStack(spacing: 14) {
-                    Image(systemName: "puzzlepiece.extension")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, height: 36)
-                        .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("OM 其他插件")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text("预留扩展位，后续可接入其他券商或行情数据源")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                    if let err = store.openDInstallError {
+                        Text(err).font(.system(size: 12)).foregroundStyle(Theme.error).textSelection(.enabled)
                     }
-
-                    Spacer(minLength: 16)
-
-                    Text("即将支持")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Theme.subtle, in: Capsule())
-
-                    Toggle("启用 OM 其他插件", isOn: .constant(false))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .disabled(true)
+                    if !store.openDInstallLogs.isEmpty {
+                        installLogDisclosure
+                    }
                 }
-                .padding(.horizontal, Theme.inset)
-                .padding(.vertical, 16)
             }
         }
     }
 
-    private func recessedRow<Control: View>(_ title: String, detail: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 13, weight: .medium))
-                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+    private var installingProgressView: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                let p = store.openDInstallProgress
+                Text("第 \(p?.step ?? 1)/\(p?.totalSteps ?? 4) 步 · \(p?.title ?? "准备安装…")")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                Button("取消") { store.cancelOpenDInstall() }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.accent)
             }
-            Spacer(minLength: 20)
-            control()
+            HStack {
+                Text(store.openDInstallProgress?.detail ?? "")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 12)
+                if let started = store.openDInstallStartedAt {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let secs = max(0, Int(context.date.timeIntervalSince(started)))
+                        Text(String(format: "已用 %d:%02d", secs / 60, secs % 60))
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if let fraction = store.openDInstallProgress?.fraction {
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+                    .tint(Theme.accent)
+            } else {
+                ProgressView()
+                    .progressViewStyle(.linear)
+            }
+            installLogDisclosure
         }
-        .padding(.horizontal, Theme.inset)
-        .padding(.vertical, 15)
+    }
+
+    private var installLogDisclosure: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.14)) { installLogExpanded.toggle() }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: installLogExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("安装日志（\(store.openDInstallLogs.count) 行）")
+                        .font(.system(size: 12))
+                }
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            if installLogExpanded {
+                ScrollView {
+                    Text(store.openDInstallLogs.joined(separator: "\n"))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(10)
+                }
+                .frame(maxHeight: 150)
+                .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var openDStatusPill: some View {
+        switch openDState {
+        case .ready:
+            statusBadge("可以使用", color: Theme.success, bg: Theme.successBackground)
+        case .installing:
+            statusBadge("正在安装", color: Theme.selectionInk, bg: Theme.selection)
+        case .waitingLogin:
+            statusBadge("待启动登录", color: Theme.warning, bg: Theme.warningBackground)
+        case .fault:
+            statusBadge("连接异常", color: Theme.error, bg: Theme.errorBackground)
+        case .notInstalled:
+            statusBadge("未安装", color: .secondary, bg: Theme.subtle)
+        }
+    }
+
+    private func statusBadge(_ label: String, color: Color, bg: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(color)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(bg, in: Capsule())
+    }
+
+    private var openDPortSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("本机 OpenD 端口").font(.system(size: 14.5, weight: .semibold))
+                Spacer()
+                Text(portSectionStatusText)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(portSectionStatusColor)
+            }
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("127.0.0.1 :")
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    RoundedInput(
+                        placeholder: "11111",
+                        text: $store.portText,
+                        label: "OpenD 端口",
+                        enabled: store.futuPluginEnabled && !store.checking && !store.refreshing
+                    )
+                    .frame(width: 82, height: 30)
+                    .onChange(of: store.portText) { _, _ in store.savePort() }
+                }
+                Button("保存") { store.savePort() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .disabled(!store.futuPluginEnabled || !store.validPort || store.checking || store.refreshing)
+                Button(store.checking ? "检查中…" : "检查连接") { store.checkConnection() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
+                    .disabled(!store.futuPluginEnabled || store.checking || store.refreshing || !store.validPort || store.preview || store.installingOpenD)
+                if store.checking {
+                    ProgressView().controlSize(.small)
+                    Button("取消") { store.cancelCheck() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                }
+                if !store.validPort {
+                    Text("端口必须为 1–65535。").font(.system(size: 12)).foregroundStyle(Theme.warning)
+                }
+                Spacer()
+            }
+            if let fault = store.connectionFault {
+                Text(fault).font(.system(size: 12)).foregroundStyle(Theme.error).textSelection(.enabled)
+            }
+            Text("账号登录与安全验证只在官方 OpenD 客户端（~/.com.futunn.FutuOpenD）中完成。Lynx 仅读取本机只读行情，不保存任何富途账号或密码。")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if openDState != .notInstalled {
+                HStack(spacing: 4) {
+                    Text("使用 moomoo 国际版？前往").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Button("moomoo OpenAPI 官方下载页 ↗") {
+                        NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.accent)
+                    Text("安装后，在此填入相同监听端口即可。").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var portSectionStatusText: String {
+        if !store.futuPluginEnabled { return "插件已停用" }
+        switch openDState {
+        case .notInstalled: return "待安装"
+        case .installing: return "等待安装完成"
+        case .ready: return "已连接"
+        case .fault: return "连接异常"
+        case .waitingLogin: return "未连接"
+        }
+    }
+
+    private var portSectionStatusColor: Color {
+        if !store.futuPluginEnabled { return .secondary }
+        switch openDState {
+        case .ready: return Theme.success
+        case .fault: return Theme.error
+        case .waitingLogin: return Theme.warning
+        case .notInstalled, .installing: return .secondary
+        }
+    }
+
+    private var openDMarketSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("行情权限").font(.system(size: 14.5, weight: .semibold)).padding(.bottom, 2)
+            ForEach(Market.allCases) { market in
+                HStack {
+                    Text("\(market.title)期权行情").font(.system(size: 13)).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(openDState == .notInstalled ? "安装并登录 OpenD 后自动验证" : store.record(market).message)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(openDState == .notInstalled ? .secondary : Theme.ink)
+                }
+            }
+            if let checked = store.lastHandshake {
+                let ver = store.lastHandshakeServerVersion.map { " · OpenD \($0)" } ?? ""
+                Text("更新于 \(checked.formatted(date: .numeric, time: .standard))\(ver)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 2)
+            }
+        }
+    }
+
+    private func pickExistingOpenDApp() {
+        let panel = NSOpenPanel()
+        panel.title = "选择已安装的 Futu OpenD 应用"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        if panel.runModal() == .OK, let url = panel.url {
+            store.setCustomOpenDAppPath(url.path)
+        }
     }
 }
 

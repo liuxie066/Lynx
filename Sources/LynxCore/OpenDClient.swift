@@ -188,3 +188,357 @@ final class OpenDSession {
         return value
     }
 }
+
+public struct OpenDInstallation: Equatable, Sendable {
+    public let path: String
+    public let version: String?
+    public let bundleIdentifier: String?
+
+    public init(path: String, version: String?, bundleIdentifier: String?) {
+        self.path = path
+        self.version = version
+        self.bundleIdentifier = bundleIdentifier
+    }
+
+    public static func detect(customPath: String? = nil, searchPaths: [String]? = nil) -> OpenDInstallation? {
+        let candidates: [String]
+        if let searchPaths {
+            candidates = searchPaths
+        } else {
+            var list: [String] = []
+            if let customPath, !customPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                list.append(customPath)
+            }
+            list.append("/Applications/Futu_OpenD.app")
+            list.append(NSHomeDirectory() + "/Applications/Futu_OpenD.app")
+            candidates = list
+        }
+        var seen = Set<String>()
+        for raw in candidates where seen.insert(raw).inserted {
+            if let found = inspect(appPath: raw) { return found }
+        }
+        return nil
+    }
+
+    public static func inspect(appPath: String) -> OpenDInstallation? {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: appPath, isDirectory: &isDir), isDir.boolValue else { return nil }
+        let plistURL = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: plistURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            return nil
+        }
+        let version = (plist["CFBundleShortVersionString"] as? String) ?? (plist["CFBundleVersion"] as? String)
+        let bundleID = plist["CFBundleIdentifier"] as? String
+        return OpenDInstallation(path: appPath, version: version, bundleIdentifier: bundleID)
+    }
+}
+
+public struct OpenDReleaseInfo: Equatable, Sendable {
+    public let version: String
+    public let downloadURL: URL
+    public let expectedBytes: Int64?
+
+    public init(version: String, downloadURL: URL, expectedBytes: Int64? = nil) {
+        self.version = version
+        self.downloadURL = downloadURL
+        self.expectedBytes = expectedBytes
+    }
+
+    public static let officialRedirectURL = URL(string: "https://www.futunn.com/download/fetch-lasted-link?name=opend-macos")!
+    public static let moomooDownloadPageURL = URL(string: "https://openapi.moomoo.com/")!
+}
+
+public struct OpenDInstallProgress: Equatable, Sendable {
+    public let step: Int
+    public let totalSteps: Int
+    public let title: String
+    public let detail: String
+    public let fraction: Double?
+
+    public init(step: Int, totalSteps: Int = 4, title: String, detail: String, fraction: Double? = nil) {
+        self.step = step
+        self.totalSteps = totalSteps
+        self.title = title
+        self.detail = detail
+        self.fraction = fraction
+    }
+}
+
+private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+public enum OpenDInstaller {
+    public static func validateOfficialDownloadURL(_ url: URL) throws {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(),
+              host == "futunn.com" || host.hasSuffix(".futunn.com") else {
+            throw AnalysisError.message("拒绝非富途官方下载地址：\(url.absoluteString)")
+        }
+        let lower = url.lastPathComponent.lowercased()
+        guard lower.hasSuffix(".tar.gz") || lower.hasSuffix(".dmg") || lower.hasSuffix(".zip") else {
+            throw AnalysisError.message("不支持的官方安装包格式：\(url.lastPathComponent)")
+        }
+    }
+
+    public static func parseVersion(from url: URL) -> String? {
+        let name = url.lastPathComponent
+        guard let range = name.range(of: #"[0-9]+\.[0-9]+(?:\.[0-9]+)*"#, options: .regularExpression) else { return nil }
+        return String(name[range])
+    }
+
+    public static func isNewer(remote: String, than local: String?) -> Bool {
+        guard let local, !local.isEmpty else { return true }
+        let lhs = remote.split(separator: ".").map { Int($0) ?? 0 }
+        let rhs = local.split(separator: ".").map { Int($0) ?? 0 }
+        let count = max(lhs.count, rhs.count)
+        for index in 0..<count {
+            let a = index < lhs.count ? lhs[index] : 0
+            let b = index < rhs.count ? rhs[index] : 0
+            if a != b { return a > b }
+        }
+        return false
+    }
+
+    public static func checkLatestRelease() async throws -> OpenDReleaseInfo {
+        let delegate = NoRedirectSessionDelegate()
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 12
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        var req = URLRequest(url: OpenDReleaseInfo.officialRedirectURL)
+        req.httpMethod = "HEAD"
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse,
+              (300...399).contains(http.statusCode),
+              let location = http.value(forHTTPHeaderField: "Location"),
+              let resolved = URL(string: location, relativeTo: OpenDReleaseInfo.officialRedirectURL)?.absoluteURL else {
+            throw AnalysisError.message("无法解析富途官方 OpenD 下载地址")
+        }
+        try validateOfficialDownloadURL(resolved)
+        guard let version = parseVersion(from: resolved) else {
+            throw AnalysisError.message("无法识别官方 OpenD 版本号：\(resolved.lastPathComponent)")
+        }
+        var headReq = URLRequest(url: resolved)
+        headReq.httpMethod = "HEAD"
+        let (_, headResp) = try await URLSession.shared.data(for: headReq)
+        let bytes: Int64? = (headResp as? HTTPURLResponse).flatMap {
+            let len = $0.expectedContentLength
+            return len > 0 ? len : nil
+        }
+        return OpenDReleaseInfo(version: version, downloadURL: resolved, expectedBytes: bytes)
+    }
+
+    public static func install(
+        release: OpenDReleaseInfo,
+        destinationDirectory: URL? = nil,
+        onProgress: @escaping @Sendable (OpenDInstallProgress) -> Void,
+        onLog: @escaping @Sendable (String) -> Void
+    ) async throws -> OpenDInstallation {
+        func log(_ text: String) {
+            let stamp = Date().formatted(date: .omitted, time: .standard)
+            onLog("[\(stamp)] \(text)")
+        }
+
+        try Task.checkCancellation()
+        onProgress(OpenDInstallProgress(step: 1, title: "解析并校验官方安装包来源", detail: release.downloadURL.absoluteString, fraction: 0.05))
+        try validateOfficialDownloadURL(release.downloadURL)
+        log("[1/4] 目标版本：\(release.version)")
+        log("[1/4] 校验官方来源域名：\(release.downloadURL.host ?? "") ✓")
+
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("lynx-opend-install-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        let archiveURL = workDir.appendingPathComponent(release.downloadURL.lastPathComponent)
+        let startTime = Date()
+        onProgress(OpenDInstallProgress(step: 2, title: "从富途官方下载 OpenD 安装包", detail: "GET \(release.downloadURL.absoluteString)", fraction: 0.08))
+        log("[2/4] 开始下载 \(release.downloadURL.lastPathComponent)")
+
+        let (bytesStream, response) = try await URLSession.shared.bytes(from: release.downloadURL)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw AnalysisError.message("官方安装包下载失败（HTTP 非 200）")
+        }
+        let totalBytes = http.expectedContentLength > 0 ? http.expectedContentLength : (release.expectedBytes ?? 0)
+        fm.createFile(atPath: archiveURL.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: archiveURL)
+        defer { try? handle.close() }
+
+        var buffer = Data()
+        buffer.reserveCapacity(65_536)
+        var downloaded: Int64 = 0
+        var lastUI = Date.distantPast
+        var lastLogBytes: Int64 = 0
+        for try await byte in bytesStream {
+            buffer.append(byte)
+            if buffer.count >= 65_536 {
+                try Task.checkCancellation()
+                try handle.write(contentsOf: buffer)
+                downloaded += Int64(buffer.count)
+                buffer.removeAll(keepingCapacity: true)
+                let now = Date()
+                if now.timeIntervalSince(lastUI) >= 0.35 {
+                    lastUI = now
+                    let mb = Double(downloaded) / 1_048_576
+                    let totalMB = totalBytes > 0 ? Double(totalBytes) / 1_048_576 : 0
+                    let frac = totalBytes > 0 ? min(0.75, 0.08 + 0.67 * Double(downloaded) / Double(totalBytes)) : nil
+                    let detail = totalBytes > 0
+                        ? String(format: "GET %d %@ · %.1f / %.1f MB", http.statusCode, release.downloadURL.lastPathComponent, mb, totalMB)
+                        : String(format: "GET %d %@ · %.1f MB", http.statusCode, release.downloadURL.lastPathComponent, mb)
+                    onProgress(OpenDInstallProgress(step: 2, title: "从富途官方下载 OpenD 安装包", detail: detail, fraction: frac))
+                    if downloaded - lastLogBytes >= 40 * 1_048_576 {
+                        lastLogBytes = downloaded
+                        let elapsed = max(0.1, now.timeIntervalSince(startTime))
+                        let speed = mb / elapsed
+                        log(String(format: "[2/4] 已下载 %.1f / %.1f MB (%.1f MB/s)", mb, totalMB, speed))
+                    }
+                }
+            }
+        }
+        if !buffer.isEmpty {
+            try handle.write(contentsOf: buffer)
+            downloaded += Int64(buffer.count)
+        }
+        try handle.close()
+        log(String(format: "[2/4] 下载完成（%.1f MB）", Double(downloaded) / 1_048_576))
+
+        try Task.checkCancellation()
+        onProgress(OpenDInstallProgress(step: 3, title: "解压并校验 Apple 代码签名", detail: archiveURL.lastPathComponent, fraction: 0.78))
+        let extractDir = workDir.appendingPathComponent("extract", isDirectory: true)
+        try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+
+        var mountedPoint: URL?
+        defer {
+            if let mountedPoint {
+                _ = try? runTool("/usr/bin/hdiutil", ["detach", mountedPoint.path, "-quiet"], onLog: nil)
+            }
+        }
+
+        let lowerArchive = archiveURL.lastPathComponent.lowercased()
+        if lowerArchive.hasSuffix(".tar.gz") {
+            log("[3/4] 执行 /usr/bin/tar -xzf 解压归档…")
+            try runTool("/usr/bin/tar", ["-xzf", archiveURL.path, "-C", extractDir.path]) { line in
+                log("[3/4] tar: \(line)")
+            }
+        } else if lowerArchive.hasSuffix(".zip") {
+            log("[3/4] 执行 /usr/bin/ditto -xk 解压归档…")
+            try runTool("/usr/bin/ditto", ["-xk", archiveURL.path, extractDir.path]) { line in
+                log("[3/4] ditto: \(line)")
+            }
+        }
+
+        var sourceApp = findAppBundle(in: extractDir)
+        if sourceApp == nil {
+            let dmgURL = lowerArchive.hasSuffix(".dmg") ? archiveURL : findFile(in: extractDir, withExtension: "dmg")
+            if let dmgURL {
+                let mountDir = workDir.appendingPathComponent("mount", isDirectory: true)
+                try fm.createDirectory(at: mountDir, withIntermediateDirectories: true)
+                log("[3/4] 挂载磁盘镜像 \(dmgURL.lastPathComponent)…")
+                try runTool("/usr/bin/hdiutil", ["attach", dmgURL.path, "-nobrowse", "-readonly", "-mountpoint", mountDir.path]) { line in
+                    log("[3/4] hdiutil: \(line)")
+                }
+                mountedPoint = mountDir
+                sourceApp = findAppBundle(in: mountDir)
+            }
+        }
+
+        guard let appBundle = sourceApp else {
+            throw AnalysisError.message("安装包中未找到 Futu_OpenD.app，请前往官网手动安装")
+        }
+        log("[3/4] 已定位应用包：\(appBundle.lastPathComponent)")
+        log("[3/4] 校验 Apple 代码签名（codesign --verify --deep --strict）…")
+        try runTool("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-v", appBundle.path]) { line in
+            log("[3/4] codesign: \(line)")
+        }
+        log("[3/4] 官方代码签名校验通过 ✓")
+
+        try Task.checkCancellation()
+        let targetDir: URL
+        if let destinationDirectory {
+            targetDir = destinationDirectory
+        } else if fm.isWritableFile(atPath: "/Applications") {
+            targetDir = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        } else {
+            let userApps = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)
+            try fm.createDirectory(at: userApps, withIntermediateDirectories: true)
+            targetDir = userApps
+        }
+        let targetApp = targetDir.appendingPathComponent("Futu_OpenD.app", isDirectory: true)
+        onProgress(OpenDInstallProgress(step: 4, title: "安装到应用程序目录", detail: targetApp.path, fraction: 0.92))
+        log("[4/4] 安装目标：\(targetApp.path)")
+
+        let stagedCopy = workDir.appendingPathComponent("Futu_OpenD.app", isDirectory: true)
+        try fm.copyItem(at: appBundle, to: stagedCopy)
+        if fm.fileExists(atPath: targetApp.path) {
+            let backup = workDir.appendingPathComponent("Futu_OpenD.backup.app", isDirectory: true)
+            try fm.moveItem(at: targetApp, to: backup)
+            do {
+                try fm.moveItem(at: stagedCopy, to: targetApp)
+            } catch {
+                try? fm.moveItem(at: backup, to: targetApp)
+                throw error
+            }
+        } else {
+            try fm.moveItem(at: stagedCopy, to: targetApp)
+        }
+
+        guard let installed = OpenDInstallation.inspect(appPath: targetApp.path) else {
+            throw AnalysisError.message("安装完成但无法读取 Futu_OpenD.app 版本信息")
+        }
+        onProgress(OpenDInstallProgress(step: 4, title: "安装完成", detail: installed.path, fraction: 1.0))
+        log("[4/4] 安装成功：Futu_OpenD \(installed.version ?? release.version) (\(installed.path)) ✓")
+        return installed
+    }
+
+    private static func findAppBundle(in directory: URL) -> URL? {
+        guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return nil }
+        for case let url as URL in enumerator {
+            if url.pathExtension.lowercased() == "app" {
+                let name = url.lastPathComponent.lowercased()
+                if name.contains("opend") { return url }
+                enumerator.skipDescendants()
+            }
+        }
+        return nil
+    }
+
+    private static func findFile(in directory: URL, withExtension ext: String) -> URL? {
+        guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return nil }
+        for case let url as URL in enumerator where url.pathExtension.lowercased() == ext.lowercased() {
+            return url
+        }
+        return nil
+    }
+
+    private static func runTool(_ executable: String, _ arguments: [String], onLog: ((String) -> Void)?) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        try process.run()
+        process.waitUntilExit()
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        let combined = [String(data: outData, encoding: .utf8), String(data: errData, encoding: .utf8)]
+            .compactMap { $0 }
+            .joined(separator: "\n")
+            .split(whereSeparator: \.isNewline)
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        for line in combined.prefix(30) { onLog?(line) }
+        guard process.terminationStatus == 0 else {
+            let tail = combined.last ?? "退出码 \(process.terminationStatus)"
+            throw AnalysisError.message("命令执行失败（\(URL(fileURLWithPath: executable).lastPathComponent)）：\(tail)")
+        }
+    }
+}
