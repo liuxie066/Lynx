@@ -107,29 +107,38 @@ private struct ConfigurationRow: View {
                     .accessibilityValue(expanded ? "已展开" : "已收起")
             }.padding(.horizontal, Theme.inset).frame(minHeight: 76)
             if expanded {
+                Divider()
                 VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        Text("最大绝对 Delta")
-                        TextField("0.40", text: $settings.maxAbsoluteDelta).textFieldStyle(.roundedBorder).monospacedDigit().frame(width: 90).accessibilityLabel("\(code) \(strategy.rawValue) 最大绝对 Delta")
-                        Text("空白使用默认值；右键标的可移除关注").foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        Text("最大绝对 Delta").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                        TextField("0.40", text: $settings.maxAbsoluteDelta)
+                            .textFieldStyle(.roundedBorder)
+                            .monospacedDigit()
+                            .frame(width: 90)
+                            .accessibilityLabel("\(code) \(strategy.rawValue) 最大绝对 Delta")
+                        Text("留空使用默认值；右键标的可移除关注").font(.system(size: 12)).foregroundStyle(.secondary)
                         Spacer()
                         Button("恢复默认") {
                             let enabled = settings.enabled, ceiling = settings.maxStrike
                             settings = StrategySettings(); settings.enabled = enabled
                             if strategy == .csp { settings.maxStrike = ceiling }
-                        }
+                        }.buttonStyle(.bordered).controlSize(.regular)
                     }
-                    HStack(spacing: 18) {
+                    HStack(spacing: 16) {
                         advanced("最低年化", key: \.minAnnualYield)
                         advanced("最低净权利金 CNY", key: \.minNetPremiumCNY)
                         advanced("最大价差比例", key: \.maxSpread)
                         advanced("最低 IV/RV", key: \.minIVRV)
                         advanced("最低 IV−RV", key: \.minIVMinusRV)
                     }
-                    Text("比例按小数填写，例如 0.10 = 10%。恢复默认保留方向开关和 CSP 接货上限；费用不可修改。").foregroundStyle(.secondary)
-                }.font(.callout).padding(24)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.subtle)
+                    Text("比例按小数填写（如 0.10 = 10%）。恢复默认保留开关和 CSP 接货上限；费用不可修改。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, Theme.inset)
+                .padding(.vertical, 18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.subtle)
             }
             if let message = settings.validationMessage(for: strategy) {
                 Label(message, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(Theme.warning)

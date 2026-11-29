@@ -101,3 +101,9 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(second.wrappedValue == "300")
     #expect(first.wrappedValue == "200")
 }
+
+@Test func fivePageNavigationOrderIncludesPlugins() {
+    #expect(Page.allCases == [.options, .configuration, .plugins, .ai, .settings])
+    #expect(Page.primaryPages == [.options, .configuration, .plugins, .ai])
+    #expect(Page.plugins.rawValue == "插件")
+}

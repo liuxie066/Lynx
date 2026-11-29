@@ -13,12 +13,33 @@ public struct AdvancedSettings: Codable, Equatable, Sendable {
     }
 }
 
+public enum AppearanceMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case light, dark, system
+    public var id: Self { self }
+    public var title: String {
+        switch self {
+        case .light: return "浅色"
+        case .dark: return "深色"
+        case .system: return "跟随系统"
+        }
+    }
+}
+
 public struct Preferences: Codable, Equatable, Sendable {
     public var refreshMinutes = 0
     public var recommendationNotifications = false
     public var connectionNotifications = false
     public var closeReminderShown = false
+    public var appearance: AppearanceMode = .system
     public init() {}
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        refreshMinutes = try container.decodeIfPresent(Int.self, forKey: .refreshMinutes) ?? 0
+        recommendationNotifications = try container.decodeIfPresent(Bool.self, forKey: .recommendationNotifications) ?? false
+        connectionNotifications = try container.decodeIfPresent(Bool.self, forKey: .connectionNotifications) ?? false
+        closeReminderShown = try container.decodeIfPresent(Bool.self, forKey: .closeReminderShown) ?? false
+        appearance = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearance) ?? .system
+    }
     public func validate() throws {
         guard [0, 10, 30, 60].contains(refreshMinutes) else { throw AnalysisError.message("刷新间隔仅支持关闭、10、30、60 分钟") }
     }

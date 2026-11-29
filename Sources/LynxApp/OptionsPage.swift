@@ -29,7 +29,7 @@ struct OptionsPage: View {
             }.buttonStyle(.bordered).controlSize(.large).disabled(store.refreshing || store.preview).help("刷新两个市场的行情（⌘R）")
         }
         ForEach(Strategy.allCases) { strategy in OptionsCard(strategy: strategy) }
-        Text("一手期权分析；不验证真实资产。手续费为 Futu HK 费率估算，以实际账户收费为准。CSP 担保现金不表示账户资金足够；CC 假设覆盖表中股数，收益率不代表持仓总回报。")
+        Text("手续费为估算，以实际账户收费为准。仅做一手期权行情分析，不验证真实账户资金或持仓。")
             .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -142,22 +142,28 @@ struct OptionsCard: View {
         Table(rows) {
             TableColumn("标的 / 现价") { row in
                 cell(row, alignment: .leading) {
-                HStack(spacing: 18) {
-                if row.child { Rectangle().fill(Theme.border).frame(width: 2, height: 38).accessibilityHidden(true) }
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        Text(row.child ? "其他候选 \(row.childIndex)" : row.symbol).fontWeight(row.child ? .regular : .semibold)
-                        if let rank = row.rank {
-                            Text("推荐 \(rank)").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.selectionInk)
-                                .padding(.horizontal, 5).padding(.vertical, 2)
-                                .background(Theme.selection, in: RoundedRectangle(cornerRadius: 4))
-                                .accessibilityLabel("推荐第 \(rank) 位")
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(row.child ? "其他候选 \(row.childIndex)" : row.symbol)
+                                .font(.system(size: row.child ? 12.5 : 13, weight: row.child ? .medium : .semibold))
+                            if let rank = row.rank {
+                                Text("推荐 \(rank)")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(Theme.selectionInk)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Theme.selection, in: Capsule())
+                                    .accessibilityLabel("推荐第 \(rank) 位")
+                            }
                         }
+                        Text(row.child ? "同标的 · \(row.symbol)" : [row.name, row.currencySymbol + row.price].compactMap { $0 }.joined(separator: " · "))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
                     }
-                    Text(row.child ? row.symbol : [row.name, row.currencySymbol + row.price].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
-                }.help(row.explanation)
-                }.padding(.leading, 16)
+                    .help(row.explanation)
+                    .padding(.leading, 16)
                 }
                 .background(NativeOptionRowAppearance(child: row.child))
             }.width(min: 210, ideal: 290)
@@ -168,7 +174,20 @@ struct OptionsCard: View {
             TableColumn("年化收益率") { row in cell(row) { number(row.annual) } }.width(min: 84, ideal: 94)
             TableColumn(strategy == .csp ? "接货折价" : "上行空间") { row in cell(row) { number(row.distance) } }.width(min: 74, ideal: 84)
             TableColumn(strategy == .csp ? "担保现金" : "担保股数") { row in cell(row) { number((row.cash == nil ? "" : row.currencySymbol) + row.collateral) } }.width(min: 89, ideal: 104)
-            TableColumn("距上次推荐变化") { row in cell(row) { Text(row.change).foregroundStyle(row.change == "新增" || row.change.hasPrefix("上升") ? Theme.accent : .secondary) } }.width(min: 112, ideal: 120)
+            TableColumn("距上次推荐变化") { row in
+                cell(row) {
+                    if row.change == "新增" || row.change.hasPrefix("上升") {
+                        Text(row.change)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Theme.selectionInk)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Theme.selection, in: Capsule())
+                    } else {
+                        Text(row.change).foregroundStyle(.secondary)
+                    }
+                }
+            }.width(min: 112, ideal: 120)
             TableColumn("") { row in
                 cell(row) {
                 if !row.child && row.otherCount > 0 {

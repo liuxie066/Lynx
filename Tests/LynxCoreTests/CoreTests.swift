@@ -75,3 +75,52 @@ import Testing
     try JSONEncoder().encode(configuration).write(to: file.url)
     #expect(throws: ConfigurationError.self) { try file.load() }
 }
+
+@Test func appearanceAndPluginsBackwardsCompatibilityAndValidation() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = ConfigurationFile(url: folder.appendingPathComponent("settings.json"))
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    // Legacy JSON without appearance or plugins must decode cleanly with safe defaults.
+    let legacyJSON = """
+    {
+      "port": 12345,
+      "preferences": {
+        "closeReminderShown": false,
+        "connectionNotifications": false,
+        "recommendationNotifications": true,
+        "refreshMinutes": 30
+      },
+      "schemaVersion": 1,
+      "stocks": []
+    }
+    """
+    try Data(legacyJSON.utf8).write(to: file.url)
+    let legacy = try file.load()
+    #expect(legacy.preferences?.appearance == .system)
+    #expect(legacy.effectivePlugins.futuOpenD.enabled == true)
+    #expect(legacy.effectivePlugins.futuOpenD.port == 12345)
+
+    // Explicit appearance and plugin settings survive round-trip.
+    var updated = AppConfiguration()
+    updated.port = 22222
+    updated.plugins = BrokerPluginsConfiguration(futuOpenD: FutuOpenDPluginConfig(enabled: false, port: 22222))
+    var prefs = Preferences()
+    prefs.appearance = .dark
+    updated.preferences = prefs
+    try file.save(updated)
+    let reloaded = try file.load()
+    #expect(reloaded.preferences?.appearance == .dark)
+    #expect(reloaded.effectivePlugins.futuOpenD == FutuOpenDPluginConfig(enabled: false, port: 22222))
+
+    // Invalid plugin port is rejected.
+    var badPluginPort = updated
+    badPluginPort.plugins = BrokerPluginsConfiguration(futuOpenD: FutuOpenDPluginConfig(enabled: true, port: 0))
+    #expect(throws: ConfigurationError.self) { try file.validate(badPluginPort) }
+
+    // Catalog exposes bundled Futu plugin and reserved OM placeholder.
+    #expect(BrokerPluginDescriptor.catalog.map(\.id) == [.futuOpenD, .omOther])
+    #expect(BrokerPluginDescriptor.catalog[0].available && BrokerPluginDescriptor.catalog[0].bundled)
+    #expect(!BrokerPluginDescriptor.catalog[1].available)
+}

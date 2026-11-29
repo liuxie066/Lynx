@@ -65,12 +65,75 @@ public struct WatchStock: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public enum BrokerPluginID: String, Codable, CaseIterable, Sendable, Identifiable {
+    case futuOpenD = "futu_opend"
+    case omOther = "om_other"
+    public var id: Self { self }
+}
+
+public struct FutuOpenDPluginConfig: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var port: UInt16
+    public init(enabled: Bool = true, port: UInt16 = 11111) {
+        self.enabled = enabled
+        self.port = port
+    }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        port = try container.decodeIfPresent(UInt16.self, forKey: .port) ?? 11111
+    }
+}
+
+public struct BrokerPluginsConfiguration: Codable, Equatable, Sendable {
+    public var futuOpenD: FutuOpenDPluginConfig
+    public init(futuOpenD: FutuOpenDPluginConfig = FutuOpenDPluginConfig()) {
+        self.futuOpenD = futuOpenD
+    }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        futuOpenD = try container.decodeIfPresent(FutuOpenDPluginConfig.self, forKey: .futuOpenD) ?? FutuOpenDPluginConfig()
+    }
+}
+
+public struct BrokerPluginDescriptor: Equatable, Sendable, Identifiable {
+    public let id: BrokerPluginID
+    public let name: String
+    public let subtitle: String
+    public let bundled: Bool
+    public let available: Bool
+    public static let catalog: [BrokerPluginDescriptor] = [
+        BrokerPluginDescriptor(
+            id: .futuOpenD,
+            name: "富途 / moomoo",
+            subtitle: "通过本机 OpenD 接入美股与港股期权行情",
+            bundled: true,
+            available: true
+        ),
+        BrokerPluginDescriptor(
+            id: .omOther,
+            name: "OM 其他插件",
+            subtitle: "预留扩展位，支持接入其他券商或行情数据源",
+            bundled: false,
+            available: false
+        )
+    ]
+}
+
 public struct AppConfiguration: Codable, Equatable, Sendable {
     public var schemaVersion = 1
     public var port: UInt16 = 11111
     public var stocks: [WatchStock] = []
     public var preferences: Preferences?
+    public var plugins: BrokerPluginsConfiguration?
     public init() {}
+    public var effectivePlugins: BrokerPluginsConfiguration {
+        if var configured = plugins {
+            if configured.futuOpenD.port == 0 { configured.futuOpenD.port = port }
+            return configured
+        }
+        return BrokerPluginsConfiguration(futuOpenD: FutuOpenDPluginConfig(enabled: true, port: port))
+    }
 }
 
 public enum ConfigurationError: LocalizedError {
@@ -105,6 +168,7 @@ public struct ConfigurationFile: Sendable {
         guard value.schemaVersion == 1 else { throw ConfigurationError.unsupportedVersion }
         if let preferences = value.preferences { try preferences.validate() }
         guard value.port > 0 else { throw ConfigurationError.invalidPort }
+        if let plugins = value.plugins, plugins.futuOpenD.port == 0 { throw ConfigurationError.invalidPort }
         var ids = Set<String>()
         for stock in value.stocks {
             guard let canonical = try? WatchStock(market: stock.market, code: stock.code),
