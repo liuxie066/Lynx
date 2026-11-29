@@ -306,8 +306,10 @@ private struct SidebarToggleNSButton: NSViewRepresentable {
         let button = NonDraggableButton()
         button.bezelStyle = .regularSquare
         button.isBordered = false
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 6
         button.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: accessibilityTitle)?
-            .withSymbolConfiguration(.init(pointSize: 13.5, weight: .regular))
+            .withSymbolConfiguration(.init(pointSize: 14.5, weight: .regular))
         button.imagePosition = .imageOnly
         button.contentTintColor = .secondaryLabelColor
         button.target = context.coordinator
@@ -324,7 +326,31 @@ private struct SidebarToggleNSButton: NSViewRepresentable {
     }
 
     final class NonDraggableButton: NSButton {
+        private var tracking: NSTrackingArea?
+        private var hovering = false { didSet { updateHover() } }
         override var mouseDownCanMoveWindow: Bool { false }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseEntered(with event: NSEvent) { hovering = true }
+        override func mouseExited(with event: NSEvent) { hovering = false }
+
+        private func updateHover() {
+            wantsLayer = true
+            layer?.backgroundColor = hovering ? NSColor.labelColor.withAlphaComponent(0.08).cgColor : NSColor.clear.cgColor
+            contentTintColor = hovering ? .labelColor : .secondaryLabelColor
+        }
     }
 
     @MainActor final class Coordinator: NSObject {
@@ -334,7 +360,7 @@ private struct SidebarToggleNSButton: NSViewRepresentable {
     }
 }
 
-// Configures the native unified macOS titlebar so traffic lights align cleanly at the top-left of the sidebar.
+// Configures the native unified macOS titlebar so traffic lights align cleanly at y ≈ 26pt with zero toolbar clutter.
 private struct WindowChromeConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> ChromeProbe { ChromeProbe() }
     func updateNSView(_ view: ChromeProbe, context: Context) { view.configureWindow() }
@@ -346,6 +372,9 @@ private struct WindowChromeConfigurator: NSViewRepresentable {
         }
         func configureWindow() {
             guard let window else { return }
+            if window.toolbar == nil {
+                window.toolbar = NSToolbar(identifier: "LynxChromeToolbar")
+            }
             window.toolbarStyle = .unified
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
@@ -389,150 +418,151 @@ struct RootView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if store.sidebarVisible {
-                VStack(alignment: .leading, spacing: 0) {
-                    // First row aligned horizontally on the exact same centerline as the native traffic lights (y ≈ 26pt).
-                    HStack(alignment: .center, spacing: 6) {
-                        Image(colorScheme == .dark ? "BrandMarkDark" : "BrandMarkLight")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 18, height: 18)
-                            .accessibilityHidden(true)
-                        Text("Lynx")
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundStyle(Theme.ink)
-                        Spacer(minLength: 4)
-                        SidebarToggleNSButton(
-                            helpText: "隐藏边栏（⌥⌘S）",
-                            accessibilityTitle: "隐藏边栏"
-                        ) {
-                            withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible = false }
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) {
+                if store.sidebarVisible {
+                    VStack(alignment: .leading, spacing: 0) {
+                        // Top 52pt titlebar zone occupied by native traffic lights + pinned toggle & Lynx brand.
+                        Color.clear.frame(height: 52)
+
+                        VStack(spacing: 2) {
+                            ForEach(Page.primaryPages) { item in
+                                navigationButton(item)
+                            }
                         }
-                        .frame(width: 28, height: 28)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 8)
+
+                        Spacer()
+
+                        VStack(spacing: 2) {
+                            navigationButton(.settings)
+                        }
+                        .padding(.horizontal, 10)
+
+                        Rectangle()
+                            .fill(Theme.divider)
+                            .frame(height: 1)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 10)
+                            .padding(.bottom, 10)
+
+                        HStack(alignment: .center, spacing: 8) {
+                            Circle()
+                                .fill(sidebarStatusColor)
+                                .frame(width: 6.5, height: 6.5)
+                                .shadow(color: sidebarStatusColor.opacity(0.35), radius: 2, x: 0, y: 0)
+                                .accessibilityHidden(true)
+                            Text(sidebarStatusText)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        .help(sidebarStatusText)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 16)
+                    }
+                    .frame(width: 224)
+                    .frame(maxHeight: .infinity)
+                    .background {
+                        if reduceTransparency {
+                            Theme.sidebar
+                        } else {
+                            SidebarVibrancyBackground()
+                        }
+                    }
+                    .overlay(alignment: .trailing) {
+                        Rectangle()
+                            .fill(contrast == .increased ? Color.primary.opacity(0.45) : Theme.sidebarDivider)
+                            .frame(width: 1)
+                    }
+                    .onMoveCommand { direction in
+                        let pages = Page.allCases
+                        let index = pages.firstIndex(of: store.page ?? .options) ?? 0
+                        if direction == .down { store.page = pages[min(index + 1, pages.count - 1)] }
+                        if direction == .up { store.page = pages[max(index - 1, 0)] }
+                        if direction == .up || direction == .down { focusedPage = store.page }
+                    }
+                }
+
+                VStack(spacing: 0) {
+                    HStack(alignment: .center, spacing: 12) {
+                        if !store.sidebarVisible {
+                            Rectangle()
+                                .fill(Theme.divider)
+                                .frame(width: 1, height: 14)
+                        }
+                        Text((store.page ?? .options).rawValue)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                        Spacer()
                     }
                     .frame(height: 52)
-                    .padding(.leading, 88)
-                    .padding(.trailing, 10)
-
-                    VStack(spacing: 2) {
-                        ForEach(Page.primaryPages) { item in
-                            navigationButton(item)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 8)
-
-                    Spacer()
-
-                    VStack(spacing: 2) {
-                        navigationButton(.settings)
-                    }
-                    .padding(.horizontal, 10)
+                    .padding(.leading, store.sidebarVisible ? 24 : 196)
+                    .padding(.trailing, 24)
 
                     Rectangle()
                         .fill(Theme.divider)
                         .frame(height: 1)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 10)
-                        .padding(.bottom, 10)
 
-                    HStack(alignment: .center, spacing: 8) {
-                        Circle()
-                            .fill(sidebarStatusColor)
-                            .frame(width: 6.5, height: 6.5)
-                            .shadow(color: sidebarStatusColor.opacity(0.35), radius: 2, x: 0, y: 0)
-                            .accessibilityHidden(true)
-                        Text(sidebarStatusText)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                    if let error = store.storageError ?? store.historyError {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .foregroundStyle(Theme.warning)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .padding(.horizontal, 30)
+                            .padding(.top, 12)
                     }
-                    .help(sidebarStatusText)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 16)
-                }
-                .frame(width: 224)
-                .frame(maxHeight: .infinity)
-                .background {
-                    if reduceTransparency {
-                        Theme.sidebar
-                    } else {
-                        SidebarVibrancyBackground()
-                    }
-                }
-                .overlay(alignment: .trailing) {
-                    Rectangle()
-                        .fill(contrast == .increased ? Color.primary.opacity(0.45) : Theme.sidebarDivider)
-                        .frame(width: 1)
-                }
-                .onMoveCommand { direction in
-                    let pages = Page.allCases
-                    let index = pages.firstIndex(of: store.page ?? .options) ?? 0
-                    if direction == .down { store.page = pages[min(index + 1, pages.count - 1)] }
-                    if direction == .up { store.page = pages[max(index - 1, 0)] }
-                    if direction == .up || direction == .down { focusedPage = store.page }
-                }
-            }
 
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    Text((store.page ?? .options).rawValue)
-                        .font(.system(size: 26, weight: .bold))
-                        .tracking(-0.35)
-                    Spacer()
-                }
-                .frame(height: 52)
-                .padding(.leading, store.sidebarVisible ? 30 : 144)
-                .padding(.trailing, 30)
-
-                if let error = store.storageError ?? store.historyError {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.callout)
-                        .foregroundStyle(Theme.warning)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .padding(.horizontal, 30)
-                        .padding(.bottom, 10)
-                }
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Theme.gap) {
-                        switch store.page ?? .options {
-                        case .options: OptionsPage()
-                        case .configuration: ConfigurationPage()
-                        case .plugins: PluginsPage()
-                        case .ai: AIPage()
-                        case .settings: SettingsPage()
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Theme.gap) {
+                            switch store.page ?? .options {
+                            case .options: OptionsPage()
+                            case .configuration: ConfigurationPage()
+                            case .plugins: PluginsPage()
+                            case .ai: AIPage()
+                            case .settings: SettingsPage()
+                            }
                         }
+                        .padding(.horizontal, 30)
+                        .padding(.top, 20)
+                        .padding(.bottom, 32)
+                        .frame(maxWidth: 1600, alignment: .leading)
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(.horizontal, 30)
-                    .padding(.top, 6)
-                    .padding(.bottom, 32)
-                    .frame(maxWidth: 1600, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(CanvasBackground())
+            }
+
+            // Pinned top-left chrome: sidebar toggle + Lynx logo & brand stay fixed and visible in both expanded & collapsed states.
+            HStack(alignment: .center, spacing: 8) {
+                SidebarToggleNSButton(
+                    helpText: store.sidebarVisible ? "隐藏边栏（⌥⌘S）" : "显示边栏（⌥⌘S）",
+                    accessibilityTitle: store.sidebarVisible ? "隐藏边栏" : "显示边栏"
+                ) {
+                    withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible.toggle() }
+                }
+                .frame(width: 28, height: 28)
+
+                HStack(alignment: .center, spacing: 6) {
+                    Image(colorScheme == .dark ? "BrandMarkDark" : "BrandMarkLight")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 18, height: 18)
+                        .accessibilityHidden(true)
+                    Text("Lynx")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(CanvasBackground())
+            .frame(height: 52, alignment: .center)
+            .padding(.leading, 84)
         }
         .background(WindowChromeConfigurator())
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                if !store.sidebarVisible {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible = true }
-                    } label: {
-                        Image(systemName: "sidebar.left")
-                    }
-                    .help("显示边栏（⌥⌘S）")
-                    .accessibilityLabel("显示边栏")
-                }
-            }
-        }
-        .toolbarBackground(.hidden, for: .windowToolbar)
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(store.preferences.appearance.colorScheme)
         .onAppear {
