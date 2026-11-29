@@ -102,10 +102,6 @@ struct PluginsPage: View {
                             .padding(.horizontal, Theme.inset)
                             .padding(.vertical, 18)
                         Divider()
-                        openDMarketSection
-                            .padding(.horizontal, Theme.inset)
-                            .padding(.vertical, 18)
-                        Divider()
                         openDCoverageSection
                             .padding(.horizontal, Theme.inset)
                             .padding(.vertical, 18)
@@ -397,22 +393,6 @@ struct PluginsPage: View {
             if let fault = store.connectionFault {
                 Text(fault).font(.system(size: 12)).foregroundStyle(Theme.error).textSelection(.enabled)
             }
-            HStack(spacing: 4) {
-                Text("仅连接本机 OpenD，不保存账号或密码。")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                if openDState != .notInstalled {
-                    Text("moomoo 国际版请前往")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    Button("官方下载页 ↗") {
-                        NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.accent)
-                }
-            }
         }
     }
 
@@ -434,30 +414,6 @@ struct PluginsPage: View {
         case .fault: return Theme.error
         case .waitingLogin: return Theme.warning
         case .notInstalled, .installing: return .secondary
-        }
-    }
-
-    private var openDMarketSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("行情权限").font(.system(size: 14.5, weight: .semibold))
-                Spacer()
-                if let checked = store.lastHandshake {
-                    Text("更新于 \(checked.formatted(date: .omitted, time: .standard))")
-                        .font(.system(size: 12))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-            }
-            ForEach(Market.allCases) { market in
-                HStack {
-                    Text("\(market.title)期权行情").font(.system(size: 13)).foregroundStyle(.secondary)
-                    Spacer()
-                    Text(openDState == .notInstalled ? "安装并登录 OpenD 后自动验证" : store.record(market).message)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(openDState == .notInstalled ? .secondary : Theme.ink)
-                }
-            }
         }
     }
 
