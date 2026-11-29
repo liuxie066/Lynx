@@ -763,7 +763,9 @@ struct SettingsPage: View {
             Divider()
             Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.inset).padding(.vertical, 14)
-                .background(Theme.subtle)
+                .background {
+                    Rectangle().fill(Theme.subtle)
+                }
         }
     }
 

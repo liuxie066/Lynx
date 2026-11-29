@@ -216,6 +216,16 @@ actor ScanCounter {
     #expect(reloaded.marketDefaults(.us).maxAbsoluteDelta == 0.35)
     #expect(reloaded.marketDefaults(.us).minIVRV == 1.08)
     #expect(reloaded.configuration.stocks.count == 2)
+
+    var invalidCC = StrategySettings()
+    invalidCC.enabled = true
+    var threwMissingCCMinStrike = false
+    do {
+        _ = try await store.addConfiguredStock(query: "AAPL", market: .us, csp: StrategySettings(), cc: invalidCC)
+    } catch {
+        threwMissingCCMinStrike = error.localizedDescription.contains("最低行权价")
+    }
+    #expect(threwMissingCCMinStrike)
 }
 
 @Test @MainActor func coverageToggleDefaultsOffPersistsAndUpdatesViaAgentBridge() async throws {

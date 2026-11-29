@@ -345,6 +345,9 @@ import LynxCore
         if preparedCC.minDTE.isEmpty { preparedCC.minDTE = String(market.defaultMinDTE) }
         if preparedCC.maxDTE.isEmpty { preparedCC.maxDTE = String(market.defaultMaxDTE) }
         if let err = preparedCSP.validationMessage(for: .csp) { throw AnalysisError.message("CSP：\(err)") }
+        if preparedCC.enabled && preparedCC.minStrike.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw AnalysisError.message("CC：请填写最低行权价")
+        }
         if let err = preparedCC.validationMessage(for: .cc) { throw AnalysisError.message("CC：\(err)") }
 
         var stock: WatchStock

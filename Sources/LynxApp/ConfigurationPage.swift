@@ -263,7 +263,7 @@ struct ConfigurationPage: View {
                 }
                 if addCCEnabled {
                     HStack(spacing: 12) {
-                        sheetStrikeField("最低行权价", placeholder: "自动", text: $addCCMinStrike, required: false)
+                        sheetStrikeField("最低行权价", placeholder: "必填", text: $addCCMinStrike, required: true)
                         sheetStrikeField("最高行权价", placeholder: "自动", text: $addCCMaxStrike, required: false)
                     }
                 }
@@ -489,16 +489,35 @@ private struct UniversalFilterCard: View {
     }
 }
 
+private enum ConfigTableLayout {
+    static let spacing: CGFloat = 20
+    static let symbolWidth: CGFloat = 132
+    static let enabledWidth: CGFloat = 64
+    static let inputWidth: CGFloat = 98
+    static let actionWidth: CGFloat = 82
+}
+
 private struct ConfigurationHeader: View {
     var body: some View {
-        HStack(spacing: 16) {
-            Text("标的").frame(width: 190, alignment: .leading)
-            Text("启用").frame(width: 48)
-            ForEach(["最低行权价", "最高行权价", "最短 DTE", "最长 DTE"], id: \.self) { Text($0).frame(maxWidth: .infinity, alignment: .leading) }
-            Text("").frame(width: 100)
-        }.font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-            .padding(.horizontal, Theme.inset).padding(.vertical, 10).background(Theme.subtle)
-        Divider()
+        VStack(spacing: 0) {
+            HStack(spacing: ConfigTableLayout.spacing) {
+                Text("标的").frame(width: ConfigTableLayout.symbolWidth, alignment: .leading)
+                Text("启用").frame(width: ConfigTableLayout.enabledWidth, alignment: .leading)
+                ForEach(["最低行权价", "最高行权价", "最短 DTE", "最长 DTE"], id: \.self) {
+                    Text($0).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Color.clear.frame(width: ConfigTableLayout.actionWidth, height: 1)
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, Theme.inset)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                Rectangle().fill(Theme.subtle)
+            }
+            Divider()
+        }
     }
 }
 
@@ -515,19 +534,19 @@ private struct ConfigurationRow: View {
     var body: some View {
         let count = settings.overrideCount
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 16) {
+            HStack(spacing: ConfigTableLayout.spacing) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(code).fontWeight(.semibold)
                     if let name, !name.isEmpty {
                         Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(name)
                     }
-                }.frame(width: 190, alignment: .leading)
+                }.frame(width: ConfigTableLayout.symbolWidth, alignment: .leading)
                 Toggle("启用 \(code) \(strategy.rawValue)", isOn: $settings.enabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .tint(Theme.accentProminent)
                     .controlSize(.small)
-                    .frame(width: 48)
+                    .frame(width: ConfigTableLayout.enabledWidth, alignment: .leading)
                 parameter("最低行权价", text: $settings.minStrike)
                 parameter("最高行权价", text: $settings.maxStrike)
                 parameter("最短 DTE", text: $settings.minDTE)
@@ -541,7 +560,7 @@ private struct ConfigurationRow: View {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
                     }
-                    .frame(width: 100, alignment: .trailing)
+                    .frame(width: ConfigTableLayout.actionWidth, alignment: .trailing)
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(count > 0 ? Theme.accent : .secondary)
@@ -593,7 +612,9 @@ private struct ConfigurationRow: View {
                 .padding(.horizontal, Theme.inset)
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.subtle)
+                .background {
+                    Rectangle().fill(Theme.subtle)
+                }
             }
 
             if let message = settings.validationMessage(for: strategy) {
@@ -702,22 +723,20 @@ private struct ConfigurationRow: View {
     }
 
     private func parameter(_ label: String, text: Binding<String>) -> some View {
-        HStack(spacing: 6) {
-            TahoeInputContainer(height: 32) {
-                RoundedInput(
-                    placeholder: label == "最短 DTE" ? "\(market.defaultMinDTE)" : label == "最长 DTE" ? "\(market.defaultMaxDTE)" : "自动",
-                    text: text,
-                    label: "\(code) \(strategy.rawValue) \(label)",
-                    borderless: true
-                )
-                .frame(height: 20)
-            }
-            .frame(width: 82)
+        TahoeInputContainer(height: 32) {
+            RoundedInput(
+                placeholder: label == "最短 DTE" ? "\(market.defaultMinDTE)" : label == "最长 DTE" ? "\(market.defaultMaxDTE)" : "自动",
+                text: text,
+                label: "\(code) \(strategy.rawValue) \(label)",
+                borderless: true
+            )
+            .frame(height: 20)
             Text(label.contains("DTE") ? "天" : market.currency)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         }
+        .frame(width: ConfigTableLayout.inputWidth)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
