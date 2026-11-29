@@ -132,7 +132,6 @@ struct ConfigurationPage: View {
             Text("通用配置")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .padding(.leading, 6)
             UniversalFilterCard(market: store.market, defaults: marketDefaults) { updated in
                 store.setMarketDefaults(updated, for: store.market)
             } onReset: {
@@ -144,7 +143,6 @@ struct ConfigurationPage: View {
             Text("标的配置")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .padding(.leading, 6)
                 .padding(.top, 4)
 
             ForEach(Strategy.allCases) { strategy in

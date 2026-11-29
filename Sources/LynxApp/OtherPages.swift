@@ -8,7 +8,6 @@ private func pageSectionTitle(_ title: String) -> some View {
     Text(title)
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(.secondary)
-        .padding(.leading, 10)
         .padding(.top, 4)
 }
 

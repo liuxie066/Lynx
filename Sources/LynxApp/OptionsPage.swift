@@ -88,7 +88,6 @@ struct OptionsPage: View {
         )
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
-        .padding(.leading, 8)
         .fixedSize(horizontal: false, vertical: true)
     }
 }

@@ -390,7 +390,6 @@ private struct WindowChromeConfigurator: NSViewRepresentable {
 struct RootView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -497,9 +496,10 @@ struct RootView: View {
                             .foregroundStyle(Theme.ink)
                         Spacer()
                     }
-                    .frame(height: 40)
-                    .padding(.leading, store.sidebarVisible ? 20 : 182)
-                    .padding(.trailing, 24)
+                    .padding(.leading, store.sidebarVisible ? 30 : 118)
+                    .padding(.trailing, 30)
+                    .frame(maxWidth: 1600, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40)
 
                     Rectangle()
                         .fill(Theme.divider)
@@ -538,29 +538,16 @@ struct RootView: View {
                 .background(CanvasBackground())
             }
 
-            // Pinned top-left chrome (40pt compact height): Lynx logo & brand first, followed by sidebar toggle.
-            HStack(alignment: .center, spacing: 8) {
-                HStack(alignment: .center, spacing: 6) {
-                    Image(colorScheme == .dark ? "BrandMarkDark" : "BrandMarkLight")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 16, height: 16)
-                        .accessibilityHidden(true)
-                    Text("Lynx")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(Theme.ink)
-                }
-
-                SidebarToggleNSButton(
-                    helpText: store.sidebarVisible ? "隐藏边栏（⌥⌘S）" : "显示边栏（⌥⌘S）",
-                    accessibilityTitle: store.sidebarVisible ? "隐藏边栏" : "显示边栏"
-                ) {
-                    withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible.toggle() }
-                }
-                .frame(width: 26, height: 26)
+            // Pinned sidebar toggle right beside the green traffic light (40pt compact titlebar, aligned on y = 20pt).
+            SidebarToggleNSButton(
+                helpText: store.sidebarVisible ? "隐藏边栏（⌥⌘S）" : "显示边栏（⌥⌘S）",
+                accessibilityTitle: store.sidebarVisible ? "隐藏边栏" : "显示边栏"
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible.toggle() }
             }
+            .frame(width: 26, height: 26)
             .frame(height: 40, alignment: .center)
-            .padding(.leading, 84)
+            .padding(.leading, 82)
         }
         .background(WindowChromeConfigurator())
         .ignoresSafeArea(.container, edges: .top)
