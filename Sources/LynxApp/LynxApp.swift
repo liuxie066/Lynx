@@ -309,7 +309,7 @@ private struct SidebarToggleNSButton: NSViewRepresentable {
         button.wantsLayer = true
         button.layer?.cornerRadius = 6
         button.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: accessibilityTitle)?
-            .withSymbolConfiguration(.init(pointSize: 14.5, weight: .regular))
+            .withSymbolConfiguration(.init(pointSize: 13.5, weight: .regular))
         button.imagePosition = .imageOnly
         button.contentTintColor = .secondaryLabelColor
         button.target = context.coordinator
@@ -375,7 +375,7 @@ private struct WindowChromeConfigurator: NSViewRepresentable {
             if window.toolbar == nil {
                 window.toolbar = NSToolbar(identifier: "LynxChromeToolbar")
             }
-            window.toolbarStyle = .unified
+            window.toolbarStyle = .unifiedCompact
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.titlebarSeparatorStyle = .none
@@ -422,8 +422,8 @@ struct RootView: View {
             HStack(spacing: 0) {
                 if store.sidebarVisible {
                     VStack(alignment: .leading, spacing: 0) {
-                        // Top 52pt titlebar zone occupied by native traffic lights + pinned toggle & Lynx brand.
-                        Color.clear.frame(height: 52)
+                        // Compact 40pt titlebar zone matching Cindy (occupied by traffic lights + pinned Lynx brand & toggle).
+                        Color.clear.frame(height: 40)
 
                         VStack(spacing: 2) {
                             ForEach(Page.primaryPages) { item in
@@ -431,7 +431,7 @@ struct RootView: View {
                             }
                         }
                         .padding(.horizontal, 10)
-                        .padding(.top, 8)
+                        .padding(.top, 6)
 
                         Spacer()
 
@@ -493,12 +493,12 @@ struct RootView: View {
                                 .frame(width: 1, height: 14)
                         }
                         Text((store.page ?? .options).rawValue)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(Theme.ink)
                         Spacer()
                     }
-                    .frame(height: 52)
-                    .padding(.leading, store.sidebarVisible ? 24 : 196)
+                    .frame(height: 40)
+                    .padding(.leading, store.sidebarVisible ? 20 : 182)
                     .padding(.trailing, 24)
 
                     Rectangle()
@@ -538,28 +538,28 @@ struct RootView: View {
                 .background(CanvasBackground())
             }
 
-            // Pinned top-left chrome: sidebar toggle + Lynx logo & brand stay fixed and visible in both expanded & collapsed states.
+            // Pinned top-left chrome (40pt compact height): Lynx logo & brand first, followed by sidebar toggle.
             HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(colorScheme == .dark ? "BrandMarkDark" : "BrandMarkLight")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 16, height: 16)
+                        .accessibilityHidden(true)
+                    Text("Lynx")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                }
+
                 SidebarToggleNSButton(
                     helpText: store.sidebarVisible ? "隐藏边栏（⌥⌘S）" : "显示边栏（⌥⌘S）",
                     accessibilityTitle: store.sidebarVisible ? "隐藏边栏" : "显示边栏"
                 ) {
                     withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible.toggle() }
                 }
-                .frame(width: 28, height: 28)
-
-                HStack(alignment: .center, spacing: 6) {
-                    Image(colorScheme == .dark ? "BrandMarkDark" : "BrandMarkLight")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 18, height: 18)
-                        .accessibilityHidden(true)
-                    Text("Lynx")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.ink)
-                }
+                .frame(width: 26, height: 26)
             }
-            .frame(height: 52, alignment: .center)
+            .frame(height: 40, alignment: .center)
             .padding(.leading, 84)
         }
         .background(WindowChromeConfigurator())
