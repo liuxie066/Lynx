@@ -1,21 +1,30 @@
-# Lynx
+<p align="center">
+  <img src="macOS/Assets.xcassets/AppIcon.appiconset/icon_512x512.png" width="128" height="128" alt="Lynx App Icon" />
+</p>
 
-options monitor for mac
+<h1 align="center">Lynx</h1>
 
-Lynx（猞猁）是全 Swift 的本地 macOS 期权监控 App，面向 Apple Silicon，使用用户自行登录的富途 / moomoo OpenD，分析港股、美股的 CSP 和 CC 机会。
+<p align="center">
+  <strong>options monitor for mac</strong><br />
+  面向 Apple Silicon 的全 Swift 原生 macOS 期权监控 App，使用本机富途 / moomoo OpenD 分析港股与美股的 CSP / CC 机会
+</p>
 
-**当前为一期开发版。** 已接通原生界面、行情扫描、策略计算、后台刷新、本地保存和 AI 操作入口。已完成美股 OpenD 实连及离线自动化检查；验收情况和已知限制见 [开发与验证](docs/DEVELOPMENT.md)。当前以 macOS 14 / arm64 编译，本地 ad-hoc 签名，尚非公证分发版本。
+<p align="center">
+  macOS 14+ (Apple Silicon) · Swift 6 / SwiftUI · <a href="https://github.com/liuxie066/Lynx/releases/tag/v0.0.1">v0.0.1</a> · <a href="LICENSE">MIT</a>
+</p>
+
+**当前版本：[v0.0.1](https://github.com/liuxie066/Lynx/releases/tag/v0.0.1)（一期开发版，build 1）。** 已接通原生五页界面、行情扫描、策略计算、后台刷新、本地保存、富途 OpenD 安装管理、可选只读实盘覆盖校验和 AI 操作入口。已完成 OpenD 10.11 实机握手、美/港股样本快照及 44 项离线自动化测试；详细验收情况和已知限制见 [开发与验证](docs/DEVELOPMENT.md)。当前以 macOS 14 / arm64 编译，本地 ad-hoc 签名，尚未完成 Apple 公证；Release 目前提供源码，未附预编译安装包。
 
 ## 功能
 
 - 期权页切换美股 / 港股，CSP、CC 两张表展示每股票最佳合约；各列表最多取前三，行尾展开其余合格合约，查看筛选原因。
 - 展示每手净权利金、持有期 / 年化收益、行权价、到期日、接货折价 / 上行空间、担保现金 / 股数，以及推荐排名变化。
-- 独立配置每个市场的通用筛选门槛（支持展开/收起与参数说明气泡）以及每只标的的 CSP / CC 开关、行权价、DTE 和按需覆盖；添加股票时可直接设定 CSP / CC 行权价，DTE 自动按市场默认填入。
+- 独立配置每个市场的通用筛选门槛（支持展开/收起与参数说明气泡）以及每只标的的 CSP / CC 开关、行权价、DTE 和按需覆盖；添加股票时可直接设定 CSP / CC 行权价（开启 CC 时最低行权价必填），DTE 自动按市场默认填入。
 - 手动刷新，或关闭 / 10 分钟 / 30 分钟 / 1 小时定时刷新。两市场分别判开休市，共用一轮任务，不重入、不排队；失败保留历史结果。
 - 关闭窗口留在菜单栏（顶部状态栏展示 Lynx 几何 Logo）；睡眠停止请求，唤醒按到期状态处理。可选登录启动、推荐变化通知与连接异常通知，默认均关闭。
 - 配置、最近结果和通知基线本地保存，无开发者服务器或云同步。
 - 五页原生界面（期权、配置、插件、AI 集成、设置），支持原生通顶毛玻璃侧栏、边栏收起/展开与键盘快捷键（⌘R 刷新、⌘, 设置）。设置页提供浅色 / 深色 / 跟随系统三种显示模式。
-- 插件页集中管理本机「富途 / moomoo」OpenD：自动检测已安装版本与路径、支持从富途官方直连下载/更新并查看实时安装日志，仅在连接异常时提示故障；提供默认关闭的「资金与持仓覆盖校验」开关，手动开启后按 OM 口径只读核对 1 手 CSP / CC 所需资金与正股持仓。
+- 插件页集中管理本机「富途 / moomoo」OpenD：自动检测已安装版本与路径、支持从富途官方直连下载/更新并查看实时安装日志，仅在连接异常时提示故障；提供默认关闭的「资金与持仓覆盖校验」开关，手动开启后可选择已识别的脱敏实盘账户，按 OM 口径只读核对 1 手 CSP / CC 所需资金与正股持仓。
 - 为 Codex、Claude Code 安装、更新和卸载 Lynx 技能，通过正在运行的 App 读取结果和修改设置；不直接编辑存储文件。
 
 ## 边界与计算
@@ -32,14 +41,14 @@ Lynx（猞猁）是全 Swift 的本地 macOS 期权监控 App，面向 Apple Sil
 | --- | --- |
 | 推荐与解释 | 共用页面结果、其他合格合约、排名、筛选原因、参数和时间 |
 | 关注与策略 | 添加 / 移除股票，开关 CSP / CC，修改或恢复参数 |
-| App 设置 | 端口、富途插件开关、外观模式、刷新、通知、登录启动；系统权限仍走 macOS 流程 |
+| App 设置 | 端口、富途插件开关、资金与持仓覆盖校验、外观模式、刷新、通知、登录启动；系统权限仍走 macOS 流程 |
 | 状态与刷新 | 读取实际状态；主动刷新共用任务，启动不代表成功 |
 
 名称识别在添加关注时内部完成，不单列 Agent 工具；匹配不唯一时返回候选代码。临时查询、临时条件筛选、MCP、自有聊天 Bot 和历史运行中心未纳入一期。技能安装不等于客户端安装或登录，客户端发现技能可能需要重开会话。
 
-## 开发
+## 开发与构建
 
-打开 [Lynx.xcodeproj](Lynx.xcodeproj)，或在完整 Xcode 工具链下运行：
+环境要求：macOS 14+、Apple Silicon（arm64）、Xcode 及本机官方 OpenD。打开 [Lynx.xcodeproj](Lynx.xcodeproj)，或在完整 Xcode 工具链下运行：
 
 ~~~sh
 bash scripts/test.sh
@@ -47,7 +56,7 @@ bash scripts/build-app.sh
 open build/Xcode/Build/Products/Debug/Lynx.app
 ~~~
 
-SwiftUI、Foundation、AppKit、UserNotifications 和 ServiceManagement；无第三方运行时或 Python 子进程。OpenD 由用户自装、登录、升级，默认只连本机 11111 端口。
+纯 Swift 6（SwiftUI、Foundation、AppKit、UserNotifications、ServiceManagement），无第三方运行时或 Python 子进程。OpenD 账号登录由用户在官方客户端完成（富途 OpenD 支持在插件页检测、下载与更新），默认只连本机 `11111` 端口。
 
 - [PRD](docs/PRD.md)
 - [开发、验证及 CLI](docs/DEVELOPMENT.md)
