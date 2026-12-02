@@ -7,21 +7,21 @@ import LynxCore
 struct OptionsPage: View {
     @EnvironmentObject private var store: AppStore
 
-    private var statusInfo: (label: String, color: Color, background: Color) {
+    private var statusInfo: (label: String, color: Color) {
         let record = store.record(store.market)
-        if store.preview { return ("离线预览", .secondary, Theme.subtle) }
-        if store.refreshing { return (store.progress.isEmpty ? "刷新中" : store.progress, Theme.selectionInk, Theme.selection) }
-        if !store.futuPluginEnabled { return ("插件已停用", .secondary, Theme.subtle) }
+        if store.preview { return ("离线预览", .secondary) }
+        if store.refreshing { return (store.progress.isEmpty ? "刷新中" : store.progress, Theme.accent) }
+        if !store.futuPluginEnabled { return ("插件已停用", .secondary) }
         if store.connectionFault != nil || record.message.contains("失败") || record.message.contains("异常") || record.message.contains("无法") {
-            return ("连接异常", Theme.error, Theme.errorBackground)
+            return ("连接异常", Theme.error)
         }
         if record.message.contains("休市") {
-            return ("休市", Theme.warning, Theme.warningBackground)
+            return ("休市", Theme.warning)
         }
         if record.result != nil || store.lastHandshake != nil {
-            return ("开市", Theme.success, Theme.successBackground)
+            return ("开市", Theme.success)
         }
-        return ("等待行情", .secondary, Theme.subtle)
+        return ("等待行情", .secondary)
     }
 
     private var cadenceText: String {
@@ -37,7 +37,7 @@ struct OptionsPage: View {
         HStack(spacing: 16) {
             MarketPicker()
             Spacer(minLength: 16)
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     if store.refreshing {
                         ProgressView().controlSize(.mini)
@@ -46,39 +46,38 @@ struct OptionsPage: View {
                     }
                     Text(badge.label)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(badge.color)
+                        .foregroundStyle(badge.color == Theme.error || badge.color == Theme.warning ? badge.color : .secondary)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4.5)
-                .background(badge.background, in: Capsule())
                 .help(store.refreshing ? store.progress : record.message)
 
                 if let result = record.result {
+                    Text("·")
+                        .foregroundStyle(.quaternary)
                     Text("上次成功 \(result.completedAt.formatted(date: .omitted, time: .shortened))\(record.stale ? " · 历史参考" : "")")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 12))
                         .foregroundStyle(record.stale ? Theme.warning : .secondary)
                         .monospacedDigit()
                 } else if !record.message.isEmpty && !store.refreshing {
+                    Text("·")
+                        .foregroundStyle(.quaternary)
                     Text(record.message)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
 
+                Text("·")
+                    .foregroundStyle(.quaternary)
                 Text(cadenceText)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
 
-            Button { store.refresh() } label: {
-                Label(store.refreshing ? "刷新中…" : "立即刷新", systemImage: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .medium))
-                    .padding(.horizontal, 4)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .disabled(store.refreshing || store.preview)
-            .help("刷新两个市场的行情（⌘R）")
+            Button(store.refreshing ? "刷新中…" : "立即刷新") { store.refresh() }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .disabled(store.refreshing || store.preview)
+                .help("刷新两个市场的行情（⌘R）")
         }
         ForEach(Strategy.allCases) { strategy in OptionsCard(strategy: strategy) }
         Text(
@@ -200,20 +199,18 @@ struct OptionsCard: View {
         Table(rows) {
             TableColumn("标的 / 现价") { row in
                 cell(row, alignment: .leading) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(row.child ? "其他候选 \(row.childIndex)" : row.symbol)
-                                .font(.system(size: row.child ? 12.5 : 13, weight: row.child ? .medium : .semibold))
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
                             if let rank = row.rank {
-                                Text("推荐 \(rank)")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(Theme.selectionInk)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Theme.selection, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(Theme.selectionBorder, lineWidth: 1))
+                                Text("#\(rank)")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Theme.accent)
                                     .accessibilityLabel("推荐第 \(rank) 位")
                             }
+                            Text(row.child ? "其他候选 \(row.childIndex)" : row.symbol)
+                                .font(.system(size: row.child ? 12 : (row.rank != nil ? 14 : 13), weight: row.child ? .regular : .semibold))
+                                .foregroundStyle(row.child ? .secondary : Theme.ink)
                         }
                         Text(row.child ? "同标的 · \(row.symbol)" : [row.name, row.currencySymbol + row.price].compactMap { $0 }.joined(separator: " · "))
                             .font(.system(size: 11.5))
@@ -222,31 +219,45 @@ struct OptionsCard: View {
                             .lineLimit(1)
                     }
                     .help(row.explanation)
-                    .padding(.leading, 16)
+                    .padding(.leading, row.child ? 24 : 16)
                 }
                 .background(NativeOptionRowAppearance(child: row.child))
-            }.width(min: 210, ideal: 290)
-            TableColumn("到期日") { row in cell(row) { Text(row.expiryLabel).help(row.expiry).accessibilityLabel(row.expiry) } }.width(min: 76, ideal: 86)
-            TableColumn("行权价") { row in cell(row) { number(row.currencySymbol + row.strike) } }.width(min: 68, ideal: 78)
-            TableColumn("每手净权利金") { row in cell(row) { number(row.currencySymbol + row.premium) } }.width(min: 94, ideal: 104)
-            TableColumn("持有期收益率") { row in cell(row) { number(row.yield) } }.width(min: 94, ideal: 104)
-            TableColumn("年化收益率") { row in cell(row) { number(row.annual) } }.width(min: 84, ideal: 94)
-            TableColumn(strategy == .csp ? "接货折价" : "上行空间") { row in cell(row) { number(row.distance) } }.width(min: 74, ideal: 84)
-            TableColumn(strategy == .csp ? "担保现金" : "担保股数") { row in cell(row) { number((row.cash == nil ? "" : row.currencySymbol) + row.collateral) } }.width(min: 89, ideal: 104)
+            }.width(min: 140, ideal: 168)
+            TableColumn("到期日") { row in
+                cell(row) {
+                    Text(row.expiryLabel)
+                        .font(.system(size: row.child ? 12 : 12.5))
+                        .foregroundStyle(.secondary)
+                        .help(row.expiry)
+                        .accessibilityLabel(row.expiry)
+                }
+            }.width(min: 66, ideal: 76)
+            TableColumn("行权价") { row in
+                cell(row) { secondaryNumber(row.currencySymbol + row.strike, child: row.child) }
+            }.width(min: 64, ideal: 74)
+            TableColumn("每手净权利金") { row in
+                cell(row) { heroNumber(row.currencySymbol + row.premium, size: row.child ? 12 : (row.rank != nil ? 13.5 : 13), emphasized: !row.child) }
+            }.width(min: 84, ideal: 94)
+            TableColumn("持有期收益率") { row in
+                cell(row) { heroNumber(row.yield, size: row.child ? 12.5 : (row.rank != nil ? 15 : 13.5), emphasized: !row.child, accent: row.rank != nil) }
+            }.width(min: 86, ideal: 96)
+            TableColumn("年化收益率") { row in
+                cell(row) { secondaryNumber(row.annual, child: row.child) }
+            }.width(min: 76, ideal: 84)
+            TableColumn(strategy == .csp ? "接货折价" : "上行空间") { row in
+                cell(row) { secondaryNumber(row.distance, child: row.child) }
+            }.width(min: 68, ideal: 76)
+            TableColumn(strategy == .csp ? "担保现金" : "担保股数") { row in
+                cell(row) { secondaryNumber((row.cash == nil ? "" : row.currencySymbol) + row.collateral, child: row.child) }
+            }.width(min: 80, ideal: 88)
             TableColumn("距上次推荐变化") { row in
                 cell(row) {
-                    if row.change == "新增" || row.change.hasPrefix("上升") {
-                        Text(row.change)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Theme.selectionInk)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Theme.selection, in: Capsule())
-                    } else {
-                        Text(row.change).foregroundStyle(.secondary)
-                    }
+                    let highlight = row.change == "新增" || row.change.hasPrefix("上升")
+                    Text(row.change)
+                        .font(.system(size: 12, weight: highlight ? .medium : .regular))
+                        .foregroundStyle(highlight ? Theme.accent : .secondary)
                 }
-            }.width(min: 112, ideal: 120)
+            }.width(min: 94, ideal: 100)
             TableColumn("") { row in
                 cell(row) {
                 if !row.child && row.otherCount > 0 {
@@ -255,14 +266,14 @@ struct OptionsCard: View {
                     } label: {
                         Image(systemName: expanded.contains(row.stockID) ? "chevron.down" : "chevron.right")
                             .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                            .frame(width: 24, height: 28).contentShape(Rectangle())
+                            .frame(width: 22, height: 28).contentShape(Rectangle())
                     }.buttonStyle(.borderless)
                         .accessibilityLabel("\(expanded.contains(row.stockID) ? "收起" : "展开") \(row.symbol) 的 \(row.otherCount) 个其他候选")
                         .accessibilityValue(expanded.contains(row.stockID) ? "已展开" : "已收起")
                         .help("\(row.otherCount) 个其他合格候选")
                 }
                 }
-            }.width(28)
+            }.width(24)
         }.tableStyle(.inset).alternatingRowBackgrounds(.disabled)
             .scrollContentBackground(.hidden).background(Theme.panel)
             .font(.system(size: 13)).frame(height: OptionPresentation.tableHeight(rowCount: rows.count))
@@ -272,8 +283,19 @@ struct OptionsCard: View {
         content().frame(maxWidth: .infinity, minHeight: 68, alignment: alignment)
             .foregroundStyle(row.child ? .secondary : Theme.ink)
     }
-    private func number(_ value: String) -> some View {
-        Text(value).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
+    private func heroNumber(_ value: String, size: CGFloat, emphasized: Bool, accent: Bool = false) -> some View {
+        Text(value)
+            .font(.system(size: size, weight: emphasized ? .semibold : .regular))
+            .foregroundStyle(accent ? Theme.ink : (emphasized ? Theme.ink : .secondary))
+            .monospacedDigit()
+            .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+    private func secondaryNumber(_ value: String, child: Bool) -> some View {
+        Text(value)
+            .font(.system(size: child ? 12 : 12.5))
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+            .frame(maxWidth: .infinity, alignment: .trailing)
     }
     @ViewBuilder private func emptyState(stocks: [WatchStock], record: MarketRecord) -> some View {
         if stocks.isEmpty {
@@ -317,7 +339,7 @@ private struct NativeOptionRowAppearance: NSViewRepresentable {
                 if let table = current as? NSTableView {
                     let color = NSColor(child ? Theme.subtle : Theme.panel)
                     if row?.backgroundColor != color { row?.backgroundColor = color }
-                    let spacing = NSSize(width: 16, height: 0)
+                    let spacing = NSSize(width: 8, height: 0)
                     if table.intercellSpacing != spacing { table.intercellSpacing = spacing }
                     if table.gridStyleMask != .solidHorizontalGridLineMask {
                         table.gridStyleMask = .solidHorizontalGridLineMask

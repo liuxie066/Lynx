@@ -36,17 +36,10 @@ struct PluginsPage: View {
 
             Card {
                 HStack(spacing: 14) {
-                    Image(systemName: "antenna.radiowaves.left.and.right")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 38, height: 38)
-                        .background(Theme.selection, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.selectionBorder, lineWidth: 1))
-                        .accessibilityHidden(true)
-
                     VStack(alignment: .leading, spacing: 3) {
                         Text("富途 / moomoo")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
                         Text("美股、港股行情与期权链")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
@@ -55,13 +48,13 @@ struct PluginsPage: View {
                     Spacer(minLength: 16)
 
                     if let fault = store.connectionFault, !futuExpanded {
-                        Label("连接异常", systemImage: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(Theme.error)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Theme.errorBackground, in: Capsule())
-                            .help(fault)
+                        HStack(spacing: 5) {
+                            Circle().fill(Theme.error).frame(width: 6, height: 6)
+                            Text("连接异常")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Theme.error)
+                        }
+                        .help(fault)
                     }
 
                     Toggle(
@@ -182,20 +175,12 @@ struct PluginsPage: View {
                             .accessibilityLabel("检查 OpenD 最新版本")
                         }
                         if store.openDUpdateAvailable, let latest = store.openDLatestRelease {
-                            Button {
+                            Button("更新到 \(latest.version)") {
                                 store.startOpenDInstall()
-                            } label: {
-                                Text("更新到 \(latest.version)")
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(Theme.selectionInk)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 4.5)
-                                    .background(Theme.selection, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(Theme.selectionBorder, lineWidth: 1))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                             .disabled(store.preview || !store.futuPluginEnabled)
-                            .opacity(store.preview || !store.futuPluginEnabled ? 0.5 : 1)
                         } else if store.openDLatestRelease != nil {
                             Text("已是最新").font(.system(size: 12)).foregroundStyle(.secondary)
                         }
@@ -207,10 +192,12 @@ struct PluginsPage: View {
                             .font(.system(size: 12.5, design: .monospaced))
                             .foregroundStyle(Theme.ink)
                             .textSelection(.enabled)
-                        Button("打开 OpenD") { store.launchOpenDApp() }
-                            .buttonStyle(.borderless)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(Theme.accent)
+                        if openDState != .waitingLogin {
+                            Button("打开 OpenD") { store.launchOpenDApp() }
+                                .buttonStyle(.borderless)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(Theme.accent)
+                        }
                         Button("更改位置…") { pickExistingOpenDApp() }
                             .buttonStyle(.borderless)
                             .font(.system(size: 12))
@@ -218,24 +205,22 @@ struct PluginsPage: View {
                         Spacer()
                     }
                     if openDState == .waitingLogin {
-                        HStack(spacing: 14) {
-                            Text("安装已完成。请打开官方 OpenD 登录富途账号并开启 \(String(store.configuration.port)) 端口，再点击检查连接。")
+                        Divider().padding(.top, 2)
+                        HStack(spacing: 12) {
+                            Text("安装已完成，请打开官方 OpenD 登录富途账号并开启 \(String(store.configuration.port)) 端口。")
                                 .font(.system(size: 12.5))
-                                .foregroundStyle(Theme.ink)
+                                .foregroundStyle(.secondary)
                             Spacer(minLength: 12)
-                            Button("打开 Futu OpenD") { store.launchOpenDApp() }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Theme.accentProminent)
-                                .controlSize(.regular)
                             Button("检查连接") { store.checkConnection() }
                                 .buttonStyle(.bordered)
                                 .controlSize(.regular)
                                 .disabled(!store.futuPluginEnabled || store.checking || store.refreshing || !store.validPort || store.preview)
+                            Button("打开 Futu OpenD") { store.launchOpenDApp() }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Theme.accentProminent)
+                                .controlSize(.regular)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+                        .padding(.top, 4)
                     }
                     if let err = store.openDInstallError {
                         Text(err).font(.system(size: 12)).foregroundStyle(Theme.error).textSelection(.enabled)
@@ -309,11 +294,10 @@ struct PluginsPage: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
-                        .padding(10)
+                        .padding(.vertical, 8)
                 }
                 .frame(maxHeight: 150)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+                .overlay(alignment: .top) { Divider() }
             }
         }
     }
@@ -322,26 +306,25 @@ struct PluginsPage: View {
     private var openDStatusPill: some View {
         switch openDState {
         case .ready:
-            statusBadge("可以使用", color: Theme.success, bg: Theme.successBackground)
+            statusBadge("可以使用", color: Theme.success)
         case .installing:
-            statusBadge("正在安装", color: Theme.selectionInk, bg: Theme.selection)
+            statusBadge("正在安装", color: Theme.accent)
         case .waitingLogin:
-            statusBadge("待启动登录", color: Theme.warning, bg: Theme.warningBackground)
+            statusBadge("待启动登录", color: Theme.warning)
         case .fault:
-            statusBadge("连接异常", color: Theme.error, bg: Theme.errorBackground)
+            statusBadge("连接异常", color: Theme.error)
         case .notInstalled:
-            statusBadge("未安装", color: .secondary, bg: Theme.panel)
+            statusBadge("未安装", color: .secondary)
         }
     }
 
-    private func statusBadge(_ label: String, color: Color, bg: Color) -> some View {
+    private func statusBadge(_ label: String, color: Color) -> some View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(color)
+            Text(label)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(color == Theme.error || color == Theme.warning ? color : .secondary)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(bg, in: Capsule())
     }
 
     private var openDPortSection: some View {
@@ -509,86 +492,70 @@ struct PluginsPage: View {
 struct AIPage: View {
     @EnvironmentObject private var store: AppStore
     @ViewState<[AgentSkill: AgentSkill.Status]> private var statuses = [:]
-    private let capabilities: [(String, String, String)] = [
-        ("list.bullet.rectangle", "读取推荐", "与页面共用结果、前三和展开合约"),
-        ("text.bubble", "解释结果", "排序、筛选原因、数据时间与有效参数"),
-        ("star", "管理关注股票", "增删标的，名称在内部解析"),
-        ("slider.horizontal.3", "修改策略参数", "独立开关 CSP / CC、修改或恢复参数"),
-        ("gearshape", "配置 App", "连接、插件、外观、刷新、通知与登录启动"),
-        ("arrow.clockwise", "查看状态与刷新", "共用 App 单轮任务，不重复取数")
+    private let capabilities: [(String, String)] = [
+        ("读取推荐", "与页面共用结果、前三和展开合约"),
+        ("解释结果", "排序、筛选原因、数据时间与有效参数"),
+        ("管理关注股票", "增删标的，名称在内部解析"),
+        ("修改策略参数", "独立开关 CSP / CC、修改或恢复参数"),
+        ("配置 App", "连接、插件、外观、刷新、通知与登录启动"),
+        ("查看状态与刷新", "共用 App 单轮任务，不重复取数")
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            pageSectionTitle("可用能力")
-            Card {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 20) {
-                    ForEach(capabilities, id: \.0) { icon, name, detail in
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: icon)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Theme.accent)
-                                .frame(width: 36, height: 36)
-                                .background(Theme.selection, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.selectionBorder, lineWidth: 1))
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(name).font(.system(size: 13.5, weight: .semibold))
-                                Text(detail).font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }.padding(Theme.inset)
-            }
-        }
-
-        VStack(alignment: .leading, spacing: 10) {
             pageSectionTitle("智能体技能")
-            HStack(alignment: .top, spacing: Theme.gap) {
-                ForEach(Array(AgentSkill.allCases.reversed()), id: \.rawValue) { agent in
+            Card {
+                ForEach(Array(AgentSkill.allCases.reversed().enumerated()), id: \.element.rawValue) { index, agent in
                     let status = statuses[agent]
-                    Card {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text(agent.rawValue).font(.system(size: 16, weight: .semibold))
-                            Text("安装 Lynx 技能后，在 \(agent.rawValue) 中用自然语言操作本地 App。")
-                                .font(.system(size: 13)).foregroundStyle(.secondary)
-                            Text(status?.client ?? "正在检查客户端…").font(.caption).foregroundStyle(.secondary)
-                            Divider().padding(.top, 6)
-                            HStack(spacing: 10) {
-                                HStack(spacing: 6) {
+                    let installed = status?.installed == true
+                    if index > 0 { Divider() }
+                    HStack(alignment: .center, spacing: 20) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(agent.rawValue)
+                                    .font(.system(size: 15.5, weight: .semibold))
+                                    .foregroundStyle(Theme.ink)
+                                HStack(spacing: 5) {
                                     Circle()
-                                        .fill(status?.installed == true ? Theme.success : Color.secondary.opacity(0.65))
+                                        .fill(installed ? Theme.success : Color.secondary.opacity(0.5))
                                         .frame(width: 6, height: 6)
                                     Text(status?.installation ?? "正在检查技能…")
                                         .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(status?.installed == true ? Theme.success : .secondary)
+                                        .foregroundStyle(installed ? Theme.success : .secondary)
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(status?.installed == true ? Theme.successBackground : Theme.subtle, in: Capsule())
-                                Spacer()
-                                if status?.installed == true {
-                                    Button("卸载", role: .destructive) {
-                                        do { try agent.uninstall(); store.integrationMessage = "已卸载 Lynx 技能" }
-                                        catch { store.integrationMessage = error.localizedDescription }; reloadStatuses()
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.regular)
-                                    .disabled(store.preview || status == nil)
+                            }
+                            Text("安装 Lynx 技能后，在 \(agent.rawValue) 中用自然语言操作本地 App。")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                            Text(status?.client ?? "正在检查客户端…")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.tertiary)
+                        }
+                        Spacer(minLength: 16)
+                        HStack(spacing: 10) {
+                            if installed {
+                                Button("卸载", role: .destructive) {
+                                    do { try agent.uninstall(); store.integrationMessage = "已卸载 Lynx 技能" }
+                                    catch { store.integrationMessage = error.localizedDescription }; reloadStatuses()
                                 }
-                                Button(status?.installed == true ? "更新技能" : "安装 Lynx 技能") {
-                                    do {
-                                        guard let executable = Bundle.main.executableURL else { return }
-                                        try agent.install(executable: executable)
-                                        store.integrationMessage = "技能已写入；重开 Agent 会话后可发现。请保持 App 运行。"
-                                    } catch { store.integrationMessage = error.localizedDescription }; reloadStatuses()
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Theme.accentProminent)
-                                .controlSize(.regular)
+                                .buttonStyle(.borderless)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Theme.error)
                                 .disabled(store.preview || status == nil)
                             }
-                        }.padding(Theme.inset).frame(maxWidth: .infinity, alignment: .leading)
+                            Button(installed ? "更新技能" : "安装 Lynx 技能") {
+                                do {
+                                    guard let executable = Bundle.main.executableURL else { return }
+                                    try agent.install(executable: executable)
+                                    store.integrationMessage = "技能已写入；重开 Agent 会话后可发现。请保持 App 运行。"
+                                } catch { store.integrationMessage = error.localizedDescription }; reloadStatuses()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.regular)
+                            .disabled(store.preview || status == nil)
+                        }
                     }
+                    .padding(.horizontal, Theme.inset)
+                    .padding(.vertical, 18)
                 }
             }
         }
@@ -596,19 +563,34 @@ struct AIPage: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in reloadStatuses() }
 
         VStack(alignment: .leading, spacing: 10) {
+            pageSectionTitle("可用能力")
+            Card {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 24), GridItem(.flexible(), spacing: 24), GridItem(.flexible(), spacing: 24)], alignment: .leading, spacing: 18) {
+                    ForEach(capabilities, id: \.0) { name, detail in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
+                            Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(Theme.inset)
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 10) {
             pageSectionTitle("开始使用")
             Card {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("安装后可在 Agent 中这样提问：").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("安装后可在 Agent 中这样提问：").font(.system(size: 12)).foregroundStyle(.secondary)
+                    examplePromptRow("“看看美股 CSP 的前三推荐，解释它们为什么排在前面。”")
                     Divider()
-                    examplePromptRow("看看美股 CSP 的前三推荐，解释它们为什么排在前面。")
-                    Divider()
-                    examplePromptRow("把刷新间隔改成 30 分钟。")
+                    examplePromptRow("“把刷新间隔改成 30 分钟。”")
                     Divider()
                     Text("Agent 通过本机入口操作正在运行的 App。默认不读取真实账户、持仓或交易，不修改费用；开启「资金与持仓覆盖校验」后仅进行只读查询。系统通知权限仍由你在 macOS 中批准。")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
                     if let message = store.integrationMessage {
-                        Text(message).font(.callout).textSelection(.enabled)
+                        Text(message).font(.system(size: 12.5)).foregroundStyle(Theme.ink).textSelection(.enabled)
                     }
                 }.padding(Theme.inset).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -616,17 +598,11 @@ struct AIPage: View {
     }
 
     private func examplePromptRow(_ text: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "arrow.up.right")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Theme.accent)
-                .frame(width: 24, height: 24)
-                .background(Theme.selection, in: Circle())
-                .overlay(Circle().strokeBorder(Theme.selectionBorder, lineWidth: 1))
-                .accessibilityHidden(true)
-            Text(text).font(.system(size: 13.5, weight: .medium))
-            Spacer()
-        }
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(Theme.ink)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
     private func reloadStatuses() {
         statuses = Dictionary(uniqueKeysWithValues: AgentSkill.allCases.map { ($0, $0.status()) })
