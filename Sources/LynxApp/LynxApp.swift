@@ -73,35 +73,34 @@ extension AppearanceMode {
 }
 
 enum Theme {
-    static let canvas = adaptive(light: 0xF2F5FA, dark: 0x15171C)
-    static let panel = adaptive(light: 0xFFFFFF, dark: 0x21242B)
-    static let sidebar = adaptive(light: 0xF6F8FC, dark: 0x1E2128)
-    static let border = adaptiveAlpha(light: (0x0F172A, 0.085), dark: (0xFFFFFF, 0.095))
-    static let divider = adaptiveAlpha(light: (0x0F172A, 0.065), dark: (0xFFFFFF, 0.075))
-    static let controlBorder = adaptiveAlpha(light: (0x0F172A, 0.14), dark: (0xFFFFFF, 0.14))
-    static let inputBackground = adaptiveAlpha(light: (0xF8FAFD, 0.96), dark: (0x17191F, 0.92))
-    static let glassHighlight = adaptiveAlpha(light: (0xFFFFFF, 0.92), dark: (0xFFFFFF, 0.10))
-    static let segmentTrack = adaptiveAlpha(light: (0x0F172A, 0.055), dark: (0xFFFFFF, 0.07))
-    static let segmentActive = adaptive(light: 0xFFFFFF, dark: 0x2F333D)
-    static let accent = adaptive(light: 0x0067D9, dark: 0x6AA9FF)
+    static let canvas = adaptive(light: 0xF5F5F7, dark: 0x1B1C1E)
+    static let panel = adaptive(light: 0xFFFFFF, dark: 0x242528)
+    static let sidebar = adaptive(light: 0xF2F2F4, dark: 0x1F2023)
+    static let border = adaptiveAlpha(light: (0x000000, 0.09), dark: (0xFFFFFF, 0.10))
+    static let divider = adaptiveAlpha(light: (0x000000, 0.07), dark: (0xFFFFFF, 0.08))
+    static let controlBorder = adaptiveAlpha(light: (0x000000, 0.14), dark: (0xFFFFFF, 0.15))
+    static let inputBackground = adaptiveAlpha(light: (0xFAFAFB, 1.0), dark: (0x1B1C1F, 1.0))
+    static let segmentTrack = adaptiveAlpha(light: (0x000000, 0.055), dark: (0xFFFFFF, 0.07))
+    static let segmentActive = adaptive(light: 0xFFFFFF, dark: 0x323438)
+    static let accent = adaptive(light: 0x0067D9, dark: 0x5EA3FF)
     static let accentProminent = adaptive(light: 0x0067D9, dark: 0x1E7BE8)
-    static let subtle = adaptive(light: 0xF6F8FC, dark: 0x282C35)
-    static let success = adaptive(light: 0x1E7A4C, dark: 0x6EE0A2)
-    static let successBackground = adaptiveAlpha(light: (0x1E7A4C, 0.10), dark: (0x6EE0A2, 0.14))
-    static let warning = adaptive(light: 0x925800, dark: 0xF0C36D)
-    static let warningBackground = adaptiveAlpha(light: (0xC47D00, 0.11), dark: (0xF0C36D, 0.14))
-    static let error = adaptive(light: 0xB42332, dark: 0xFF9AA5)
-    static let errorBackground = adaptiveAlpha(light: (0xB42332, 0.10), dark: (0xFF9AA5, 0.14))
-    static let selectionInk = adaptive(light: 0x0057BA, dark: 0x93C4FF)
-    static let selection = adaptiveAlpha(light: (0x0067D9, 0.11), dark: (0x6AA9FF, 0.18))
-    static let selectionBorder = adaptiveAlpha(light: (0x0067D9, 0.16), dark: (0x6AA9FF, 0.24))
-    static let sidebarSelection = adaptiveAlpha(light: (0x0F172A, 0.075), dark: (0xFFFFFF, 0.115))
-    static let sidebarDivider = adaptiveAlpha(light: (0x0F172A, 0.09), dark: (0x000000, 0.42))
-    static let inactiveSelection = adaptiveAlpha(light: (0x0F172A, 0.05), dark: (0xFFFFFF, 0.075))
-    static let inset: CGFloat = 22
-    static let gap: CGFloat = 22
-    static let cardRadius: CGFloat = 16
-    static let ink = adaptive(light: 0x1B2028, dark: 0xF2F4F8)
+    static let subtle = adaptive(light: 0xF8F8FA, dark: 0x2B2C30)
+    static let success = adaptive(light: 0x1E7A4C, dark: 0x62D496)
+    static let successBackground = adaptiveAlpha(light: (0x1E7A4C, 0.09), dark: (0x62D496, 0.13))
+    static let warning = adaptive(light: 0x925800, dark: 0xE8BA63)
+    static let warningBackground = adaptiveAlpha(light: (0xC47D00, 0.10), dark: (0xE8BA63, 0.13))
+    static let error = adaptive(light: 0xB42332, dark: 0xF78C96)
+    static let errorBackground = adaptiveAlpha(light: (0xB42332, 0.09), dark: (0xF78C96, 0.13))
+    static let selectionInk = adaptive(light: 0x0057BA, dark: 0x8AC0FF)
+    static let selection = adaptiveAlpha(light: (0x0067D9, 0.09), dark: (0x5EA3FF, 0.16))
+    static let selectionBorder = adaptiveAlpha(light: (0x0067D9, 0.16), dark: (0x5EA3FF, 0.24))
+    static let sidebarSelection = adaptiveAlpha(light: (0x000000, 0.065), dark: (0xFFFFFF, 0.10))
+    static let sidebarDivider = adaptiveAlpha(light: (0x000000, 0.09), dark: (0x000000, 0.45))
+    static let inactiveSelection = adaptiveAlpha(light: (0x000000, 0.045), dark: (0xFFFFFF, 0.065))
+    static let inset: CGFloat = 20
+    static let gap: CGFloat = 20
+    static let cardRadius: CGFloat = 10
+    static let ink = adaptive(light: 0x18191C, dark: 0xF2F3F5)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         adaptiveAlpha(light: (light, 1), dark: (dark, 1))
@@ -122,43 +121,13 @@ enum Theme {
 }
 
 struct CanvasBackground: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
     var body: some View {
-        ZStack {
-            Theme.canvas
-            if !reduceTransparency {
-                RadialGradient(
-                    colors: [
-                        colorScheme == .dark
-                            ? Color(red: 56 / 255, green: 122 / 255, blue: 224 / 255, opacity: 0.16)
-                            : Color(red: 196 / 255, green: 222 / 255, blue: 255 / 255, opacity: 0.42),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.14, y: -0.05),
-                    startRadius: 20,
-                    endRadius: 680
-                )
-                RadialGradient(
-                    colors: [
-                        colorScheme == .dark
-                            ? Color(red: 72 / 255, green: 132 / 255, blue: 220 / 255, opacity: 0.10)
-                            : Color(red: 214 / 255, green: 232 / 255, blue: 255 / 255, opacity: 0.28),
-                        Color.clear
-                    ],
-                    center: UnitPoint(x: 0.92, y: 0.04),
-                    startRadius: 20,
-                    endRadius: 560
-                )
-            }
-        }
+        Theme.canvas
     }
 }
 
 struct Card<Content: View>: View {
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.colorScheme) private var colorScheme
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
@@ -168,7 +137,6 @@ struct Card<Content: View>: View {
                 RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
                     .strokeBorder(contrast == .increased ? Color.primary.opacity(0.6) : Theme.border, lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.045), radius: 12, x: 0, y: 4)
     }
 }
 
@@ -176,24 +144,19 @@ struct StrategyHeader: View {
     let strategy: Strategy
     let detail: String
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(strategy.rawValue)
-                .font(.system(size: 12.5, weight: .bold))
-                .foregroundStyle(Theme.selectionInk)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 3.5)
-                .background(Theme.selection, in: Capsule())
-                .overlay(Capsule().strokeBorder(Theme.selectionBorder, lineWidth: 1))
-            Text(strategy.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+            Text(strategy.title)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
             Spacer(minLength: 16)
             Text(detail)
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Theme.subtle, in: Capsule())
-        }.padding(.horizontal, Theme.inset).frame(minHeight: 58)
+        }.padding(.horizontal, Theme.inset).frame(minHeight: 52)
     }
 }
 
@@ -202,11 +165,9 @@ struct EmptyState: View {
     let title: String
     let detail: String
     var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 26, weight: .light))
-                .foregroundStyle(Theme.accent).accessibilityHidden(true)
-            Text(title).font(.system(size: 14, weight: .semibold))
-            Text(detail).font(.callout).foregroundStyle(.secondary)
+        VStack(spacing: 6) {
+            Text(title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
+            Text(detail).font(.system(size: 12.5)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 28)
     }
@@ -448,12 +409,11 @@ struct RootView: View {
                         HStack(alignment: .center, spacing: 8) {
                             Circle()
                                 .fill(sidebarStatusColor)
-                                .frame(width: 6.5, height: 6.5)
-                                .shadow(color: sidebarStatusColor.opacity(0.35), radius: 2, x: 0, y: 0)
+                                .frame(width: 6, height: 6)
                                 .frame(width: 16, alignment: .center)
                                 .accessibilityHidden(true)
                             Text(sidebarStatusText)
-                                .font(.system(size: 12))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(2)
                         }
@@ -560,7 +520,6 @@ struct RootView: View {
             store.applyAppearance(newValue)
         }
         .font(.system(size: 13)).foregroundStyle(Theme.ink)
-        .buttonBorderShape(.capsule)
         .frame(minWidth: 1180, minHeight: 720)
     }
 
@@ -569,12 +528,12 @@ struct RootView: View {
         return Button { store.page = page } label: {
             HStack(spacing: 8) {
                 Image(systemName: page.symbol)
-                    .font(.system(size: 13.5, weight: .regular))
-                    .foregroundStyle(controlActiveState == .inactive ? .secondary : Theme.accent)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(isSelected && controlActiveState != .inactive ? Theme.accent : .secondary)
                     .frame(width: 16, alignment: .center)
                 Text(page.rawValue)
                     .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(Theme.ink)
+                    .foregroundStyle(isSelected ? Theme.ink : .secondary)
                 Spacer()
             }
             .padding(.horizontal, 8)
@@ -596,7 +555,6 @@ struct RootView: View {
 
 struct MarketPicker: View {
     @EnvironmentObject private var store: AppStore
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         HStack(spacing: 2) {
@@ -606,26 +564,29 @@ struct MarketPicker: View {
                     withAnimation(.easeInOut(duration: 0.14)) { store.market = market }
                 } label: {
                     Text(market.title)
-                        .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                        .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Theme.ink : .secondary)
-                        .frame(minWidth: 84, minHeight: 28)
+                        .frame(minWidth: 76, minHeight: 26)
                         .background {
                             if selected {
-                                Capsule()
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .fill(Theme.segmentActive)
-                                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.10), radius: 3, x: 0, y: 1)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(Theme.border, lineWidth: 0.5)
+                                    )
                             }
                         }
-                        .contentShape(Capsule())
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(market.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(3)
-        .background(Theme.segmentTrack, in: Capsule())
-        .overlay(Capsule().strokeBorder(Theme.divider, lineWidth: 1))
+        .padding(2)
+        .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.divider, lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("市场")
     }
@@ -685,11 +646,11 @@ struct TahoeInputContainer<Content: View>: View {
         HStack(spacing: 6) {
             content
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 9)
         .frame(height: height)
-        .background(Theme.inputBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(Theme.inputBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(highlighted ? Theme.accent : Theme.controlBorder, lineWidth: highlighted ? 1.25 : 1)
         )
     }

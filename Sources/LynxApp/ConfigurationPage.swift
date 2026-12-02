@@ -110,7 +110,7 @@ struct ConfigurationPage: View {
         HStack(spacing: 16) {
             MarketPicker()
             Spacer()
-            Button {
+            Button("添加股票") {
                 addError = nil
                 symbol = ""
                 addCSPEnabled = true
@@ -120,12 +120,10 @@ struct ConfigurationPage: View {
                 addCCMinStrike = ""
                 addCCMaxStrike = ""
                 adding = true
-            } label: {
-                Label("添加股票", systemImage: "plus")
             }
             .buttonStyle(.borderedProminent)
             .tint(Theme.accentProminent)
-            .controlSize(.large)
+            .controlSize(.regular)
         }
 
         VStack(alignment: .leading, spacing: 8) {
@@ -147,22 +145,20 @@ struct ConfigurationPage: View {
 
             ForEach(Strategy.allCases) { strategy in
                 Card {
-                    HStack(spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(strategy.rawValue)
-                            .font(.system(size: 12.5, weight: .bold))
-                            .foregroundStyle(Theme.selectionInk)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 3.5)
-                            .background(Theme.selection, in: Capsule())
-                            .overlay(Capsule().strokeBorder(Theme.selectionBorder, lineWidth: 1))
-                        Text(strategy.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                        Text(strategy.title)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
                         Spacer(minLength: 16)
                         Text(store.market.currency)
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, Theme.inset)
-                    .frame(minHeight: 56)
+                    .frame(minHeight: 52)
                     Divider()
                     ConfigurationHeader()
                     if store.stocks.isEmpty {
@@ -539,10 +535,10 @@ private struct ConfigurationRow: View {
         let count = settings.overrideCount
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: ConfigTableLayout.spacing) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(code).fontWeight(.semibold)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(code).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
                     if let name, !name.isEmpty {
-                        Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(name)
+                        Text(name).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1).help(name)
                     }
                 }.frame(width: ConfigTableLayout.symbolWidth, alignment: .leading)
                 Toggle("启用 \(code) \(strategy.rawValue)", isOn: $settings.enabled)
