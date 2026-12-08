@@ -104,6 +104,7 @@ struct ConfigurationPage: View {
     @ViewState<String> private var addCCMinStrike = ""
     @ViewState<String> private var addCCMaxStrike = ""
     @ViewState<String?> private var addError = nil
+    @ViewState<UUID?> private var activeAddToken = nil
 
     var body: some View {
         let marketDefaults = store.marketDefaults(store.market)
@@ -286,7 +287,7 @@ struct ConfigurationPage: View {
             HStack(spacing: 10) {
                 Spacer()
                 Button("取消", role: .cancel) {
-                    if resolving { addTask?.cancel() } else { adding = false }
+                    cancelAddStock()
                 }
                 .keyboardShortcut(.cancelAction)
                 Button(resolving ? "识别中…" : "添加") {
@@ -298,10 +299,17 @@ struct ConfigurationPage: View {
                 .disabled(resolving || symbol.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .background {
+            // Allow ⌘W to cancel and dismiss the sheet immediately, including while resolving.
+            Button("关闭弹窗") { cancelAddStock() }
+                .keyboardShortcut("w", modifiers: .command)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
         .padding(24)
         .frame(width: 440)
-        .interactiveDismissDisabled(resolving)
-        .onDisappear { addTask?.cancel() }
+        .onDisappear { cancelAddStock(dismiss: false) }
     }
 
     private func sheetStrikeField(_ label: String, placeholder: String, text: Binding<String>, required: Bool) -> some View {
@@ -327,6 +335,14 @@ struct ConfigurationPage: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func cancelAddStock(dismiss: Bool = true) {
+        activeAddToken = nil
+        addTask?.cancel()
+        addTask = nil
+        resolving = false
+        if dismiss { adding = false }
+    }
+
     private func submitAddStock() {
         var csp = StrategySettings()
         csp.enabled = addCSPEnabled
@@ -339,14 +355,24 @@ struct ConfigurationPage: View {
         cc.maxStrike = addCCMaxStrike.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let query = symbol, market = store.market
+        let token = UUID()
+        activeAddToken = token
         addError = nil
         resolving = true
         addTask = Task {
-            defer { resolving = false; addTask = nil }
+            defer {
+                if activeAddToken == token {
+                    resolving = false
+                    addTask = nil
+                    activeAddToken = nil
+                }
+            }
             do {
                 _ = try await store.addConfiguredStock(query: query, market: market, csp: csp, cc: cc)
+                guard activeAddToken == token else { return }
                 symbol = ""; addError = nil; adding = false
             } catch {
+                guard activeAddToken == token else { return }
                 if Task.isCancelled { adding = false }
                 else { addError = error.localizedDescription }
             }

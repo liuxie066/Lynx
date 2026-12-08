@@ -202,24 +202,83 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(MenuBarPresentation.topCandidates(record: emptyRecord, strategy: .cc).isEmpty)
 }
 
-@Test func menuBarStatusBadgeReflectsMarketAndConnectionState() {
-    var record = MarketRecord()
-    record.message = "休市"
+@Test func menuBarStatusBadgeReflectsMarketAndConnectionState() throws {
+    var closed = MarketRecord()
+    closed.message = "休市"
     let closedBadge = MenuBarPresentation.statusBadge(
-        record: record, refreshing: false, preview: false,
+        record: closed, refreshing: false, preview: false,
         futuPluginEnabled: true, connectionFault: nil, hasHandshake: true
     )
     #expect(closedBadge == .init(text: "休市", tone: .warning))
+    #expect(OptionPresentation.statusBadge(
+        record: closed, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: nil
+    ) == .init(text: "休市", tone: .warning))
 
     let faultBadge = MenuBarPresentation.statusBadge(
-        record: record, refreshing: false, preview: false,
+        record: closed, refreshing: false, preview: false,
         futuPluginEnabled: true, connectionFault: "连接失败", hasHandshake: false
     )
     #expect(faultBadge == .init(text: "连接异常", tone: .error))
 
     let refreshingBadge = MenuBarPresentation.statusBadge(
-        record: record, refreshing: true, preview: false,
+        record: closed, refreshing: true, preview: false,
         futuPluginEnabled: true, connectionFault: nil, hasHandshake: true
     )
     #expect(refreshingBadge == .init(text: "刷新中", tone: .accent))
+
+    // A bare OpenD handshake without a fresh market scan must never claim the market is open.
+    let unchecked = MarketRecord()
+    #expect(MenuBarPresentation.statusBadge(
+        record: unchecked, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: nil, hasHandshake: true
+    ) == .init(text: "等待行情", tone: .neutral))
+    #expect(OptionPresentation.statusBadge(
+        record: unchecked, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: nil
+    ) == .init(text: "等待行情", tone: .neutral))
+
+    // Loaded historical or invalidated results stay marked as historical reference, never open.
+    let result = try presentationResult(stocks: 1, contracts: 1, strategy: .csp)
+    var historical = MarketRecord()
+    historical.result = result
+    historical.stale = true
+    historical.message = "历史结果 · 等待刷新"
+    #expect(OptionPresentation.statusBadge(
+        record: historical, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: nil
+    ) == .init(text: "历史参考", tone: .warning))
+    let menuHist = MenuBarPresentation.statusBadge(
+        record: historical, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: nil, hasHandshake: true
+    )
+    #expect(menuHist.tone == .warning && menuHist.text.hasPrefix("历史参考"))
+
+    // Incomplete scan result surfaces as incomplete warning, not open.
+    var incomplete = MarketRecord()
+    incomplete.result = result
+    incomplete.stale = true
+    incomplete.message = "数据不完整 · 查看各标的原因"
+    #expect(OptionPresentation.statusBadge(
+        record: incomplete, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: nil
+    ) == .init(text: "数据不完整", tone: .warning))
+    let menuIncomplete = MenuBarPresentation.statusBadge(
+        record: incomplete, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: nil, hasHandshake: true
+    )
+    #expect(menuIncomplete.tone == .warning && menuIncomplete.text.hasPrefix("数据不完整"))
+
+    // Fresh complete scan result shows open.
+    var live = MarketRecord()
+    _ = live.accept(result)
+    #expect(OptionPresentation.statusBadge(
+        record: live, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: nil
+    ) == .init(text: "开市", tone: .success))
+    let menuLive = MenuBarPresentation.statusBadge(
+        record: live, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: nil, hasHandshake: true
+    )
+    #expect(menuLive.tone == .success && menuLive.text.hasPrefix("开市"))
 }

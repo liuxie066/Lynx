@@ -378,6 +378,7 @@ private struct WindowChromeConfigurator: NSViewRepresentable {
             window.titlebarAppearsTransparent = true
             window.titlebarSeparatorStyle = .none
             window.isMovableByWindowBackground = true
+            window.minSize = NSSize(width: 1180, height: 720)
             DispatchQueue.main.async { [weak window] in
                 window?.makeFirstResponder(nil)
             }
@@ -592,7 +593,7 @@ struct RootView: View {
             store.applyAppearance(newValue)
         }
         .font(.system(size: 13)).foregroundStyle(Theme.ink)
-        .frame(minWidth: 1180, minHeight: 720)
+        .frame(minWidth: 1180, minHeight: 680)
     }
 
     private func navigationButton(_ page: Page) -> some View {
@@ -919,11 +920,14 @@ enum MenuBarPresentation {
         if record.message.contains("休市") {
             return StatusBadge(text: timeText.map { "休市 · \($0)" } ?? "休市", tone: .warning)
         }
-        if record.stale, let timeText {
-            return StatusBadge(text: "历史参考 · \(timeText)", tone: .warning)
+        if record.message.contains("数据不完整") {
+            return StatusBadge(text: timeText.map { "数据不完整 · \($0)" } ?? "数据不完整", tone: .warning)
         }
-        if record.result != nil || hasHandshake {
+        if record.result != nil && !record.stale {
             return StatusBadge(text: timeText.map { "开市 · \($0)" } ?? "开市", tone: .success)
+        }
+        if record.result != nil {
+            return StatusBadge(text: timeText.map { "历史参考 · \($0)" } ?? "历史参考", tone: .warning)
         }
         return StatusBadge(text: "等待行情", tone: .neutral)
     }
