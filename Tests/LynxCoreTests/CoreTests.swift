@@ -246,26 +246,65 @@ import Testing
         accountLabel: "港股 · 现金账户 (***5678)",
         cash: AccountCashSnapshot(),
         stockPositions: [
-            "HK.00700": AccountStockPosition(stockID: "HK.00700", sharesTotal: 300, sharesCanSell: 200, shortCallLockedShares: 100),
-            "HK.03690": AccountStockPosition(stockID: "HK.03690", sharesTotal: 500, sharesCanSell: nil, shortCallLockedShares: 0),
-            "HK.09992": AccountStockPosition(stockID: "HK.09992", sharesTotal: 200, sharesCanSell: 200, shortCallLockedShares: 300)
+            "HK.00700": AccountStockPosition(stockID: "HK.00700", sharesTotal: 300, sharesCanSell: 200, shortCallLockedShares: 100, averageCost: 350),
+            "HK.03690": AccountStockPosition(stockID: "HK.03690", sharesTotal: 500, sharesCanSell: nil, shortCallLockedShares: 0, averageCost: 70),
+            "HK.09992": AccountStockPosition(stockID: "HK.09992", sharesTotal: 200, sharesCanSell: 200, shortCallLockedShares: 300, averageCost: 120),
+            "HK.09988": AccountStockPosition(stockID: "HK.09988", sharesTotal: 300, sharesCanSell: 300, shortCallLockedShares: 0, averageCost: nil)
         ],
         observedAt: Date()
     )
 
     // 00700: eligible = min(300, 200) = 200; minus 100 locked = 100 available -> covers 1 lot of 100, rejects 200.
     let ccOK = AccountCoverageEngine.evaluateCC(stockID: "HK.00700", multiplier: 100, snapshot: snapshot)
-    #expect(ccOK.accepted && ccOK.maxNewContracts == 1)
-    #expect(!AccountCoverageEngine.evaluateCC(stockID: "HK.00700", multiplier: 200, snapshot: snapshot).accepted)
+    #expect(ccOK.accepted && ccOK.maxNewContracts == 1 && !ccOK.isDataUnavailable)
+    let ccTooMany = AccountCoverageEngine.evaluateCC(stockID: "HK.00700", multiplier: 200, snapshot: snapshot)
+    #expect(!ccTooMany.accepted && !ccTooMany.isDataUnavailable)
 
     // 03690: missing canSellQty -> fail closed.
-    #expect(!AccountCoverageEngine.evaluateCC(stockID: "HK.03690", multiplier: 100, snapshot: snapshot).accepted)
+    let missingCanSell = AccountCoverageEngine.evaluateCC(stockID: "HK.03690", multiplier: 100, snapshot: snapshot)
+    #expect(!missingCanSell.accepted && missingCanSell.isDataUnavailable)
 
     // 09992: shortCallLockedShares > eligible -> fail closed.
-    #expect(!AccountCoverageEngine.evaluateCC(stockID: "HK.09992", multiplier: 100, snapshot: snapshot).accepted)
+    let invalidLocked = AccountCoverageEngine.evaluateCC(stockID: "HK.09992", multiplier: 100, snapshot: snapshot)
+    #expect(!invalidLocked.accepted && invalidLocked.isDataUnavailable)
 
-    // Unheld stock -> rejected.
-    #expect(!AccountCoverageEngine.evaluateCC(stockID: "HK.00883", multiplier: 1000, snapshot: snapshot).accepted)
+    // 09988: missing OpenD averageCostPrice -> fail closed (never falls back to diluted cost).
+    let missingCost = AccountCoverageEngine.evaluateCC(stockID: "HK.09988", multiplier: 100, snapshot: snapshot)
+    #expect(!missingCost.accepted && missingCost.isDataUnavailable && missingCost.reason.contains("平均成本价"))
+
+    // Unheld stock -> ordinary capacity rejection (not data unavailable).
+    let unheld = AccountCoverageEngine.evaluateCC(stockID: "HK.00883", multiplier: 1000, snapshot: snapshot)
+    #expect(!unheld.accepted && !unheld.isDataUnavailable)
+}
+
+@Test func effectivePolicyCCMinStrikeDiffersWithAndWithoutPositionCostFloor() throws {
+    var cc = StrategySettings()
+    cc.enabled = true
+    cc.minStrike = "110"
+
+    // Without real position coverage check: min = max(configured 110, spot 100) = 110.
+    let simPolicy = try EffectivePolicy(settings: cc, strategy: .cc, market: .us, spot: 100)
+    #expect(simPolicy.minStrike == 110)
+    #expect(abs(simPolicy.maxStrike - 132) < 1e-9)
+
+    // With real position coverage check (averageCost = 120, 1.02x = 122.4 > configured 110 and spot 100).
+    let costFloorPolicy = try EffectivePolicy(settings: cc, strategy: .cc, market: .us, spot: 100, averageCost: 120)
+    #expect(abs(costFloorPolicy.minStrike - 122.4) < 1e-9)
+    #expect(abs(costFloorPolicy.maxStrike - 122.4 * 1.20) < 1e-9)
+
+    // Configured minStrike above both averageCost*1.02 and spot wins.
+    cc.minStrike = "130"
+    let configuredWins = try EffectivePolicy(settings: cc, strategy: .cc, market: .us, spot: 100, averageCost: 120)
+    #expect(configuredWins.minStrike == 130)
+
+    // Live spot above both configured minStrike and averageCost*1.02 wins.
+    let spotWins = try EffectivePolicy(settings: cc, strategy: .cc, market: .us, spot: 140, averageCost: 120)
+    #expect(spotWins.minStrike == 140)
+
+    // Blank configured minStrike still enforces averageCost*1.02 when holding position.
+    cc.minStrike = ""
+    let blankWithCost = try EffectivePolicy(settings: cc, strategy: .cc, market: .us, spot: 100, averageCost: 120)
+    #expect(abs(blankWithCost.minStrike - 122.4) < 1e-9)
 }
 
 @Test func realAccountListExcludesSimulateAndMasksAccountIDs() throws {

@@ -60,13 +60,16 @@ struct OnboardingView: View {
                     capability("slider.horizontal.3", "按接货上限与筛选门槛梳理 CSP / CC 期权机会")
                     capability("lock.shield", "默认纯行情模拟，只读不下单、不触碰交易密码")
                 }.opacity(reveal(elapsed, from: 0.92))
-                HStack(spacing: 20) {
+                VStack(spacing: 12) {
                     Button("开始配置") { store.enterOnboardingOpenD() }
                         .buttonStyle(.borderedProminent).tint(Theme.accentProminent)
                         .controlSize(.large).keyboardShortcut(.defaultAction)
                     Button("跳过，直接进入") { store.skipOnboarding() }
                         .buttonStyle(.borderless).foregroundStyle(.secondary)
-                }.padding(.top, 8).opacity(reveal(elapsed, from: 1.12))
+                        .font(.system(size: 12.5))
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 8).opacity(reveal(elapsed, from: 1.12))
             }.foregroundStyle(Theme.ink)
         }
     }
@@ -129,29 +132,62 @@ struct OnboardingView: View {
         }
     }
 
+    private enum StockTableLayout {
+        static let codeWidth: CGFloat = 62
+        static let strikeColumnWidth: CGFloat = 136
+        static let strikeSpacing: CGFloat = 16
+    }
+
     private var defaultStocks: some View {
         VStack(alignment: .leading, spacing: 24) {
-            stepTitle("步骤 2 / 2 · 默认监控标的", "选择你的第一组标的",
-                      "CC 默认开启；自动扫描现价至 1.2×现价（含端点），按实时市场状态展示结果、休市、空结果或数据缺口。CSP 默认关闭，接货上限由你设置。")
+            stepTitle(
+                "步骤 2 / 2 · 默认监控标的",
+                "选择你的第一组标的",
+                "导入后默认同时开启 CSP 与 CC，并预填参考行权价（可在「配置」页随时修改）。CSP 最高行权价限定愿意接货的最高价（实际不超过现价）；CC 最低行权价限定愿意卖出的最低价（不低于现价，开启实盘持仓校验时同时不低于持仓平均成本 × 1.02）。"
+            )
             Card {
                 ForEach(Market.allCases) { market in
                     VStack(alignment: .leading, spacing: 12) {
-                        Toggle("\(market.title) · 全选", isOn: groupSelection(market))
-                            .font(.system(size: 14, weight: .semibold))
+                        HStack(spacing: 12) {
+                            Toggle("\(market.title) · 全选", isOn: groupSelection(market))
+                                .font(.system(size: 14, weight: .semibold))
+                            Spacer(minLength: 12)
+                            HStack(spacing: StockTableLayout.strikeSpacing) {
+                                Text("CSP · 最高行权价")
+                                    .frame(width: StockTableLayout.strikeColumnWidth, alignment: .trailing)
+                                Text("CC · 最低行权价")
+                                    .frame(width: StockTableLayout.strikeColumnWidth, alignment: .trailing)
+                            }
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        }
                         ForEach(DefaultWatchlist.presets.filter { $0.market == market }) { preset in
-                            let existing = store.configuration.stocks.contains { $0.id == preset.id }
-                            HStack {
-                                Toggle(isOn: Binding(get: { selectedIDs.contains(preset.id) }, set: { checked in
+                            let existingStock = store.configuration.stocks.first { $0.id == preset.id }
+                            HStack(spacing: 12) {
+                                Toggle(isOn: Binding(get: { existingStock != nil || selectedIDs.contains(preset.id) }, set: { checked in
                                     if checked { selectedIDs.insert(preset.id) } else { selectedIDs.remove(preset.id) }
                                 })) {
-                                    HStack {
-                                        Text(preset.code).monospaced().frame(width: 68, alignment: .leading)
-                                        Text(preset.name)
+                                    HStack(spacing: 8) {
+                                        Text(preset.code).monospaced().frame(width: StockTableLayout.codeWidth, alignment: .leading)
+                                        Text(preset.name).lineLimit(1)
+                                        if existingStock != nil {
+                                            Text("已关注")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(.secondary)
+                                                .help("已关注标的保留原参数，导入时不会覆盖")
+                                        }
                                     }
-                                }.disabled(existing)
-                                Spacer()
-                                Text(existing ? "已关注 · 保留原参数" : "CC · \(market.defaultMinDTE)–\(market.defaultMaxDTE) 天")
-                                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                                }.disabled(existingStock != nil)
+                                Spacer(minLength: 12)
+                                HStack(spacing: StockTableLayout.strikeSpacing) {
+                                    Text(cspStrikeSummary(preset: preset, existing: existingStock))
+                                        .frame(width: StockTableLayout.strikeColumnWidth, alignment: .trailing)
+                                    Text(ccStrikeSummary(preset: preset, existing: existingStock))
+                                        .frame(width: StockTableLayout.strikeColumnWidth, alignment: .trailing)
+                                }
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
                             }
                         }
                     }.padding(Theme.inset)
@@ -170,6 +206,24 @@ struct OnboardingView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func cspStrikeSummary(preset: DefaultStockPreset, existing: WatchStock?) -> String {
+        guard let existing else {
+            return "≤ \(preset.defaultCSPMaxStrike) \(preset.market.currency)"
+        }
+        guard existing.csp.enabled else { return "未开启" }
+        let strike = existing.csp.maxStrike.trimmingCharacters(in: .whitespacesAndNewlines)
+        return strike.isEmpty ? "待设置" : "≤ \(strike) \(existing.market.currency)"
+    }
+
+    private func ccStrikeSummary(preset: DefaultStockPreset, existing: WatchStock?) -> String {
+        guard let existing else {
+            return "≥ \(preset.defaultCCMinStrike) \(preset.market.currency)"
+        }
+        guard existing.cc.enabled else { return "未开启" }
+        let strike = existing.cc.minStrike.trimmingCharacters(in: .whitespacesAndNewlines)
+        return strike.isEmpty ? "自动" : "≥ \(strike) \(existing.market.currency)"
     }
 
     private func stepTitle(_ step: String, _ title: String, _ detail: String) -> some View {

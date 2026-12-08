@@ -239,10 +239,6 @@ struct PluginsPage: View {
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
                             Spacer(minLength: 12)
-                            Button("检查连接") { store.checkConnection() }
-                                .buttonStyle(.bordered)
-                                .controlSize(.regular)
-                                .disabled(!store.futuPluginEnabled || store.isEditingPort || store.checking || store.refreshing || !store.validPort || store.preview)
                             Button("打开 Futu OpenD") { store.launchOpenDApp() }
                                 .buttonStyle(.borderedProminent)
                                 .tint(Theme.accentProminent)
@@ -357,12 +353,33 @@ struct PluginsPage: View {
 
     private var openDPortSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("本机 OpenD 端口").font(.system(size: 14.5, weight: .semibold))
                 Spacer()
-                Text(portSectionStatusText)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(portSectionStatusColor)
+                if store.checking {
+                    ProgressView().controlSize(.small)
+                    Text("检查中…")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Button("取消") { store.cancelCheck() }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.accent)
+                } else {
+                    Text(portSectionStatusText)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(portSectionStatusColor)
+                    let canCheck = store.futuPluginEnabled && !store.isEditingPort && !store.refreshing && store.validPort && !store.preview && !store.installingOpenD
+                    Button { store.checkConnection() } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12))
+                            .foregroundStyle(canCheck ? .secondary : .tertiary)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(!canCheck)
+                    .help("刷新连接状态")
+                    .accessibilityLabel("刷新 OpenD 连接状态")
+                }
             }
             HStack(spacing: 10) {
                 let portEditable = store.isEditingPort && store.futuPluginEnabled && !store.checking && !store.refreshing
@@ -411,16 +428,6 @@ struct PluginsPage: View {
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
                     .disabled(!store.futuPluginEnabled || store.checking || store.refreshing)
-                }
-                Button(store.checking ? "检查中…" : "检查连接") { store.checkConnection() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                    .disabled(!store.futuPluginEnabled || store.isEditingPort || store.checking || store.refreshing || !store.validPort || store.preview || store.installingOpenD)
-                if store.checking {
-                    ProgressView().controlSize(.small)
-                    Button("取消") { store.cancelCheck() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
                 }
                 if store.isEditingPort && !store.validPort {
                     Text("端口必须为 1–65535。").font(.system(size: 12)).foregroundStyle(Theme.warning)
