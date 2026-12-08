@@ -65,6 +65,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     private var openDReleaseTask: Task<Void, Never>?
     private var openDInstallTask: Task<Void, Never>?
     private var coverageAccountsTask: Task<Void, Never>?
+    private var coverageAccountsCheckID: UUID?
+    private var coverageAccountsWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private var awaitingCoverageAccountsForRefresh = false
     private var lastHeartbeatAt: Date?
     private var heartbeatFaultNotified = false
     private var lastAutoMarketSlot: String?
@@ -76,6 +79,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     var agentBridge: AgentBridge?
     var scan: (@Sendable (UInt16, Market, [WatchStock]) async throws -> ScanOutcome)?
     var probeOpenD: (@Sendable (UInt16) async throws -> ProbeReport)?
+    var listRealAccounts: (@Sendable (UInt16) async throws -> [OpenDAccountSummary])?
 
     static let heartbeatInterval: TimeInterval = 60
     static let foregroundProbeMinInterval: TimeInterval = 10
@@ -315,7 +319,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     func stop() {
         refreshTask?.cancel(); checkTask?.cancel(); cancelHeartbeat(); timerTask?.cancel()
-        openDReleaseTask?.cancel(); openDInstallTask?.cancel(); coverageAccountsTask?.cancel()
+        openDReleaseTask?.cancel(); openDInstallTask?.cancel(); cancelCoverageAccounts()
         agentBridge?.stop()
     }
     private func cancelHeartbeat() {
@@ -390,7 +394,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         plugins.futuOpenD.port = configuration.port
         configuration.plugins = plugins
         if !enabled {
-            coverageAccountsTask?.cancel()
+            cancelCoverageAccounts()
             coverageAccounts = []
             coverageAccountError = nil
         } else {
@@ -399,31 +403,72 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         Market.allCases.forEach(invalidate)
         save()
     }
-    func setCoverageAccountID(_ id: String?) {
+    func setCoverageAccountID(_ id: String?, cancelInFlightRefresh: Bool = true) {
         var plugins = configuration.effectivePlugins
         let normalized = id?.trimmingCharacters(in: .whitespacesAndNewlines)
         let target = (normalized?.isEmpty == false) ? normalized : nil
         guard plugins.futuOpenD.coverageAccountID != target else { return }
         plugins.futuOpenD.coverageAccountID = target
         configuration.plugins = plugins
-        Market.allCases.forEach(invalidate)
+        if cancelInFlightRefresh {
+            Market.allCases.forEach(invalidate)
+        } else {
+            Market.allCases.forEach { records[$0.rawValue, default: MarketRecord()].invalidate() }
+        }
         save()
+    }
+    private func cancelCoverageAccounts() {
+        coverageAccountsCheckID = nil
+        coverageAccountsTask?.cancel()
+        coverageAccountsTask = nil
+        checkingCoverageAccounts = false
+        resumeCoverageAccountsWaiters()
+    }
+    private func resumeCoverageAccountsWaiters() {
+        guard !coverageAccountsWaiters.isEmpty else { return }
+        let waiters = coverageAccountsWaiters
+        coverageAccountsWaiters.removeAll()
+        waiters.values.forEach { $0.resume() }
+    }
+    private func waitForCoverageAccounts() async {
+        guard coverageAccountsTask != nil, !Task.isCancelled else { return }
+        let waiterID = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if coverageAccountsTask == nil || Task.isCancelled {
+                    continuation.resume()
+                } else {
+                    coverageAccountsWaiters[waiterID] = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.coverageAccountsWaiters.removeValue(forKey: waiterID)?.resume()
+            }
+        }
     }
     func checkCoverageAccounts() {
         guard !preview, futuPluginEnabled, checkAccountCoverage, validPort else { return }
         coverageAccountsTask?.cancel()
+        let checkID = UUID()
+        coverageAccountsCheckID = checkID
         checkingCoverageAccounts = true
         coverageAccountError = nil
         let port = configuration.port
+        let fetchAccounts = listRealAccounts ?? { try await OpenDClient(port: $0).listRealAccounts(timeout: .seconds(8)) }
         coverageAccountsTask = Task { [weak self] in
             defer {
-                self?.checkingCoverageAccounts = false
-                self?.coverageAccountsTask = nil
+                if self?.coverageAccountsCheckID == checkID {
+                    self?.checkingCoverageAccounts = false
+                    self?.coverageAccountsTask = nil
+                    self?.coverageAccountsCheckID = nil
+                    self?.resumeCoverageAccountsWaiters()
+                }
             }
             do {
-                let accounts = try await OpenDClient(port: port).listRealAccounts(timeout: .seconds(8))
+                let accounts = try await fetchAccounts(port)
                 try Task.checkCancellation()
-                guard let self else { return }
+                guard let self, self.coverageAccountsCheckID == checkID else { return }
                 self.coverageAccounts = accounts
                 self.coverageAccountError = nil
                 self.lastHandshake = Date()
@@ -435,18 +480,21 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 }
                 let currentValid = self.coverageAccountID.map { id in accounts.contains(where: { $0.id == id }) } ?? false
                 if !currentValid {
+                    let cancelInFlight = !self.awaitingCoverageAccountsForRefresh
                     let funded = accounts.filter { $0.hasAssets == true }
                     if accounts.count == 1, let only = accounts.first {
-                        self.setCoverageAccountID(only.id)
+                        self.setCoverageAccountID(only.id, cancelInFlightRefresh: cancelInFlight)
                     } else if funded.count == 1, let onlyFunded = funded.first {
-                        self.setCoverageAccountID(onlyFunded.id)
+                        self.setCoverageAccountID(onlyFunded.id, cancelInFlightRefresh: cancelInFlight)
                     } else if self.coverageAccountID != nil {
-                        self.setCoverageAccountID(nil)
+                        self.setCoverageAccountID(nil, cancelInFlightRefresh: cancelInFlight)
                     }
                 }
             } catch is CancellationError {
             } catch {
-                self?.coverageAccountError = error.localizedDescription
+                if self?.coverageAccountsCheckID == checkID {
+                    self?.coverageAccountError = error.localizedDescription
+                }
             }
         }
     }
@@ -610,6 +658,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             heartbeatFaultNotified = false
             refreshTask?.cancel()
             checkTask?.cancel()
+            cancelCoverageAccounts()
             lastHandshake = nil
             connectionMessage = "富途 / moomoo 插件已停用"
         } else {
@@ -741,9 +790,17 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         if isEditingPort { cancelPortEditing() }
         cancelHeartbeat()
         refreshing = true
-        let config = configuration
         refreshTask = Task {
-            defer { refreshing = false; refreshTask = nil; progress = ""; saveResults() }
+            defer { awaitingCoverageAccountsForRefresh = false; refreshing = false; refreshTask = nil; progress = ""; saveResults() }
+            if configuration.effectivePlugins.futuOpenD.checkAccountCoverage, coverageAccountsTask != nil {
+                awaitingCoverageAccountsForRefresh = true
+                progress = "正在识别实盘账户…"
+                await waitForCoverageAccounts()
+                awaitingCoverageAccountsForRefresh = false
+                if Task.isCancelled { return }
+            }
+            let config = configuration
+            guard config.effectivePlugins.futuOpenD.enabled else { return }
             for market in markets {
                 if Task.isCancelled { break }
                 records[market.rawValue, default: MarketRecord()].lastAttempt = now
