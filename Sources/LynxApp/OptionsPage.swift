@@ -4,7 +4,7 @@ import AppKit
 import LynxCore
 #endif
 
-struct OptionsPage: View {
+struct OptionsToolbarControls: View {
     @EnvironmentObject private var store: AppStore
 
     private var statusBadge: MenuBarPresentation.StatusBadge {
@@ -39,9 +39,7 @@ struct OptionsPage: View {
         let record = store.record(store.market)
         let badge = statusBadge
         let badgeColor = color(for: badge.tone)
-        HStack(spacing: 16) {
-            MarketPicker()
-            Spacer(minLength: 16)
+        HStack(spacing: 12) {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     if store.refreshing {
@@ -52,6 +50,7 @@ struct OptionsPage: View {
                     Text(badge.text)
                         .font(Theme.Typography.secondary(.medium))
                         .foregroundStyle(badge.tone == .error || badge.tone == .warning ? badgeColor : .secondary)
+                        .lineLimit(1)
                 }
                 .help(store.refreshing ? store.progress : record.message)
 
@@ -66,6 +65,7 @@ struct OptionsPage: View {
                         .foregroundStyle(record.stale ? Theme.warning : .secondary)
                         .monospacedDigit()
                         .contentTransition(.numericText())
+                        .lineLimit(1)
                 } else if !record.message.isEmpty && !store.refreshing {
                     Text("·")
                         .foregroundStyle(.quaternary)
@@ -80,6 +80,7 @@ struct OptionsPage: View {
                 Text(cadenceText)
                     .font(Theme.Typography.secondary())
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
             Button(store.refreshing ? "刷新中…" : "立即刷新") { store.refresh() }
@@ -88,6 +89,13 @@ struct OptionsPage: View {
                 .disabled(store.refreshing || store.preview)
                 .help("刷新两个市场的行情（⌘R）")
         }
+    }
+}
+
+struct OptionsPage: View {
+    @EnvironmentObject private var store: AppStore
+
+    var body: some View {
         ForEach(Strategy.allCases) { strategy in OptionsCard(strategy: strategy) }
         Text(
             store.checkAccountCoverage

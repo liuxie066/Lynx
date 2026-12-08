@@ -303,7 +303,7 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     window.layoutIfNeeded()
     #expect(window.minSize == MainWindowMetrics.minOuterSize)
 
-    // Resizing to the exact target minimum outer frame (1180x720) must not be inflated by the unifiedCompact titlebar.
+    // Resizing to the exact target minimum outer frame (1180x720) must not be inflated by the 52pt unified titlebar.
     window.setFrame(NSRect(x: 60, y: 50, width: 1180, height: 720), display: false)
     window.layoutIfNeeded()
     #expect(window.frame.size == MainWindowMetrics.minOuterSize)

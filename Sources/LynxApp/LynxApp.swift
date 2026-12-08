@@ -541,24 +541,52 @@ private struct SidebarToggleNSButton: NSViewRepresentable {
     }
 }
 
-enum MainWindowMetrics {
-    static let minOuterSize = NSSize(width: 1180, height: 720)
-    // RootView ignores the top safe area for its background, while SwiftUI sizes the frame
-    // inside the 40pt compact titlebar safe area (680 + 40 == 720 outer frame height).
-    static let minSafeAreaHeight: CGFloat = 680
+private struct ToolbarVibrancyBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .headerView
+        view.blendingMode = .withinWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.material = .headerView
+        view.blendingMode = .withinWindow
+        view.state = .followsWindowActiveState
+    }
 }
 
-// Configures the native unified macOS titlebar so traffic lights align cleanly at y ≈ 26pt with zero toolbar clutter.
+private struct ScrollOffsetPreferenceKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+enum MainWindowMetrics {
+    static let minOuterSize = NSSize(width: 1180, height: 720)
+    static let toolbarHeight: CGFloat = 52
+    // RootView ignores the top safe area for its background, while SwiftUI sizes the frame
+    // inside the 52pt unified titlebar safe area (668 + 52 == 720 outer frame height).
+    static let minSafeAreaHeight: CGFloat = 668
+}
+
+// Configures the native unified macOS titlebar (52pt) so traffic lights align cleanly at y = 26pt alongside page controls.
 struct WindowChromeConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> ChromeProbe { ChromeProbe() }
     func updateNSView(_ view: ChromeProbe, context: Context) { view.configureWindow() }
 
     @MainActor
     static func apply(to window: NSWindow) {
-        if window.toolbar == nil {
-            window.toolbar = NSToolbar(identifier: "LynxChromeToolbar")
+        let toolbar = window.toolbar ?? NSToolbar(identifier: "LynxChromeToolbar")
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        toolbar.autosavesConfiguration = false
+        toolbar.showsBaselineSeparator = false
+        if window.toolbar !== toolbar {
+            window.toolbar = toolbar
         }
-        window.toolbarStyle = .unifiedCompact
+        window.toolbarStyle = .unified
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -596,6 +624,7 @@ struct RootView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var focusedPage: Page?
     @ViewState<Page?> private var hoveredPage = nil
+    @ViewState<CGFloat> private var scrollOffset: CGFloat = 0
 
     private var sidebarStatusColor: Color {
         switch store.openDStatusDisplay.tone {
@@ -620,8 +649,8 @@ struct RootView: View {
             HStack(spacing: 0) {
                 if store.sidebarVisible {
                     VStack(alignment: .leading, spacing: 0) {
-                        // Compact 40pt titlebar zone matching macOS compact chrome (traffic lights + pinned toggle).
-                        Color.clear.frame(height: 40)
+                        // Unified 52pt titlebar zone matching macOS unified chrome (traffic lights + pinned toggle).
+                        Color.clear.frame(height: MainWindowMetrics.toolbarHeight)
 
                         VStack(spacing: 2) {
                             ForEach(Page.primaryPages) { item in
@@ -683,56 +712,116 @@ struct RootView: View {
                 }
 
                 let activePage = store.page ?? .options
-                VStack(spacing: 0) {
-                    HStack(alignment: .center, spacing: 12) {
-                        if !store.sidebarVisible {
-                            Rectangle()
-                                .fill(Theme.divider)
-                                .frame(width: 1, height: 14)
-                        }
-                        Text(activePage.rawValue)
-                            .font(Theme.Typography.title())
-                            .foregroundStyle(Theme.ink)
-                        Spacer()
-                    }
-                    .padding(.leading, store.sidebarVisible ? 30 : 118)
-                    .padding(.trailing, 30)
-                    .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40)
+                let scrollEdgeProgress = min(1, max(0, (-scrollOffset) / 14))
+                ZStack(alignment: .top) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            GeometryReader { proxy in
+                                Color.clear.preference(
+                                    key: ScrollOffsetPreferenceKey.self,
+                                    value: proxy.frame(in: .named("LynxContentScroll")).minY
+                                )
+                            }
+                            .frame(height: 0)
 
-                    Rectangle()
-                        .fill(Theme.divider)
-                        .frame(height: 1)
+                            VStack(alignment: .leading, spacing: Theme.gap) {
+                                if let error = store.storageError ?? store.historyError {
+                                    Label(error, systemImage: "exclamationmark.triangle")
+                                        .font(Theme.Typography.secondary())
+                                        .foregroundStyle(Theme.warning)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 10)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
 
-                    if let error = store.storageError ?? store.historyError {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .font(Theme.Typography.secondary())
-                            .foregroundStyle(Theme.warning)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                switch activePage {
+                                case .options: OptionsPage()
+                                case .configuration: ConfigurationPage()
+                                case .plugins: PluginsPage()
+                                case .ai: AIPage()
+                                case .settings: SettingsPage()
+                                }
+                            }
                             .padding(.horizontal, 30)
-                            .padding(.top, 12)
+                            .padding(.top, MainWindowMetrics.toolbarHeight + 12)
+                            .padding(.bottom, 32)
                             .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
                             .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .coordinateSpace(name: "LynxContentScroll")
+                    .onPreferenceChange(ScrollOffsetPreferenceKey.self) { value in
+                        scrollOffset = value
+                    }
+                    .onChange(of: store.page) { _, _ in
+                        scrollOffset = 0
                     }
 
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: Theme.gap) {
+                    // Unified floating 52pt toolbar with progressive scroll edge transition.
+                    VStack(spacing: 0) {
+                        HStack(alignment: .center, spacing: 14) {
+                            if !store.sidebarVisible {
+                                Rectangle()
+                                    .fill(Theme.divider)
+                                    .frame(width: 1, height: 14)
+                            }
+                            Text(activePage.rawValue)
+                                .font(Theme.Typography.title())
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+
+                            if activePage == .options || activePage == .configuration {
+                                MarketPicker()
+                                    .padding(.leading, 4)
+                            }
+
+                            Spacer(minLength: 16)
+
                             switch activePage {
-                            case .options: OptionsPage()
-                            case .configuration: ConfigurationPage()
-                            case .plugins: PluginsPage()
-                            case .ai: AIPage()
-                            case .settings: SettingsPage()
+                            case .options:
+                                OptionsToolbarControls()
+                            case .configuration:
+                                Button("添加股票") {
+                                    store.requestAddStock()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(Theme.accentProminent)
+                                .controlSize(.regular)
+                                .help("添加关注股票（⌘N）")
+                            case .plugins, .ai, .settings:
+                                EmptyView()
                             }
                         }
-                        .padding(.horizontal, 30)
-                        .padding(.top, 20)
-                        .padding(.bottom, 32)
+                        .padding(.leading, store.sidebarVisible ? 30 : 118)
+                        .padding(.trailing, 30)
                         .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: MainWindowMetrics.toolbarHeight, maxHeight: MainWindowMetrics.toolbarHeight)
+                        .background {
+                            ZStack {
+                                Theme.canvas.opacity(reduceTransparency ? 1 : (1 - 0.25 * scrollEdgeProgress))
+                                if !reduceTransparency && scrollEdgeProgress > 0.01 {
+                                    ToolbarVibrancyBackground()
+                                        .opacity(scrollEdgeProgress)
+                                }
+                            }
+                        }
+                        .overlay(alignment: .bottom) {
+                            Rectangle()
+                                .fill(Theme.divider)
+                                .frame(height: 1)
+                                .opacity(scrollEdgeProgress)
+                        }
+
+                        if scrollEdgeProgress > 0.01 {
+                            LinearGradient(
+                                colors: [Theme.canvas.opacity(0.45 * scrollEdgeProgress), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: 8)
+                            .allowsHitTesting(false)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -755,7 +844,7 @@ struct RootView: View {
                                 .overlay(Capsule(style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
                                 .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
                         )
-                        .padding(.top, 12)
+                        .padding(.top, MainWindowMetrics.toolbarHeight + 10)
                         .transition(.move(edge: .top).combined(with: .opacity))
                         .allowsHitTesting(false)
                     }
@@ -763,7 +852,7 @@ struct RootView: View {
                 .animation(.easeInOut(duration: 0.18), value: store.toastMessage)
             }
 
-            // Pinned sidebar toggle right beside the green traffic light (40pt compact titlebar, aligned on y = 20pt).
+            // Pinned sidebar toggle right beside the green traffic light (52pt unified titlebar, aligned on y = 26pt).
             if !store.showingOnboarding {
             SidebarToggleNSButton(
                 helpText: store.sidebarVisible ? "隐藏边栏（⌥⌘S）" : "显示边栏（⌥⌘S）",
@@ -772,7 +861,7 @@ struct RootView: View {
                 withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible.toggle() }
             }
             .frame(width: 26, height: 26)
-            .frame(height: 40, alignment: .center)
+            .frame(height: MainWindowMetrics.toolbarHeight, alignment: .center)
             .padding(.leading, 82)
             }
 
@@ -1188,69 +1277,91 @@ struct LynxMenu: View {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    private var shouldShowOpenDFaultBanner: Bool {
+        guard !store.preview, store.futuPluginEnabled else { return false }
+        if store.checking || store.refreshing || store.installingOpenD { return false }
+        if store.connectionFault != nil { return true }
+        if store.openDInstallation == nil { return true }
+        return !store.isOpenDConnected && !AppStore.isUncheckedConnectionMessage(store.connectionMessage)
+    }
+
     var body: some View {
         let badge = statusBadge
         let badgeColor = color(for: badge.tone)
 
         VStack(alignment: .leading, spacing: 0) {
-            // Top controls: market switcher + status + refresh now + refresh interval
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    MenuBarMarketPicker(selection: $selectedMarket)
-                    Spacer(minLength: 6)
-                    HStack(spacing: 5) {
-                        if store.refreshing {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Circle().fill(badgeColor).frame(width: 6, height: 6)
-                        }
-                        Text(badge.text)
-                            .font(Theme.Typography.micro())
-                            .foregroundStyle(badge.tone == .error || badge.tone == .warning ? badgeColor : .secondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    }
-                    .help(store.refreshing ? store.progress : activeRecord.message)
+            // ① Single-row focused header: market switcher + live status + compact refresh icon
+            HStack(spacing: 10) {
+                MenuBarMarketPicker(selection: $selectedMarket)
+                    .help(MenuBarPresentation.marketSelectionHint(selected: selectedMarket, auto: autoMarket))
 
-                    Button(store.refreshing ? "刷新中…" : "立即刷新") {
-                        store.refresh()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(store.refreshing || store.preview || store.showingOnboarding)
-                    .help("立即刷新行情（⌘R）")
-                }
+                Spacer(minLength: 8)
 
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Text("刷新间隔")
-                            .font(Theme.Typography.secondary())
-                            .foregroundStyle(.secondary)
-                        Picker("刷新间隔", selection: store.preference(\.refreshMinutes)) {
-                            Text("关闭").tag(0)
-                            Text("每 10 分钟").tag(10)
-                            Text("每 30 分钟").tag(30)
-                            Text("每 1 小时").tag(60)
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .controlSize(.small)
-                        .fixedSize()
+                HStack(spacing: 5) {
+                    if store.refreshing {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Circle().fill(badgeColor).frame(width: 6, height: 6)
                     }
-                    Spacer(minLength: 8)
-                    Text(MenuBarPresentation.marketSelectionHint(selected: selectedMarket, auto: autoMarket))
+                    Text(badge.text)
                         .font(Theme.Typography.micro())
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(badge.tone == .error || badge.tone == .warning ? badgeColor : .secondary)
+                        .monospacedDigit()
                         .lineLimit(1)
                 }
+                .help(store.refreshing ? store.progress : activeRecord.message)
+
+                let refreshDisabled = store.refreshing || store.preview || store.showingOnboarding
+                Button {
+                    store.refresh()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(refreshDisabled ? Color.secondary.opacity(0.4) : Color.secondary)
+                        .frame(width: 26, height: 26)
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
+                .disabled(refreshDisabled)
+                .help(store.refreshing ? "正在刷新行情…" : "立即刷新行情（⌘R）")
+                .accessibilityLabel("立即刷新")
             }
             .padding(.horizontal, 16)
-            .padding(.top, 13)
-            .padding(.bottom, 11)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+
+            // Conditional OpenD alert strip: only surfaced when disconnected or faulted
+            if shouldShowOpenDFaultBanner {
+                let openDStatus = store.openDStatusDisplay
+                let isError = openDStatus.tone == .error
+                Theme.divider.frame(height: 1)
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(isError ? Theme.error : Theme.warning)
+                        .frame(width: 6, height: 6)
+                    Text(openDStatus.text)
+                        .font(Theme.Typography.micro())
+                        .foregroundStyle(isError ? Theme.error : Theme.warning)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 6)
+                    let canCheck = store.futuPluginEnabled && !store.isEditingPort && !store.refreshing && store.validPort && !store.preview && !store.installingOpenD
+                    Button("重检") {
+                        store.checkConnection()
+                    }
+                    .buttonStyle(HoverTextButtonStyle(horizontalPadding: 6, verticalPadding: 2))
+                    .font(Theme.Typography.micro(.medium))
+                    .foregroundStyle(Theme.accent)
+                    .disabled(!canCheck)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 7)
+                .background(isError ? Theme.errorBackground : Theme.warningBackground)
+            }
 
             Theme.divider.frame(height: 1)
 
-            // Main body: CSP Top 3 & CC Top 3
+            // ② Main body: CSP Top 3 & CC Top 3
             ForEach(Strategy.allCases) { strategy in
                 let rows = MenuBarPresentation.topCandidates(record: activeRecord, strategy: strategy)
                 let totalCount = MenuBarPresentation.totalCandidateCount(record: activeRecord, strategy: strategy)
@@ -1280,7 +1391,7 @@ struct LynxMenu: View {
                             .font(Theme.Typography.secondary())
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 22)
+                            .padding(.vertical, 16)
                             .padding(.horizontal, 16)
                     } else {
                         VStack(alignment: .leading, spacing: 0) {
@@ -1289,7 +1400,10 @@ struct LynxMenu: View {
                                     openMainOptions(market: selectedMarket)
                                 }
                                 if index < rows.count - 1 {
-                                    Theme.divider.frame(height: 1)
+                                    Theme.divider
+                                        .frame(height: 1)
+                                        .padding(.leading, 42)
+                                        .padding(.trailing, 16)
                                 }
                             }
                         }
@@ -1299,60 +1413,22 @@ struct LynxMenu: View {
                 }
             }
 
-            // Footer: compact OpenD status + Open Lynx + Quit
-            HStack(spacing: 8) {
-                let openDStatus = store.openDStatusDisplay
-                let openDDotColor = color(for: openDStatus.tone)
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(openDStatus.tone == .neutral ? Color.secondary.opacity(0.6) : openDDotColor)
-                        .frame(width: 6, height: 6)
-                    Text(openDStatus.text)
-                        .font(Theme.Typography.micro())
-                        .foregroundStyle(openDStatus.tone == .error ? Theme.error : .secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    if store.checking {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        let canCheck = store.futuPluginEnabled && !store.isEditingPort && !store.refreshing && store.validPort && !store.preview && !store.installingOpenD
-                        Button { store.checkConnection() } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(Theme.Typography.micro())
-                                .foregroundStyle(canCheck ? .secondary : .tertiary)
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
-                        .disabled(!canCheck)
-                        .help("刷新 OpenD 连接状态")
-                        .accessibilityLabel("刷新 OpenD 连接状态")
-                    }
+            // ③ Native macOS menu-action footer: unmistakable full-row clickable menu items
+            VStack(spacing: 2) {
+                MenuBarActionRow(symbol: "macwindow", title: "打开 Lynx 主窗口", shortcut: "⌘0") {
+                    openWindow(id: "main")
+                    NSApp.activate(ignoringOtherApps: true)
                 }
-                Spacer(minLength: 8)
-                HStack(spacing: 10) {
-                    Button("打开 Lynx") {
-                        openWindow(id: "main")
-                        NSApp.activate(ignoringOtherApps: true)
-                    }
-                    .buttonStyle(.plain)
-                    .font(Theme.Typography.secondary(.medium))
-                    .foregroundStyle(Theme.accent)
+                .keyboardShortcut("0", modifiers: .command)
 
-                    Theme.divider.frame(width: 1, height: 11)
-
-                    Button("退出 ⌘Q") {
-                        store.stop()
-                        NSApp.terminate(nil)
-                    }
-                    .buttonStyle(.plain)
-                    .font(Theme.Typography.secondary())
-                    .foregroundStyle(.secondary)
+                MenuBarActionRow(symbol: "power", title: "退出 Lynx", shortcut: "⌘Q") {
+                    store.stop()
+                    NSApp.terminate(nil)
                 }
+                .keyboardShortcut("q", modifiers: .command)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .background(Theme.subtle)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
         }
         .frame(width: 392)
         .background(Theme.panel)
@@ -1365,40 +1441,92 @@ struct LynxMenu: View {
     }
 }
 
+private struct MenuBarActionRow: View {
+    let symbol: String
+    let title: String
+    let shortcut: String
+    let action: () -> Void
+    @ViewState<Bool> private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(Theme.Typography.body())
+                    .foregroundStyle(hovered ? Theme.ink : .secondary)
+                    .frame(width: 16, alignment: .center)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(Theme.Typography.body())
+                    .foregroundStyle(Theme.ink)
+                Spacer(minLength: 8)
+                Text(shortcut)
+                    .font(Theme.Typography.secondary())
+                    .foregroundStyle(Color.secondary.opacity(hovered ? 0.85 : 0.6))
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(hovered ? Theme.hoverFill : .clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
 private struct MenuBarMarketPicker: View {
     @Binding var selection: Market
+    @ViewState<Market?> private var hoveredMarket = nil
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(Market.allCases) { market in
                 let selected = selection == market
+                let hovered = hoveredMarket == market
                 Button {
-                    selection = market
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        selection = market
+                    }
                 } label: {
                     Text(market.title)
                         .font(Theme.Typography.secondary(selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Theme.ink : .secondary)
+                        .foregroundStyle(selected || hovered ? Theme.ink : .secondary)
                         .frame(minWidth: 48, minHeight: 23)
                         .background {
                             if selected {
-                                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .fill(Theme.segmentActive)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
                                             .strokeBorder(Theme.border, lineWidth: 0.5)
                                     )
+                            } else if hovered {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Theme.hoverFill)
                             }
                         }
-                        .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .onHover { isHovering in
+                    if isHovering {
+                        hoveredMarket = market
+                    } else if hoveredMarket == market {
+                        hoveredMarket = nil
+                    }
+                }
                 .accessibilityLabel(market.title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(2)
-        .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.divider, lineWidth: 1))
+        .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.divider, lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("状态栏市场切换")
     }
@@ -1412,11 +1540,11 @@ private struct MenuBarCandidateRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("#\(rank)")
-                            .font(Theme.Typography.secondary(.semibold))
+                            .font(Theme.Typography.micro(.semibold))
                             .foregroundStyle(Theme.accent)
                             .monospacedDigit()
                             .frame(width: 20, alignment: .leading)
@@ -1454,11 +1582,16 @@ private struct MenuBarCandidateRow: View {
                         .contentTransition(.numericText())
                 }
                 .fixedSize()
+
+                Image(systemName: "chevron.right")
+                    .font(Theme.Typography.disclosureChevron)
+                    .foregroundStyle(Color.secondary.opacity(hovered ? 0.85 : 0.42))
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(hovered ? Theme.selection : Color.clear)
+            .background(hovered ? Theme.hoverFill : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
