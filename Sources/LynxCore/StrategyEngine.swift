@@ -322,30 +322,30 @@ public enum AccountCoverageEngine {
         fxToCNY: [Market: Double]
     ) -> CoverageEvaluation {
         guard strike.isFinite, strike > 0, multiplier > 0 else {
-            return CoverageEvaluation(accepted: false, reason: "担保现金参数无效，无法校验资金覆盖", maxNewContracts: 0)
+            return CoverageEvaluation(accepted: false, reason: "担保现金参数无效，无法校验资金覆盖", maxNewContracts: 0, isDataUnavailable: true)
         }
         guard let snapshot else {
-            return CoverageEvaluation(accepted: false, reason: "账户资金数据不可用，无法校验 CSP 资金覆盖", maxNewContracts: 0)
+            return CoverageEvaluation(accepted: false, reason: "账户资金数据不可用，无法校验 CSP 资金覆盖", maxNewContracts: 0, isDataUnavailable: true)
         }
         if let reason = snapshot.unavailableReason, !reason.isEmpty {
-            return CoverageEvaluation(accepted: false, reason: "账户资金数据不可用：\(reason)", maxNewContracts: 0)
+            return CoverageEvaluation(accepted: false, reason: "账户资金数据不可用：\(reason)", maxNewContracts: 0, isDataUnavailable: true)
         }
         let native = normalizeCurrency(market.currency)
         var cash: [String: Double] = [:]
         for (rawCcy, amount) in snapshot.cash.cashByCurrency {
             guard amount.isFinite else {
-                return CoverageEvaluation(accepted: false, reason: "账户分币种现金数据无效", maxNewContracts: 0)
+                return CoverageEvaluation(accepted: false, reason: "账户分币种现金数据无效", maxNewContracts: 0, isDataUnavailable: true)
             }
             let ccy = normalizeCurrency(rawCcy)
             if !ccy.isEmpty { cash[ccy, default: 0] += amount }
         }
         guard !cash.isEmpty else {
-            return CoverageEvaluation(accepted: false, reason: "账户分币种现金缺失，无法校验 CSP 资金覆盖", maxNewContracts: 0)
+            return CoverageEvaluation(accepted: false, reason: "账户分币种现金缺失，无法校验 CSP 资金覆盖", maxNewContracts: 0, isDataUnavailable: true)
         }
         var secured: [String: Double] = [:]
         for (rawCcy, amount) in snapshot.cash.shortPutSecuredByCurrency {
             guard amount.isFinite, amount >= 0 else {
-                return CoverageEvaluation(accepted: false, reason: "已有卖出看跌占用现金数据无效", maxNewContracts: 0)
+                return CoverageEvaluation(accepted: false, reason: "已有卖出看跌占用现金数据无效", maxNewContracts: 0, isDataUnavailable: true)
             }
             let ccy = normalizeCurrency(rawCcy)
             if !ccy.isEmpty { secured[ccy, default: 0] += amount }
@@ -362,7 +362,7 @@ public enum AccountCoverageEngine {
             if net == 0 { continue }
             guard let fromCNY = cnyRate(for: currency, fxToCNY: fxToCNY), let toCNY = nativeToCNY, toCNY > 0 else {
                 if net < 0 {
-                    return CoverageEvaluation(accepted: false, reason: "跨币种已占用现金（\(currency)）缺少有效汇率，无法确认可用现金", maxNewContracts: 0)
+                    return CoverageEvaluation(accepted: false, reason: "跨币种已占用现金（\(currency)）缺少有效汇率，无法确认可用现金", maxNewContracts: 0, isDataUnavailable: true)
                 }
                 skippedPositive.append(currency)
                 continue
@@ -374,10 +374,10 @@ public enum AccountCoverageEngine {
 
         if usableComponents == 0 {
             let missing = skippedPositive.isEmpty ? "" : "（缺少 \(skippedPositive.joined(separator: "/")) 汇率）"
-            return CoverageEvaluation(accepted: false, reason: "账户可用现金无法折算为 \(native)\(missing)", maxNewContracts: 0)
+            return CoverageEvaluation(accepted: false, reason: "账户可用现金无法折算为 \(native)\(missing)", maxNewContracts: 0, isDataUnavailable: true)
         }
         if !skippedPositive.isEmpty && totalNative < required {
-            return CoverageEvaluation(accepted: false, reason: "\(native) 现金不足且外币（\(skippedPositive.joined(separator: "/"))）缺少有效汇率", maxNewContracts: 0)
+            return CoverageEvaluation(accepted: false, reason: "\(native) 现金不足且外币（\(skippedPositive.joined(separator: "/"))）缺少有效汇率", maxNewContracts: 0, isDataUnavailable: true)
         }
         let freeNative = max(0, totalNative)
         if freeNative >= required {
@@ -467,11 +467,18 @@ public enum StrategyEngine {
               let iv = e.iv, let rv = e.rv, let fx = e.cnyRate, let delta = e.delta else {
             return Evaluation(candidate: nil, reasons: gaps, incomplete: true)
         }
-        let mid = (bid + ask) / 2
-        var units = Decimal(string: String(mid))! / Decimal(string: String(tick))!
+        guard let bidDec = Decimal(string: String(bid)),
+              let askDec = Decimal(string: String(ask)),
+              let tickDec = Decimal(string: String(tick)),
+              tickDec > 0 else {
+            return Evaluation(candidate: nil, reasons: ["报价或最小价位无效"], incomplete: true)
+        }
+        let midDec = (bidDec + askDec) / Decimal(2)
+        var units = midDec / tickDec
         var ceiling = Decimal()
         NSDecimalRound(&ceiling, &units, 0, .up)
-        let limit = NSDecimalNumber(decimal: ceiling * Decimal(string: String(tick))!).doubleValue
+        let limit = NSDecimalNumber(decimal: ceiling * tickDec).doubleValue
+        let mid = NSDecimalNumber(decimal: midDec).doubleValue
         let fees = fee(market: market, premium: limit, shares: shares)
         let net = rounded(limit * Double(shares) - fees)
         let collateral = rounded((e.strategy == .csp ? e.strike : e.spot) * Double(shares))

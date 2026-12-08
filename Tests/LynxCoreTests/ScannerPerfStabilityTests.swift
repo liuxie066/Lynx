@@ -494,4 +494,55 @@ func fatalFrameStopsScanAndFillsAllRemainingEnabledStocks(stage: String) async t
     try await serving.value
 }
 
+@Test func accountCoverageShortOptionMetadataGapFailsClosedEvenWithZeroCandidates() async throws {
+    let server = try RecoveryServer()
+    let serving = server.serve { server in
+        let client = try server.acceptClient()
+        defer { close(client) }
+        try recoveryHandshake(client)
+        try recoveryMarketState(client, state: 3)
+        try recoveryMarketState(client, state: 3)
+        // Trd_GetAccList (2001): 1 US real account
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 2001),
+                          s2c: #"{"accList":[{"trdEnv":1,"accID":99001,"trdMarketAuthList":[2],"accStatus":0,"simAccType":0}]}"#)
+        // Trd_GetFunds (2101)
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 2101),
+                          s2c: #"{"funds":{"currency":2,"cash":50000}}"#)
+        // Trd_GetPositionList (2102): short position with missing snapshot & staticInfo metadata
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 2102),
+                          s2c: #"{"positionList":[{"code":"AAPL261218C00200000","secMarket":2,"positionSide":1,"qty":1,"currency":2}]}"#)
+        // Qot_GetSecuritySnapshot (3203) -> empty for short option
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 3203), s2c: #"{"snapshotList":[]}"#)
+        // Qot_GetStaticInfo (3202) -> empty for short option
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 3202), s2c: #"{"staticInfoList":[]}"#)
+        // Underlying AAPL spot snapshot (fresh, valid) -> 0 expiries -> 0 strategy candidates
+        let nowText = MarketDate.formatter(.us, format: "yyyy-MM-dd HH:mm:ss").string(from: Date())
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 3203),
+                          s2c: "{\"snapshotList\":[{\"basic\":{\"security\":{\"market\":11,\"code\":\"AAPL\"},\"curPrice\":190.0,\"updateTime\":\"\(nowText)\",\"isSuspend\":false,\"secStatus\":1}}]}")
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 3224), s2c: #"{"dateList":[]}"#)
+        var byte: UInt8 = 0
+        #expect(recv(client, &byte, 1, 0) == 0)
+        server.noReconnect()
+    }
+    var stock = try WatchStock(market: .us, code: "AAPL")
+    stock.csp.enabled = true
+    stock.csp.maxStrike = "200"
+    let outcome = try await BrokerScanner(port: server.port).scan(
+        market: .us,
+        stocks: [stock],
+        checkAccountCoverage: true,
+        fetchRates: { [.us: 7.2, .hk: 0.92] }
+    )
+    guard case .result(let result) = outcome else {
+        Issue.record("Expected scan result")
+        return
+    }
+    #expect(!result.complete)
+    #expect(result.stocks.count == 1)
+    #expect(result.stocks[0].candidates.isEmpty)
+    #expect(result.stocks[0].incomplete)
+    #expect(result.stocks[0].reasons.contains(where: { $0.contains("期权元数据缺失") }))
+    try await serving.value
+}
+
 }

@@ -75,6 +75,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     private var coverageAccountsWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var awaitingCoverageAccountsForRefresh = false
     private var appUpdateTask: Task<Void, Never>?
+    private var appUpdateRunID: UUID?
     private var toastTask: Task<Void, Never>?
     private var lastUpdateCheckAt: Date?
     private var lastHeartbeatAt: Date?
@@ -93,7 +94,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     var downloadAppUpdate: (@Sendable (AppReleaseInfo, URL, @escaping @Sendable (Double?, String) -> Void) async throws -> StagedAppUpdate)?
     var installAppUpdate: ((URL, URL) throws -> Void)?
     var idleSecondsProvider: () -> TimeInterval = {
-        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .null)
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: UInt32.max) ?? .null)
     }
     var terminateApp: () -> Void = { NSApp.terminate(nil) }
     var appBundleURL: URL = Bundle.main.bundleURL
@@ -848,7 +849,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     var isUpdatingApp: Bool {
         switch updateState {
-        case .checking, .downloading, .installing: return true
+        case .checking, .available, .downloading, .installing: return true
         default: return false
         }
     }
@@ -866,12 +867,19 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         updateState = .checking
         let version = currentAppVersion
         let stagingRoot = updateStagingRoot
+        let runID = UUID()
+        appUpdateRunID = runID
         let checkFn = checkAppUpdate ?? { try await AppUpdater.checkLatestRelease(currentVersion: $0) }
         let downloadFn = downloadAppUpdate ?? { release, root, progress in
             try await AppUpdater.downloadAndStage(release: release, stagingRoot: root, onProgress: progress)
         }
         appUpdateTask = Task { [weak self] in
-            defer { self?.appUpdateTask = nil }
+            defer {
+                if self?.appUpdateRunID == runID {
+                    self?.appUpdateTask = nil
+                    self?.appUpdateRunID = nil
+                }
+            }
             guard let self else { return }
             do {
                 guard let release = try await checkFn(version) else {
@@ -890,7 +898,13 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 self.updateState = .available(release)
                 let staged = try await downloadFn(release, stagingRoot) { [weak self] fraction, detail in
                     Task { @MainActor in
-                        self?.updateState = .downloading(release: release, fraction: fraction, detail: detail)
+                        guard let self, self.appUpdateRunID == runID else { return }
+                        switch self.updateState {
+                        case .available, .downloading:
+                            self.updateState = .downloading(release: release, fraction: fraction, detail: detail)
+                        default:
+                            break
+                        }
                     }
                 }
                 try Task.checkCancellation()
@@ -1081,9 +1095,6 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                             ]
                         )
                     case .result(let result):
-                        let changed = records[market.rawValue, default: MarketRecord()].accept(result)
-                        let candidateCount = result.stocks.reduce(0) { $0 + $1.candidates.count }
-                        let incompleteRows = result.stocks.filter(\.incomplete)
                         if let failure = result.connectionFailure {
                             connectionFailed(failure, market: market)
                             scanLogger.log(
@@ -1098,6 +1109,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                                 ]
                             )
                         } else {
+                            let changed = records[market.rawValue, default: MarketRecord()].accept(result)
+                            let candidateCount = result.stocks.reduce(0) { $0 + $1.candidates.count }
+                            let incompleteRows = result.stocks.filter(\.incomplete)
                             let wasFaulted = connectionFault != nil
                             records[market.rawValue]?.faultNotified = false
                             liveMarketOpen[market] = (true, Date())
@@ -1132,9 +1146,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                                 message: result.complete ? "刷新成功" : "数据不完整",
                                 details: details
                             )
-                        }
-                        if preferences.recommendationNotifications {
-                            for strategy in changed { notify("\(market.title) \(strategy.rawValue) 前三推荐已变化", market: market, page: .options) }
+                            if preferences.recommendationNotifications {
+                                for strategy in changed { notify("\(market.title) \(strategy.rawValue) 前三推荐已变化", market: market, page: .options) }
+                            }
                         }
                     }
                 } catch is CancellationError {
