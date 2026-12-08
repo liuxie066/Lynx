@@ -717,38 +717,23 @@ private struct ConfigurationRow: View {
         keyPath: WritableKeyPath<AdvancedOverrides, Double?>,
         fallback: Double
     ) -> some View {
-        let current = settings.overrides?[keyPath: keyPath]
-        let textBinding = Binding<String>(
-            get: { current.map(formatDecimal) ?? "" },
-            set: { raw in
-                let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        let valueBinding = Binding<Double?>(
+            get: { settings.overrides?[keyPath: keyPath] },
+            set: { newValue in
                 var overrides = settings.overrides ?? AdvancedOverrides()
-                if trimmed.isEmpty {
-                    overrides[keyPath: keyPath] = nil
-                } else if let number = Double(trimmed) {
-                    overrides[keyPath: keyPath] = number
-                }
+                overrides[keyPath: keyPath] = newValue
                 settings.overrides = overrides.isEmpty ? nil : overrides
                 settings.advanced = nil
             }
         )
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 4) {
-                Text(meta.title).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
-                InfoPopoverButton(title: meta.title, description: meta.description)
-            }
-            TahoeInputContainer(highlighted: current != nil, height: 32) {
-                FocusHidingTextField(
-                    placeholder: "跟随 \(formatDecimal(fallback))",
-                    text: textBinding,
-                    weight: current != nil ? .medium : .regular,
-                    accessibilityLabel: "\(code) \(strategy.rawValue) \(meta.title)"
-                )
-                if !meta.unit.isEmpty {
-                    Text(meta.unit).font(Theme.Typography.micro()).foregroundStyle(.secondary)
-                }
-            }
-        }
+        return OverrideDecimalField(
+            meta: meta,
+            value: valueBinding,
+            fallback: fallback,
+            scale: 1,
+            unit: meta.unit,
+            accessibilityLabel: "\(code) \(strategy.rawValue) \(meta.title)"
+        )
     }
 
     private func percentOverrideField(
@@ -756,36 +741,23 @@ private struct ConfigurationRow: View {
         keyPath: WritableKeyPath<AdvancedOverrides, Double?>,
         fallback: Double
     ) -> some View {
-        let current = settings.overrides?[keyPath: keyPath]
-        let textBinding = Binding<String>(
-            get: { current.map { formatDecimal($0 * 100) } ?? "" },
-            set: { raw in
-                let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        let valueBinding = Binding<Double?>(
+            get: { settings.overrides?[keyPath: keyPath] },
+            set: { newValue in
                 var overrides = settings.overrides ?? AdvancedOverrides()
-                if trimmed.isEmpty {
-                    overrides[keyPath: keyPath] = nil
-                } else if let pct = Double(trimmed) {
-                    overrides[keyPath: keyPath] = pct / 100
-                }
+                overrides[keyPath: keyPath] = newValue
                 settings.overrides = overrides.isEmpty ? nil : overrides
                 settings.advanced = nil
             }
         )
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 4) {
-                Text(meta.title).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
-                InfoPopoverButton(title: meta.title, description: meta.description)
-            }
-            TahoeInputContainer(highlighted: current != nil, height: 32) {
-                FocusHidingTextField(
-                    placeholder: "跟随 \(formatDecimal(fallback * 100))",
-                    text: textBinding,
-                    weight: current != nil ? .medium : .regular,
-                    accessibilityLabel: "\(code) \(strategy.rawValue) \(meta.title)"
-                )
-                Text("%").font(Theme.Typography.micro()).foregroundStyle(.secondary)
-            }
-        }
+        return OverrideDecimalField(
+            meta: meta,
+            value: valueBinding,
+            fallback: fallback,
+            scale: 100,
+            unit: "%",
+            accessibilityLabel: "\(code) \(strategy.rawValue) \(meta.title)"
+        )
     }
 
     private func parameter(_ label: String, text: Binding<String>) -> some View {
@@ -814,5 +786,67 @@ private struct ConfigurationRow: View {
         }
         .frame(width: ConfigTableLayout.inputWidth)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct OverrideDecimalField: View {
+    let meta: ThresholdFieldMeta
+    @Binding var value: Double?
+    let fallback: Double
+    let scale: Double
+    let unit: String
+    let accessibilityLabel: String
+    @ViewState private var draft = ""
+    @FocusState private var isFocused: Bool
+
+    private var formattedValue: String {
+        value.map { formatDecimal($0 * scale) } ?? ""
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Text(meta.title).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
+                InfoPopoverButton(title: meta.title, description: meta.description)
+            }
+            TahoeInputContainer(highlighted: value != nil, height: 32) {
+                TextField(isFocused ? "" : "跟随 \(formatDecimal(fallback * scale))", text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(Theme.Typography.body(value != nil ? .medium : .regular))
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .focused($isFocused)
+                    .accessibilityLabel(accessibilityLabel)
+                    .onAppear { draft = formattedValue }
+                    .onChange(of: draft) { _, raw in
+                        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+                        if trimmed.isEmpty {
+                            if value != nil { value = nil }
+                        } else if let parsed = Double(trimmed), parsed.isFinite {
+                            let stored = scale == 1 ? parsed : parsed / scale
+                            if value != stored { value = stored }
+                        }
+                    }
+                    .onChange(of: value) { _, newValue in
+                        if !isFocused || newValue == nil {
+                            let normalized = newValue.map { formatDecimal($0 * scale) } ?? ""
+                            if draft != normalized { draft = normalized }
+                        }
+                    }
+                    .onChange(of: isFocused) { _, focused in
+                        if !focused {
+                            let normalized = formattedValue
+                            if draft != normalized { draft = normalized }
+                        }
+                    }
+                    .onSubmit {
+                        let normalized = formattedValue
+                        if draft != normalized { draft = normalized }
+                    }
+                if !unit.isEmpty {
+                    Text(unit).font(Theme.Typography.micro()).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 }

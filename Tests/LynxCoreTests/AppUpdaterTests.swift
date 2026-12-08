@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import LynxCore
@@ -302,4 +303,59 @@ import Testing
         commandLineArguments: ["/Applications/Lynx.app/Contents/MacOS/Lynx", "--data-directory", isolatedDir]
     )
     #expect(store.relaunchArguments == parsed)
+}
+
+@Test @MainActor func updaterAvailabilityBlocksReentrancyAndIgnoresLateProgress() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lynx-updater-race-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+    let release = AppReleaseInfo(
+        version: "0.2.0",
+        tagName: "v0.2.0",
+        dmgURL: URL(string: "https://github.com/liuxie066/Lynx/releases/download/v0.2.0/Lynx-0.2.0-arm64.dmg")!,
+        sha256URL: URL(string: "https://github.com/liuxie066/Lynx/releases/download/v0.2.0/Lynx-0.2.0-arm64.dmg.sha256")!,
+        dmgFileName: "Lynx-0.2.0-arm64.dmg",
+        htmlURL: URL(string: "https://github.com/liuxie066/Lynx/releases/tag/v0.2.0")!
+    )
+    let stagedApp = dir.appendingPathComponent("Lynx.app", isDirectory: true)
+    try FileManager.default.createDirectory(at: stagedApp, withIntermediateDirectories: true)
+    let staged = StagedAppUpdate(release: release, stagedAppURL: stagedApp, verifiedSHA256: String(repeating: "c", count: 64))
+
+    let store = AppStore(preview: false, configurationURL: dir.appendingPathComponent("configuration.json"))
+    store.updateState = .available(release)
+    #expect(store.isUpdatingApp == true)
+    store.updateState = .idle
+
+    let checkCalls = ScanCounter()
+    store.checkAppUpdate = { _ in
+        await checkCalls.step()
+        return release
+    }
+    store.downloadAppUpdate = { _, _, progress in
+        // Fire a progress callback right before returning so its MainActor hop races with readyToInstall.
+        progress(0.95, "正在校验安装包…")
+        return staged
+    }
+
+    store.checkForAppUpdates(manual: true)
+    // Re-entrant call while checking/available/downloading must be ignored.
+    store.checkForAppUpdates(manual: true)
+    while store.isUpdatingApp { try await Task.sleep(for: .milliseconds(10)) }
+    try await Task.sleep(for: .milliseconds(50))
+
+    #expect(await checkCalls.count == 1)
+    #expect(store.updateState == .readyToInstall(staged))
+    #expect(store.stagedUpdate == staged)
+}
+
+@Test @MainActor func defaultIdleSecondsProviderUsesAnyInputEventType() {
+    let store = AppStore(preview: true)
+    let providerValue = store.idleSecondsProvider()
+    let expectedAnyInput = CGEventSource.secondsSinceLastEventType(
+        .combinedSessionState,
+        eventType: CGEventType(rawValue: UInt32.max)!
+    )
+    #expect(providerValue >= 0)
+    #expect(abs(providerValue - expectedAnyInput) < 5.0)
 }

@@ -442,9 +442,10 @@ final class BrokerSession {
     func marketOpen(_ market: Market) throws -> Bool {
         let security = QuoteSecurity(market: market.openDCode, code: market == .us ? "AAPL" : "00700")
         let reply: MarketStateReply = try request(.marketState, SnapshotRequest(securityList: [security]))
-        guard let state = reply.marketInfoList?.first(where: { $0.security == security })?.marketState, state != 0 else {
+        guard let state = reply.marketInfoList?.first(where: { $0.security == security })?.marketState, state >= 0 else {
             throw AnalysisError.message("市场开休市状态不可用")
         }
+        // QotMarketState_None (0) is OpenD's normal no-trading/closed state (e.g. US outside trading hours).
         return state == 3 || state == 5
     }
     func resolve(market: Market, query: String) throws -> WatchStock {
@@ -523,10 +524,23 @@ final class BrokerSession {
         coverage: AccountCoverageSnapshot?,
         fxToCNY: [Market: Double]
     ) {
+        let coverageUnavailableReason: String? = if let reason = coverage?.unavailableReason, !reason.isEmpty {
+            "账户覆盖校验不可用：\(reason)"
+        } else if coverage == nil {
+            "账户覆盖校验数据不可用"
+        } else {
+            nil
+        }
         for index in stockResults.indices {
             let strategy = stockResults[index].strategy
             var kept: [Candidate] = []
             var rejectedReasons: [String] = []
+            if let coverageUnavailableReason {
+                stockResults[index].incomplete = true
+                if stockResults[index].candidates.isEmpty {
+                    rejectedReasons.append(coverageUnavailableReason)
+                }
+            }
             for candidate in stockResults[index].candidates {
                 let contractCode = StockResult.normalizeReasonSubject(candidate.id)
                 guard let multiplier = candidate.evidence.multiplier, multiplier > 0 else {
@@ -611,18 +625,23 @@ final class BrokerSession {
             var shortOptionPositions: [(security: QuoteSecurity, qty: Int, currency: String)] = []
             for pos in posReply.positionList ?? [] {
                 guard let posMarket = marketFromSecMarket(pos.secMarket, fallback: market) else { continue }
-                let qty = pos.qty ?? 0
-                if pos.positionSide == 1 || qty < 0 {
-                    // Potential short option contract; resolve via Qot_GetStaticInfo/Snapshot to get exact type/owner/strike/multiplier.
-                    let count = Int(abs(qty).rounded())
-                    if count > 0 {
-                        shortOptionPositions.append((
-                            security: QuoteSecurity(market: posMarket.openDCode, code: pos.code),
-                            qty: count,
-                            currency: currencyLabel(pos.currency) ?? posMarket.currency
-                        ))
+                let rawQty = pos.qty
+                if pos.positionSide == 1 || (rawQty ?? 0) < 0 {
+                    // Fail closed if a short position has missing/invalid quantity rather than treating it as 0.
+                    guard let qty = rawQty, qty.isFinite, abs(qty) > 0, abs(qty).rounded() == abs(qty) else {
+                        return AccountCoverageSnapshot(
+                            market: market,
+                            accountLabel: chosen.maskedLabel,
+                            unavailableReason: "已有空头持仓 \(pos.code) 数量缺失或无效，无法准确扣减占用"
+                        )
                     }
-                } else if qty > 0, let stock = try? WatchStock(market: posMarket, code: pos.code) {
+                    let count = Int(abs(qty))
+                    shortOptionPositions.append((
+                        security: QuoteSecurity(market: posMarket.openDCode, code: pos.code),
+                        qty: count,
+                        currency: currencyLabel(pos.currency) ?? posMarket.currency
+                    ))
+                } else if let qty = rawQty, qty.isFinite, qty > 0, let stock = try? WatchStock(market: posMarket, code: pos.code) {
                     let canSell = pos.canSellQty.map { Int($0.rounded(.towardZero)) }
                     let averageCost = pos.averageCostPrice.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
                     stockPositions[stock.id] = AccountStockPosition(
@@ -644,25 +663,45 @@ final class BrokerSession {
                 let staticMap = Dictionary((staticReply.staticInfoList ?? []).map { ($0.basic.security, $0) }, uniquingKeysWith: { first, _ in first })
 
                 for shortPos in shortOptionPositions {
-                    // Only treat verified option positions as short put / short call obligations.
                     let snap = snapMap[shortPos.security]
                     let stat = staticMap[shortPos.security]
                     let snapOpt = snap?.optionExData
                     let statOpt = stat?.optionExData
-                    guard snapOpt != nil || statOpt != nil else {
-                        continue // Short equity position, not an option.
-                    }
-                    let optType = snapOpt?.type ?? statOpt?.type
-                    guard optType == 1 || optType == 2 else { continue }
-                    let rawMult = snapOpt?.contractMultiplier ?? snapOpt?.contractSizeFloat ?? snapOpt?.contractSize.map(Double.init)
-                    guard let multDouble = rawMult, multDouble.isFinite, multDouble > 0, multDouble.rounded() == multDouble else {
+                    if snapOpt == nil && statOpt == nil {
+                        // Only skip as non-option if static info positively identifies a non-option security (secType != 8).
+                        if let secType = stat?.basic.secType, secType != 0, secType != 8 {
+                            continue
+                        }
                         return AccountCoverageSnapshot(
                             market: market,
                             accountLabel: chosen.maskedLabel,
-                            unavailableReason: "已有空头期权 \(shortPos.security.code) 合约乘数未知，无法准确扣减占用"
+                            unavailableReason: "已有空头持仓 \(shortPos.security.code) 期权元数据缺失，无法确认占用"
                         )
                     }
-                    let multiplier = Int(multDouble)
+                    let optType = snapOpt?.type ?? statOpt?.type
+                    guard optType == 1 || optType == 2 else {
+                        return AccountCoverageSnapshot(
+                            market: market,
+                            accountLabel: chosen.maskedLabel,
+                            unavailableReason: "已有空头期权 \(shortPos.security.code) 合约类型未知，无法准确扣减占用"
+                        )
+                    }
+                    let multCandidates: [Double] = [
+                        snapOpt?.contractMultiplier,
+                        snapOpt?.contractSizeFloat,
+                        snapOpt?.contractSize.map(Double.init),
+                        stat?.basic.lotSize.map(Double.init)
+                    ].compactMap { $0 }
+                    guard let firstMult = multCandidates.first,
+                          firstMult.isFinite, firstMult > 0, firstMult < Double(Int.max), firstMult.rounded() == firstMult,
+                          multCandidates.allSatisfy({ $0 == firstMult }) else {
+                        return AccountCoverageSnapshot(
+                            market: market,
+                            accountLabel: chosen.maskedLabel,
+                            unavailableReason: "已有空头期权 \(shortPos.security.code) 合约乘数未知或冲突，无法准确扣减占用"
+                        )
+                    }
+                    let multiplier = Int(firstMult)
                     if optType == 2 {
                         guard let strike = snapOpt?.strikePrice ?? statOpt?.strikePrice, strike.isFinite, strike > 0 else {
                             return AccountCoverageSnapshot(
@@ -673,13 +712,18 @@ final class BrokerSession {
                         }
                         shortPutSecuredByCurrency[shortPos.currency, default: 0] += strike * Double(multiplier) * Double(shortPos.qty)
                     } else if optType == 1 {
-                        if let owner = snapOpt?.owner ?? statOpt?.owner,
-                           let ownerMarket: Market = owner.market == Market.us.openDCode ? .us : (owner.market == Market.hk.openDCode ? .hk : nil),
-                           let ownerStock = try? WatchStock(market: ownerMarket, code: owner.code) {
-                            var entry = stockPositions[ownerStock.id] ?? AccountStockPosition(stockID: ownerStock.id, sharesTotal: 0, sharesCanSell: 0, shortCallLockedShares: 0)
-                            entry.shortCallLockedShares += shortPos.qty * multiplier
-                            stockPositions[ownerStock.id] = entry
+                        guard let owner = snapOpt?.owner ?? statOpt?.owner,
+                              let ownerMarket: Market = owner.market == Market.us.openDCode ? .us : (owner.market == Market.hk.openDCode ? .hk : nil),
+                              let ownerStock = try? WatchStock(market: ownerMarket, code: owner.code) else {
+                            return AccountCoverageSnapshot(
+                                market: market,
+                                accountLabel: chosen.maskedLabel,
+                                unavailableReason: "已有 Short Call \(shortPos.security.code) 正股归属缺失，无法扣减锁定股数"
+                            )
                         }
+                        var entry = stockPositions[ownerStock.id] ?? AccountStockPosition(stockID: ownerStock.id, sharesTotal: 0, sharesCanSell: 0, shortCallLockedShares: 0)
+                        entry.shortCallLockedShares += shortPos.qty * multiplier
+                        stockPositions[ownerStock.id] = entry
                     }
                 }
             }

@@ -360,7 +360,7 @@ private final class ClosedCacheAppOpenD: @unchecked Sendable {
         port = UInt16(bigEndian: address.sin_port)
     }
     deinit { close(listener) }
-    func serveClosedMarket() -> Task<Void, Error> {
+    func serveClosedMarket(state: Int = 1) -> Task<Void, Error> {
         Task.detached { [self] in
             var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
             guard poll(&ready, 1, 4000) == 1 else { throw OpenDError.timeout }
@@ -373,7 +373,7 @@ private final class ClosedCacheAppOpenD: @unchecked Sendable {
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
             for (proto, json) in [
                 (UInt32(1001), #"{"retType":0,"s2c":{"serverVer":1011}}"#),
-                (UInt32(3223), #"{"retType":0,"s2c":{"marketInfoList":[{"security":{"market":11,"code":"AAPL"},"marketState":1}]}}"#)
+                (UInt32(3223), "{\"retType\":0,\"s2c\":{\"marketInfoList\":[{\"security\":{\"market\":11,\"code\":\"AAPL\"},\"marketState\":\(state)}]}}" )
             ] {
                 let header = try Self.read(client, count: OpenDFrame.headerSize)
                 let body = try Self.read(client, count: OpenDFrame.bodyLength(header: header))
@@ -420,4 +420,73 @@ private final class ClosedCacheAppOpenD: @unchecked Sendable {
     #expect(store.connectionFault == nil)
     #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("qfq-history-cache.json").path))
     #expect(store.storageError == nil && store.historyError == nil)
+}
+
+@Test @MainActor func marketStateNoneZeroTreatedAsClosedNotConnectionError() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let server = try ClosedCacheAppOpenD()
+    let serving = server.serveClosedMarket(state: 0)
+    let store = AppStore(preview: false, configurationURL: folder.appendingPathComponent("configuration.json"))
+    try store.addStock(code: "AAPL")
+    var settings = StrategySettings(); settings.enabled = true; settings.minStrike = "200"
+    store.settings(stockID: "us.AAPL", strategy: .cc).wrappedValue = settings
+    store.portText = String(server.port); store.savePort()
+    store.refresh()
+    while store.refreshing { try await Task.sleep(for: .milliseconds(5)) }
+    try await serving.value
+    #expect(store.record(.us).message.contains("休市"))
+    #expect(store.connectionFault == nil)
+}
+
+@Test @MainActor func midScanConnectionFailurePreservesPreviousHealthyResults() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = AppStore(preview: false, configurationURL: folder.appendingPathComponent("configuration.json"))
+    try store.addStock(code: "AAPL")
+    var settings = StrategySettings(); settings.enabled = true; settings.maxStrike = "200"
+    store.settings(stockID: "us.AAPL", strategy: .csp).wrappedValue = settings
+
+    let stock = try WatchStock(market: .us, code: "AAPL")
+    let healthyAt = Date()
+    let policy = try EffectivePolicy(settings: settings, strategy: .csp, market: .us, spot: 190)
+    var healthyRow = StockResult(stock: stock, strategy: .csp)
+    healthyRow.candidates = [Candidate(
+        evidence: OptionEvidence(
+            id: "us.AAPL261218P00180000", stockID: "us.AAPL", strategy: .csp, expiry: "2026-12-18",
+            dte: 14, spot: 190, strike: 180, multiplier: 100, bid: 2.1, ask: 2.2, tick: 0.05,
+            openInterest: 500, delta: -0.2, iv: 0.35, rv: 0.2, cnyRate: 7.2, earningsBlocked: false,
+            receivedAt: healthyAt, spotObservedAt: healthyAt
+        ),
+        policy: policy,
+        sellLimit: 2.15, fee: 3, netPremium: 212, holdingYield: 0.012, annualYield: 0.31, distance: 0.06, collateral: 18000, spread: 0.046
+    )]
+    let healthyResult = MarketResult(market: .us, startedAt: healthyAt, completedAt: healthyAt, stocks: [healthyRow])
+
+    let failedAt = healthyAt.addingTimeInterval(600)
+    var emptyFailedRow = StockResult(stock: stock, strategy: .csp)
+    emptyFailedRow.incomplete = true
+    var failedResult = MarketResult(market: .us, startedAt: failedAt, completedAt: failedAt, stocks: [emptyFailedRow])
+    failedResult.connectionFailure = "与本机 OpenD 的连接中断"
+    let failedSnapshot = failedResult
+
+    actor Counter { var count = 0; func next() -> Int { count += 1; return count } }
+    let counter = Counter()
+    store.scan = { _, _, _ in
+        let call = await counter.next()
+        return .result(call == 1 ? healthyResult : failedSnapshot)
+    }
+
+    store.refresh()
+    while store.refreshing { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(store.record(.us).result?.stocks.first?.candidates.count == 1)
+    #expect(store.record(.us).lastSuccess == healthyAt)
+    #expect(store.record(.us).stale == false)
+
+    store.refresh()
+    while store.refreshing { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(store.connectionFault == "与本机 OpenD 的连接中断")
+    #expect(store.record(.us).stale == true)
+    #expect(store.record(.us).result?.stocks.first?.candidates.count == 1)
+    #expect(store.record(.us).lastSuccess == healthyAt)
 }

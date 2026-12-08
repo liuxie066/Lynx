@@ -224,22 +224,25 @@ import Testing
     let crossOK = AccountCoverageEngine.evaluateCSP(strike: 220, multiplier: 100, market: .us, snapshot: snapshot, fxToCNY: fullFX)
     #expect(crossOK.accepted && crossOK.maxNewContracts == 1)
 
-    // Required 30,000 USD -> exceeds combined free cash -> rejected with clear reason.
+    // Required 30,000 USD -> exceeds combined free cash -> rejected with clear reason (capacity rejection, not data unavailable).
     let tooHigh = AccountCoverageEngine.evaluateCSP(strike: 300, multiplier: 100, market: .us, snapshot: snapshot, fxToCNY: fullFX)
-    #expect(!tooHigh.accepted && tooHigh.maxNewContracts == 0)
+    #expect(!tooHigh.accepted && tooHigh.maxNewContracts == 0 && !tooHigh.isDataUnavailable)
     #expect(tooHigh.reason.contains("可用现金不足"))
 
-    // Missing FX rate for cross-currency -> fail closed when native cash alone is insufficient.
+    // Missing FX rate for cross-currency -> fail closed with isDataUnavailable = true when native cash alone is insufficient.
     let missingHKFX: [Market: Double] = [.us: 7.2]
     let crossMissingFX = AccountCoverageEngine.evaluateCSP(strike: 220, multiplier: 100, market: .us, snapshot: snapshot, fxToCNY: missingHKFX)
-    #expect(!crossMissingFX.accepted)
+    #expect(!crossMissingFX.accepted && crossMissingFX.isDataUnavailable)
     #expect(crossMissingFX.reason.contains("缺少有效汇率"))
 
-    // Unavailable account snapshot -> fail closed.
+    // Unavailable account snapshot -> fail closed with isDataUnavailable = true.
     let unavailable = AccountCoverageSnapshot(market: .us, accountLabel: "", unavailableReason: "未登录实盘账户")
     let failClosed = AccountCoverageEngine.evaluateCSP(strike: 10, multiplier: 100, market: .us, snapshot: unavailable, fxToCNY: fullFX)
-    #expect(!failClosed.accepted)
+    #expect(!failClosed.accepted && failClosed.isDataUnavailable)
     #expect(failClosed.reason.contains("未登录实盘账户"))
+
+    let nilSnapshot = AccountCoverageEngine.evaluateCSP(strike: 10, multiplier: 100, market: .us, snapshot: nil, fxToCNY: fullFX)
+    #expect(!nilSnapshot.accepted && nilSnapshot.isDataUnavailable)
 }
 
 @Test func accountCoverageCCMatchesOMEligibleSharesMinusShortCallRules() {

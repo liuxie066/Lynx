@@ -316,3 +316,48 @@ func zeroQuoteClassificationPreservesValidFreshnessBoundaries(strategy: Strategy
         }
     }
 }
+
+@Test func midpointSellLimitUsesExactDecimalWithoutBinaryFloatTickInflation() throws {
+    let now = Date(timeIntervalSince1970: 1_796_000_000)
+    var settings = StrategySettings()
+    settings.enabled = true
+    settings.maxStrike = "100"
+    var overrides = AdvancedOverrides()
+    overrides.maxSpread = 0.9
+    overrides.minAnnualYield = 0.01
+    overrides.minNetPremiumCNY = 1
+    settings.overrides = overrides
+    let p = try EffectivePolicy(settings: settings, strategy: .csp, market: .us, spot: 100)
+    let cases: [(bid: Double, ask: Double, tick: Double, expectedLimit: Double)] = [
+        (2.10, 2.20, 0.05, 2.15),
+        (0.20, 0.40, 0.01, 0.30),
+        (0.10, 0.20, 0.05, 0.15),
+        (2.10, 2.15, 0.05, 2.15)
+    ]
+    for item in cases {
+        let e = OptionEvidence(
+            id: "us.AAPL261218P00095000",
+            stockID: "us.AAPL",
+            strategy: .csp,
+            expiry: "2026-12-18",
+            dte: 14,
+            spot: 100,
+            strike: 95,
+            multiplier: 100,
+            bid: item.bid,
+            ask: item.ask,
+            tick: item.tick,
+            openInterest: 500,
+            delta: -0.20,
+            iv: 0.35,
+            rv: 0.20,
+            cnyRate: 7.2,
+            earningsBlocked: false,
+            receivedAt: now,
+            spotObservedAt: now
+        )
+        let eval = StrategyEngine.evaluate(e, policy: p, market: .us, now: now)
+        let candidate = try #require(eval.candidate)
+        #expect(candidate.sellLimit == item.expectedLimit)
+    }
+}

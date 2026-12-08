@@ -57,9 +57,11 @@ struct OptionsPage: View {
 
                 if let result = record.result {
                     let showStaleSuffix = record.stale && badge.text != "历史参考"
+                    let displayTime = record.lastSuccess ?? result.completedAt
+                    let timeLabel = (record.lastSuccess != nil || result.complete) ? "上次成功" : "上次尝试"
                     Text("·")
                         .foregroundStyle(.quaternary)
-                    Text("上次成功 \(result.completedAt.formatted(date: .omitted, time: .shortened))\(showStaleSuffix ? " · 历史参考" : "")")
+                    Text("\(timeLabel) \(displayTime.formatted(date: .omitted, time: .shortened))\(showStaleSuffix ? " · 历史参考" : "")")
                         .font(Theme.Typography.secondary())
                         .foregroundStyle(record.stale ? Theme.warning : .secondary)
                         .monospacedDigit()
@@ -98,7 +100,7 @@ struct OptionsPage: View {
     }
 }
 
-struct OptionDisplayRow: Identifiable {
+struct OptionDisplayRow: Identifiable, Equatable {
     let id: String
     let symbol: String
     let child: Bool
@@ -118,6 +120,7 @@ struct OptionDisplayRow: Identifiable {
     var otherCount = 0
     var name: String? = nil
     var childIndex = 0
+    var isExpanded = false
     // Format only cells requested by Table, rather than every off-screen contract.
     private func money(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...2))) }
     private func percent(_ value: Double) -> String { value.formatted(.percent.precision(.fractionLength(2))) }
@@ -179,7 +182,8 @@ enum OptionPresentation {
                     cash: strategy == .csp ? candidate.collateral : nil, shares: e.multiplier,
                     change: offset > 0 ? "—" : changes[candidate.id] ?? "—", stockID: e.stockID, explanation: candidate.explanation,
                     rank: offset == 0 && rank < 3 ? rank + 1 : nil, otherCount: offset == 0 ? max(0, candidates.count - 1) : 0,
-                    name: groups[e.stockID]?.stock.name, childIndex: offset)
+                    name: groups[e.stockID]?.stock.name, childIndex: offset,
+                    isExpanded: offset == 0 && expanded.contains(best.evidence.stockID))
             }
         }
     }
@@ -197,7 +201,6 @@ struct OptionsCard: View {
     @EnvironmentObject private var store: AppStore
     let strategy: Strategy
     @ViewState<Set<String>> private var expanded = []
-    @ViewState<CGFloat?> private var measuredTableHeight = nil
     @ViewState<String?> private var hoveredRowID = nil
     @ViewState<Bool> private var reasonsExpanded = false
 
@@ -209,7 +212,8 @@ struct OptionsCard: View {
                          holdingYield: child ? 0.0084 : 0.0131, annualYield: child ? 0.121 : 0.19,
                          distanceValue: 0.0501, cash: strategy == .csp ? 18000 : nil, shares: 100,
                          change: child ? "—" : ["持平", "新增", "上升 1 位"][index % 3], stockID: stock.id,
-                         rank: child ? nil : index + 1, otherCount: child ? 0 : 1, name: stock.name, childIndex: child ? 1 : 0)
+                         rank: child ? nil : index + 1, otherCount: child ? 0 : 1, name: stock.name, childIndex: child ? 1 : 0,
+                         isExpanded: !child && expanded.contains(stock.id))
     }
     var body: some View {
         let stocks = store.stocks.filter { $0[strategy].enabled }
@@ -285,101 +289,61 @@ struct OptionsCard: View {
         return line
     }
     private func optionsTable(_ rows: [OptionDisplayRow]) -> some View {
-        Table(rows) {
-            TableColumn("标的 / 现价") { row in
-                cell(row, alignment: .leading) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            if let rank = row.rank {
-                                Text("#\(rank)")
-                                    .font(Theme.Typography.micro(.semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Theme.accent)
-                                    .accessibilityLabel("推荐第 \(rank) 位")
-                            }
-                            Text(row.child ? "其他候选 \(row.childIndex)" : row.symbol)
-                                .font(row.child ? Theme.Typography.secondary() : (row.rank != nil ? Theme.Typography.title() : Theme.Typography.body(.semibold)))
-                                .foregroundStyle(row.child ? .secondary : Theme.ink)
-                        }
-                        Text(row.child ? "同标的 · \(row.symbol)" : [row.name, row.currencySymbol + row.price].compactMap { $0 }.joined(separator: " · "))
-                            .font(Theme.Typography.micro())
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    }
-                    .help(row.explanation)
-                    .padding(.leading, row.child ? 24 : 16)
+        let scrollable = rows.count > OptionPresentation.maxUnscrolledRows
+        return VStack(spacing: 0) {
+            optionsTableHeader
+            Divider().overlay(Theme.divider)
+            if scrollable {
+                ScrollView(.vertical) {
+                    optionsTableRows(rows)
                 }
-                .background(NativeOptionRowAppearance(
-                    child: row.child,
-                    hovered: hoveredRowID == row.id,
-                    showTopDivider: rows.first?.id != row.id,
-                    rowCount: rows.count,
-                    scrollable: rows.count > OptionPresentation.maxUnscrolledRows
-                ) { height in
-                    if measuredTableHeight.map({ abs($0 - height) > 0.5 }) ?? true {
-                        measuredTableHeight = height
-                    }
-                })
-            }.width(min: 140, ideal: 168)
-            TableColumn("到期日") { row in
-                cell(row) {
-                    Text(row.expiryLabel)
-                        .font(row.child ? Theme.Typography.secondary() : Theme.Typography.body())
-                        .foregroundStyle(.secondary)
-                        .help(row.expiry)
-                        .accessibilityLabel(row.expiry)
-                }
-            }.width(min: 66, ideal: 76)
-            TableColumn("行权价") { row in
-                cell(row) { secondaryNumber(row.currencySymbol + row.strike, child: row.child) }
-            }.width(min: 74, ideal: 84)
-            TableColumn("每手净权利金") { row in
-                cell(row) { heroNumber(row.currencySymbol + row.premium, font: row.child ? Theme.Typography.secondary() : (row.rank != nil ? Theme.Typography.title() : Theme.Typography.body(.semibold)), emphasized: !row.child) }
-            }.width(min: 94, ideal: 104)
-            TableColumn("持有期收益率") { row in
-                cell(row) { heroNumber(row.yield, font: row.child ? Theme.Typography.secondary() : (row.rank != nil ? Theme.Typography.metricHero : Theme.Typography.title()), emphasized: !row.child, accent: row.rank != nil) }
-            }.width(min: 86, ideal: 96)
-            TableColumn("年化收益率") { row in
-                cell(row) { secondaryNumber(row.annual, child: row.child) }
-            }.width(min: 76, ideal: 84)
-            TableColumn(strategy == .csp ? "接货折价" : "上行空间") { row in
-                cell(row) { secondaryNumber(row.distance, child: row.child) }
-            }.width(min: 68, ideal: 76)
-            TableColumn(strategy == .csp ? "担保现金" : "担保股数") { row in
-                cell(row) { secondaryNumber((row.cash == nil ? "" : row.currencySymbol) + row.collateral, child: row.child) }
-            }.width(min: 92, ideal: 104)
-            TableColumn("距上次推荐变化") { row in
-                cell(row) {
-                    let highlight = row.change == "新增" || row.change.hasPrefix("上升")
-                    Text(row.change)
-                        .font(Theme.Typography.secondary(highlight ? .medium : .regular))
-                        .foregroundStyle(highlight ? Theme.accent : .secondary)
-                }
-            }.width(min: 94, ideal: 100)
-            TableColumn("") { row in
-                cell(row) {
-                if !row.child && row.otherCount > 0 {
-                    Button {
-                        if expanded.contains(row.stockID) { expanded.remove(row.stockID) } else { expanded.insert(row.stockID) }
-                    } label: {
-                        Image(systemName: expanded.contains(row.stockID) ? "chevron.down" : "chevron.right")
-                            .font(Theme.Typography.micro(.semibold)).foregroundStyle(.secondary)
-                            .frame(width: 22, height: 28).contentShape(Rectangle())
-                    }.buttonStyle(.borderless)
-                        .accessibilityLabel("\(expanded.contains(row.stockID) ? "收起" : "展开") \(row.symbol) 的 \(row.otherCount) 个其他候选")
-                        .accessibilityValue(expanded.contains(row.stockID) ? "已展开" : "已收起")
-                        .help("\(row.otherCount) 个其他合格候选")
-                }
-                }
-            }.width(24)
-        }.tableStyle(.inset).alternatingRowBackgrounds(.disabled)
-            .scrollContentBackground(.hidden).background(Theme.panel)
-            .font(Theme.Typography.body())
-            .frame(height: measuredTableHeight ?? OptionPresentation.tableHeight(rowCount: rows.count))
-            .onChange(of: rows.count) { _, _ in measuredTableHeight = nil }
-            .accessibilityLabel("\(store.market.title) \(strategy.rawValue) 合约")
+                .frame(height: CGFloat(OptionPresentation.maxUnscrolledRows) * OptionPresentation.defaultRowHeight)
+            } else {
+                optionsTableRows(rows)
+            }
+        }
+        .background(Theme.panel)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(store.market.title) \(strategy.rawValue) 合约")
     }
+
+    private var optionsTableHeader: some View {
+        HStack(spacing: 8) {
+            headerCell("标的 / 现价", minWidth: 136, alignment: .leading)
+            headerCell("到期日", minWidth: 62)
+            headerCell("行权价", minWidth: 68)
+            headerCell("每手净权利金", minWidth: 88)
+            headerCell("持有期收益率", minWidth: 84)
+            headerCell("年化收益率", minWidth: 72)
+            headerCell(strategy == .csp ? "接货折价" : "上行空间", minWidth: 64)
+            headerCell(strategy == .csp ? "担保现金" : "担保股数", minWidth: 86)
+            headerCell("距上次推荐变化", minWidth: 96)
+            Color.clear.frame(width: 24, height: 1)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: OptionPresentation.headerHeight)
+        .background(Theme.subtle)
+    }
+
+    private func headerCell(_ title: String, minWidth: CGFloat, alignment: Alignment = .trailing) -> some View {
+        Text(title)
+            .font(Theme.Typography.secondary(.medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .frame(minWidth: minWidth, maxWidth: .infinity, alignment: alignment)
+    }
+
+    private func optionsTableRows(_ rows: [OptionDisplayRow]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                optionRowView(row)
+                if index < rows.count - 1 {
+                    Divider().overlay(Theme.divider)
+                }
+            }
+        }
+    }
+
     private func toggleExpand(_ stockID: String) {
         if expanded.contains(stockID) {
             expanded.remove(stockID)
@@ -387,38 +351,128 @@ struct OptionsCard: View {
             expanded.insert(stockID)
         }
     }
-    private func cell<Content: View>(_ row: OptionDisplayRow, alignment: Alignment = .trailing, @ViewBuilder content: () -> Content) -> some View {
+
+    private func optionRowView(_ row: OptionDisplayRow) -> some View {
+        let highlight = row.change == "新增" || row.change.hasPrefix("上升")
         let expandable = !row.child && row.otherCount > 0
-        return content()
-            .frame(maxWidth: .infinity, minHeight: 68, alignment: alignment)
-            .foregroundStyle(row.child ? .secondary : Theme.ink)
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                if hovering {
-                    hoveredRowID = row.id
-                } else if hoveredRowID == row.id {
-                    hoveredRowID = nil
+        let rowExpanded = row.isExpanded || expanded.contains(row.stockID)
+        let rowBg: Color = hoveredRowID == row.id ? Theme.hoverFill : (row.child ? Theme.subtle : Theme.panel)
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if let rank = row.rank {
+                        Text("#\(rank)")
+                            .font(Theme.Typography.micro(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.accent)
+                            .accessibilityLabel("推荐第 \(rank) 位")
+                    }
+                    Text(row.child ? "其他候选 \(row.childIndex)" : row.symbol)
+                        .font(row.child ? Theme.Typography.secondary() : (row.rank != nil ? Theme.Typography.title() : Theme.Typography.body(.semibold)))
+                        .foregroundStyle(row.child ? .secondary : Theme.ink)
+                }
+                Text(row.child ? "同标的 · \(row.symbol)" : [row.name, row.currencySymbol + row.price].compactMap { $0 }.joined(separator: " · "))
+                    .font(Theme.Typography.micro())
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .help(row.explanation)
+            .padding(.leading, row.child ? 12 : 0)
+            .frame(minWidth: 136, maxWidth: .infinity, alignment: .leading)
+
+            Text(row.expiryLabel)
+                .font(row.child ? Theme.Typography.secondary() : Theme.Typography.body())
+                .foregroundStyle(.secondary)
+                .help(row.expiry)
+                .accessibilityLabel(row.expiry)
+                .frame(minWidth: 62, maxWidth: .infinity, alignment: .trailing)
+
+            secondaryNumber(row.currencySymbol + row.strike, child: row.child)
+                .frame(minWidth: 68, maxWidth: .infinity, alignment: .trailing)
+
+            heroNumber(
+                row.currencySymbol + row.premium,
+                font: row.child ? Theme.Typography.secondary() : (row.rank != nil ? Theme.Typography.title() : Theme.Typography.body(.semibold)),
+                emphasized: !row.child
+            )
+            .frame(minWidth: 88, maxWidth: .infinity, alignment: .trailing)
+
+            heroNumber(
+                row.yield,
+                font: row.child ? Theme.Typography.secondary() : (row.rank != nil ? Theme.Typography.metricHero : Theme.Typography.title()),
+                emphasized: !row.child,
+                accent: row.rank != nil
+            )
+            .frame(minWidth: 84, maxWidth: .infinity, alignment: .trailing)
+
+            secondaryNumber(row.annual, child: row.child)
+                .frame(minWidth: 72, maxWidth: .infinity, alignment: .trailing)
+
+            secondaryNumber(row.distance, child: row.child)
+                .frame(minWidth: 64, maxWidth: .infinity, alignment: .trailing)
+
+            secondaryNumber((row.cash == nil ? "" : row.currencySymbol) + row.collateral, child: row.child)
+                .frame(minWidth: 86, maxWidth: .infinity, alignment: .trailing)
+
+            Text(row.change)
+                .font(Theme.Typography.secondary(highlight ? .medium : .regular))
+                .foregroundStyle(highlight ? Theme.accent : .secondary)
+                .lineLimit(1)
+                .frame(minWidth: 96, maxWidth: .infinity, alignment: .trailing)
+
+            Group {
+                if expandable {
+                    Button {
+                        toggleExpand(row.stockID)
+                    } label: {
+                        Image(systemName: rowExpanded ? "chevron.down" : "chevron.right")
+                            .font(Theme.Typography.micro(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("\(rowExpanded ? "收起" : "展开") \(row.symbol) 的 \(row.otherCount) 个其他候选")
+                    .accessibilityValue(rowExpanded ? "已展开" : "已收起")
+                    .help("\(row.otherCount) 个其他合格候选")
+                } else {
+                    Color.clear.frame(width: 24, height: 28)
                 }
             }
-            .onTapGesture {
-                if expandable { toggleExpand(row.stockID) }
+            .frame(width: 24, alignment: .center)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: OptionPresentation.defaultRowHeight)
+        .background(rowBg)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering {
+                hoveredRowID = row.id
+            } else if hoveredRowID == row.id {
+                hoveredRowID = nil
             }
+        }
+        .onTapGesture {
+            if expandable { toggleExpand(row.stockID) }
+        }
     }
+
     private func heroNumber(_ value: String, font: Font, emphasized: Bool, accent: Bool = false) -> some View {
         Text(value)
             .font(font)
             .foregroundStyle(accent ? Theme.ink : (emphasized ? Theme.ink : .secondary))
             .monospacedDigit()
+            .lineLimit(1)
             .contentTransition(.numericText())
-            .frame(maxWidth: .infinity, alignment: .trailing)
     }
     private func secondaryNumber(_ value: String, child: Bool) -> some View {
         Text(value)
             .font(child ? Theme.Typography.secondary() : Theme.Typography.body())
             .foregroundStyle(.secondary)
             .monospacedDigit()
+            .lineLimit(1)
             .contentTransition(.numericText())
-            .frame(maxWidth: .infinity, alignment: .trailing)
     }
     @ViewBuilder private func emptyState(stocks: [WatchStock], record: MarketRecord) -> some View {
         if stocks.isEmpty {
@@ -439,139 +493,5 @@ struct OptionsCard: View {
         } else {
             EmptyState(symbol: "chart.xyaxis.line", title: "等待首次行情", detail: "登录本机 OpenD 后点击刷新，查看符合条件的合约。")
         }
-    }
-}
-
-// Color the native row, including intercell gaps, rather than each SwiftUI cell.
-private struct NativeOptionRowAppearance: NSViewRepresentable {
-    let child: Bool
-    let hovered: Bool
-    let showTopDivider: Bool
-    let rowCount: Int
-    let scrollable: Bool
-    let onMeasuredHeight: (CGFloat) -> Void
-    func makeNSView(context: Context) -> RowProbe { RowProbe() }
-    func updateNSView(_ view: RowProbe, context: Context) {
-        view.child = child
-        view.hovered = hovered
-        view.showTopDivider = showTopDivider
-        view.rowCount = rowCount
-        view.scrollable = scrollable
-        view.onMeasuredHeight = onMeasuredHeight
-        view.applyAppearance()
-    }
-    final class RowProbe: NSView {
-        private static let dividerIdentifier = NSUserInterfaceItemIdentifier("LynxRowTopDivider")
-        var child = false
-        var hovered = false
-        var showTopDivider = false
-        var rowCount = 0
-        var scrollable = false
-        var onMeasuredHeight: ((CGFloat) -> Void)?
-        private var lastReportedHeight: CGFloat = 0
-        override func viewDidMoveToSuperview() {
-            super.viewDidMoveToSuperview()
-            applyAppearance()
-        }
-        override func layout() {
-            super.layout()
-            applyAppearance()
-        }
-        func applyAppearance() {
-            var ancestor = superview
-            var row: NSTableRowView?
-            while let current = ancestor {
-                if let currentRow = current as? NSTableRowView { row = currentRow }
-                if let table = current as? NSTableView {
-                    let rowColor: Color = hovered ? Theme.hoverFill : (child ? Theme.subtle : Theme.panel)
-                    let color = NSColor(rowColor)
-                    if row?.backgroundColor != color { row?.backgroundColor = color }
-                    if let row {
-                        for subview in row.subviews where String(describing: type(of: subview)).contains("Separator") {
-                            if !subview.isHidden { subview.isHidden = true }
-                        }
-                        let divider: NSBox
-                        if let existing = row.subviews.first(where: { $0.identifier == Self.dividerIdentifier }) as? NSBox {
-                            divider = existing
-                        } else {
-                            let box = NSBox()
-                            box.identifier = Self.dividerIdentifier
-                            box.boxType = .custom
-                            box.borderWidth = 0
-                            box.fillColor = NSColor(Theme.divider)
-                            box.autoresizingMask = [.width, .maxYMargin]
-                            row.addSubview(box)
-                            divider = box
-                        }
-                        divider.frame = NSRect(x: 0, y: 0, width: row.bounds.width, height: 1)
-                        divider.isHidden = !showTopDivider
-                    }
-                    let spacing = NSSize(width: 8, height: 0)
-                    if table.intercellSpacing != spacing { table.intercellSpacing = spacing }
-                    if !table.gridStyleMask.isEmpty {
-                        table.gridStyleMask = []
-                    }
-                    if let scrollView = table.enclosingScrollView {
-                        if scrollView.borderType != .noBorder { scrollView.borderType = .noBorder }
-                        if scrollView.drawsBackground { scrollView.drawsBackground = false }
-                        if scrollView.hasVerticalScroller != scrollable {
-                            scrollView.hasVerticalScroller = scrollable
-                        }
-                        let elasticity: NSScrollView.Elasticity = scrollable ? .automatic : .none
-                        if scrollView.verticalScrollElasticity != elasticity {
-                            scrollView.verticalScrollElasticity = elasticity
-                        }
-                    }
-                    for (index, column) in table.tableColumns.enumerated() {
-                        if !(column.headerCell is ReferenceHeaderCell) {
-                            column.headerCell = ReferenceHeaderCell(textCell: column.title)
-                            table.headerView?.needsDisplay = true
-                        }
-                        if let header = column.headerCell as? ReferenceHeaderCell {
-                            header.numeric = index != 0
-                        }
-                    }
-                    if let header = table.headerView, header.frame.height != OptionPresentation.headerHeight {
-                        var frame = header.frame
-                        frame.size.height = OptionPresentation.headerHeight
-                        header.frame = frame
-                    }
-                    let visibleRows = min(table.numberOfRows, OptionPresentation.maxUnscrolledRows)
-                    if visibleRows > 0 {
-                        let bottomY = table.rect(ofRow: visibleRows - 1).maxY
-                        if bottomY > 0 {
-                            let headerH = table.headerView?.frame.height ?? OptionPresentation.headerHeight
-                            let target = ceil(bottomY + headerH)
-                            if abs(target - lastReportedHeight) > 0.5 {
-                                lastReportedHeight = target
-                                let callback = onMeasuredHeight
-                                DispatchQueue.main.async { callback?(target) }
-                            }
-                        }
-                    }
-                    return
-                }
-                ancestor = current.superview
-            }
-        }
-    }
-}
-
-private final class ReferenceHeaderCell: NSTableHeaderCell {
-    var numeric = false
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
-        NSColor(Theme.subtle).setFill()
-        cellFrame.fill()
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = numeric ? .right : .left
-        let text = NSAttributedString(string: stringValue, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: NSColor.secondaryLabelColor,
-            .paragraphStyle: paragraph
-        ])
-        var rect = cellFrame.insetBy(dx: 8, dy: 0)
-        if !numeric { rect.origin.x += 16; rect.size.width -= 16 }
-        rect.origin.y += max(0, (cellFrame.height - text.size().height) / 2)
-        text.draw(in: rect)
     }
 }

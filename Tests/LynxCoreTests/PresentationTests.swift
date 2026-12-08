@@ -313,3 +313,36 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     window.layoutIfNeeded()
     #expect(window.frame.size == MainWindowMetrics.minOuterSize)
 }
+
+@Test func optionDisplayRowsReflectExpandedStateForChevronRefresh() throws {
+    let now = Date(timeIntervalSince1970: 1_796_000_000)
+    let stock = try WatchStock(market: .us, code: "AAPL")
+    var settings = StrategySettings()
+    settings.enabled = true
+    settings.maxStrike = "250"
+    let policy = try EffectivePolicy(settings: settings, strategy: .csp, market: .us, spot: 190)
+    func makeCandidate(_ id: String, yield: Double) -> Candidate {
+        let e = OptionEvidence(
+            id: id, stockID: stock.id, strategy: .csp, expiry: "2026-12-18", dte: 14,
+            spot: 190, strike: 180, multiplier: 100, bid: 2.0, ask: 2.1, tick: 0.05,
+            openInterest: 500, delta: -0.2, iv: 0.35, rv: 0.2, cnyRate: 7.2,
+            earningsBlocked: false, receivedAt: now, spotObservedAt: now
+        )
+        return Candidate(evidence: e, policy: policy, sellLimit: 2.05, fee: 3, netPremium: 202,
+                         holdingYield: yield, annualYield: yield * 20, distance: 0.05, collateral: 18000, spread: 0.05)
+    }
+    var row = StockResult(stock: stock, strategy: .csp)
+    row.candidates = [makeCandidate("us.AAPL-1", yield: 0.015), makeCandidate("us.AAPL-2", yield: 0.010)]
+    let result = MarketResult(market: .us, startedAt: now, completedAt: now, stocks: [row])
+
+    let collapsed = OptionPresentation.rows(result: result, strategy: .csp, expanded: [], changes: [:])
+    #expect(collapsed.count == 1)
+    #expect(collapsed[0].isExpanded == false)
+    #expect(collapsed[0].otherCount == 1)
+
+    let expanded = OptionPresentation.rows(result: result, strategy: .csp, expanded: [stock.id], changes: [:])
+    #expect(expanded.count == 2)
+    #expect(expanded[0].isExpanded == true)
+    #expect(expanded[1].child == true)
+    #expect(expanded[1].isExpanded == false)
+}
