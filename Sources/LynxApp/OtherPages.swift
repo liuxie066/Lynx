@@ -6,7 +6,7 @@ import LynxCore
 
 private func pageSectionTitle(_ title: String) -> some View {
     Text(title)
-        .font(.system(size: 13, weight: .semibold))
+        .font(Theme.Typography.body(.semibold))
         .foregroundStyle(.secondary)
         .padding(.top, 4)
 }
@@ -40,10 +40,10 @@ struct PluginsPage: View {
                 HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("富途 / moomoo")
-                            .font(.system(size: 15.5, weight: .semibold))
+                            .font(Theme.Typography.cardHeroTitle)
                             .foregroundStyle(Theme.ink)
                         Text("美股、港股行情与期权链")
-                            .font(.system(size: 12))
+                            .font(Theme.Typography.secondary())
                             .foregroundStyle(.secondary)
                     }
 
@@ -53,7 +53,7 @@ struct PluginsPage: View {
                         HStack(spacing: 5) {
                             Circle().fill(Theme.error).frame(width: 6, height: 6)
                             Text("连接异常")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(Theme.Typography.secondary(.medium))
                                 .foregroundStyle(Theme.error)
                         }
                         .help(fault)
@@ -77,12 +77,12 @@ struct PluginsPage: View {
                         }
                     } label: {
                         Image(systemName: futuExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(Theme.Typography.micro(.semibold))
                             .foregroundStyle(.secondary)
-                            .frame(width: 16, height: 28, alignment: .trailing)
+                            .frame(width: 24, height: 28, alignment: .center)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
                     .accessibilityLabel("\(futuExpanded ? "收起" : "展开")富途 / moomoo 配置")
                     .accessibilityValue(futuExpanded ? "已展开" : "已收起")
                 }
@@ -131,7 +131,7 @@ struct PluginsPage: View {
                     Label("离线预览 · 不连接或修改本机 OpenD", systemImage: "eye")
                         .foregroundStyle(.secondary)
                 } else if !store.futuPluginEnabled {
-                    Text("富途 / moomoo 插件已停用").font(.headline)
+                    Text("富途 / moomoo 插件已停用").font(Theme.Typography.title())
                     Button("启用插件") { store.setFutuPluginEnabled(true) }
                         .buttonStyle(.borderedProminent)
                     Text("也可以跳过此步，稍后在插件页配置。").foregroundStyle(.secondary)
@@ -147,7 +147,7 @@ struct PluginsPage: View {
     private var openDInstallSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("富途 OpenD").font(.system(size: 14.5, weight: .semibold))
+                Text("富途 OpenD").font(Theme.Typography.title())
                 Spacer()
                 openDStatusPill
             }
@@ -155,7 +155,7 @@ struct PluginsPage: View {
             switch openDState {
             case .notInstalled:
                 Text("未在「应用程序」中检测到官方 Futu OpenD。可直接从富途官方下载安装，或指定本机已有位置。")
-                    .font(.system(size: 12.5))
+                    .font(Theme.Typography.secondary())
                     .foregroundStyle(.secondary)
                 HStack(spacing: 10) {
                     let versionSuffix = store.openDLatestRelease.map { " (\($0.version))" } ?? ""
@@ -171,13 +171,13 @@ struct PluginsPage: View {
                     Button("moomoo 官方下载页 ↗") {
                         NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
                     }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 12))
+                    .buttonStyle(HoverTextButtonStyle())
+                    .font(Theme.Typography.secondary())
                     .foregroundStyle(Theme.accent)
-                    .padding(.leading, 4)
+                    .padding(.leading, 2)
                 }
                 if let err = store.openDInstallError {
-                    Text(err).font(.system(size: 12)).foregroundStyle(Theme.error).textSelection(.enabled)
+                    Text(err).font(Theme.Typography.secondary()).foregroundStyle(Theme.error).textSelection(.enabled)
                 }
 
             case .installing:
@@ -186,19 +186,21 @@ struct PluginsPage: View {
             case .waitingLogin, .ready, .fault:
                 if let installed = store.openDInstallation {
                     HStack(spacing: 12) {
-                        Text("版本").font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
+                        Text("版本").font(Theme.Typography.body()).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
                         Text(installed.version ?? "未知")
-                            .font(.system(size: 13))
+                            .font(Theme.Typography.body())
                             .monospacedDigit()
                         if store.checkingOpenDRelease {
                             ProgressView().controlSize(.small)
                         } else {
                             Button { store.checkLatestOpenDRelease() } label: {
                                 Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 12))
+                                    .font(Theme.Typography.secondary())
                                     .foregroundStyle(.secondary)
+                                    .frame(width: 22, height: 22)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
                             .help("检查官方最新版本")
                             .accessibilityLabel("检查 OpenD 最新版本")
                         }
@@ -210,25 +212,25 @@ struct PluginsPage: View {
                             .controlSize(.small)
                             .disabled(store.preview || !store.futuPluginEnabled)
                         } else if store.openDLatestRelease != nil {
-                            Text("已是最新").font(.system(size: 12)).foregroundStyle(.secondary)
+                            Text("已是最新").font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                         }
                         Spacer()
                     }
                     HStack(spacing: 12) {
-                        Text("位置").font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
+                        Text("位置").font(Theme.Typography.body()).foregroundStyle(.secondary).frame(width: 40, alignment: .leading)
                         Text(installed.path)
-                            .font(.system(size: 12.5, design: .monospaced))
+                            .font(Theme.Typography.mono(12))
                             .foregroundStyle(Theme.ink)
                             .textSelection(.enabled)
                         if openDState != .waitingLogin {
                             Button("打开 OpenD") { store.launchOpenDApp() }
-                                .buttonStyle(.borderless)
-                                .font(.system(size: 12.5, weight: .medium))
+                                .buttonStyle(HoverTextButtonStyle())
+                                .font(Theme.Typography.secondary(.medium))
                                 .foregroundStyle(Theme.accent)
                         }
                         Button("更改位置…") { pickExistingOpenDApp() }
-                            .buttonStyle(.borderless)
-                            .font(.system(size: 12))
+                            .buttonStyle(HoverTextButtonStyle())
+                            .font(Theme.Typography.secondary())
                             .foregroundStyle(.secondary)
                         Spacer()
                     }
@@ -236,7 +238,7 @@ struct PluginsPage: View {
                         Divider().padding(.top, 2)
                         HStack(spacing: 12) {
                             Text("安装已完成，请打开官方 OpenD 登录富途账号并开启 \(String(store.configuration.port)) 端口。")
-                                .font(.system(size: 12.5))
+                                .font(Theme.Typography.secondary())
                                 .foregroundStyle(.secondary)
                             Spacer(minLength: 12)
                             Button("打开 Futu OpenD") { store.launchOpenDApp() }
@@ -247,7 +249,7 @@ struct PluginsPage: View {
                         .padding(.top, 4)
                     }
                     if let err = store.openDInstallError {
-                        Text(err).font(.system(size: 12)).foregroundStyle(Theme.error).textSelection(.enabled)
+                        Text(err).font(Theme.Typography.secondary()).foregroundStyle(Theme.error).textSelection(.enabled)
                     }
                     if !store.openDInstallLogs.isEmpty {
                         installLogDisclosure
@@ -262,16 +264,16 @@ struct PluginsPage: View {
             HStack {
                 let p = store.openDInstallProgress
                 Text("第 \(p?.step ?? 1)/\(p?.totalSteps ?? 4) 步 · \(p?.title ?? "准备安装…")")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(Theme.Typography.body(.medium))
                 Spacer()
                 Button("取消") { store.cancelOpenDInstall() }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 12))
+                    .buttonStyle(HoverTextButtonStyle())
+                    .font(Theme.Typography.secondary())
                     .foregroundStyle(Theme.accent)
             }
             HStack {
                 Text(store.openDInstallProgress?.detail ?? "")
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(Theme.Typography.mono(11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -280,7 +282,7 @@ struct PluginsPage: View {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         let secs = max(0, Int(context.date.timeIntervalSince(started)))
                         Text(String(format: "已用 %d:%02d", secs / 60, secs % 60))
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(Theme.Typography.mono(11))
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -304,9 +306,9 @@ struct PluginsPage: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: installLogExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(Theme.Typography.disclosureChevron)
                     Text("安装日志（\(store.openDInstallLogs.count) 行）")
-                        .font(.system(size: 12))
+                        .font(Theme.Typography.secondary())
                 }
                 .foregroundStyle(.secondary)
             }
@@ -314,7 +316,7 @@ struct PluginsPage: View {
             if installLogExpanded {
                 ScrollView {
                     Text(store.openDInstallLogs.joined(separator: "\n"))
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(Theme.Typography.mono(11))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
@@ -346,7 +348,7 @@ struct PluginsPage: View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(label)
-                .font(.system(size: 12, weight: .medium))
+                .font(Theme.Typography.secondary(.medium))
                 .foregroundStyle(color == Theme.error || color == Theme.warning ? color : .secondary)
         }
     }
@@ -354,64 +356,62 @@ struct PluginsPage: View {
     private var openDPortSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("本机 OpenD 端口").font(.system(size: 14.5, weight: .semibold))
+                Text("本机 OpenD 端口").font(Theme.Typography.title())
                 Spacer()
                 if store.checking {
                     ProgressView().controlSize(.small)
                     Text("检查中…")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(Theme.Typography.secondary(.medium))
                         .foregroundStyle(.secondary)
                     Button("取消") { store.cancelCheck() }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 12))
+                        .buttonStyle(HoverTextButtonStyle())
+                        .font(Theme.Typography.secondary())
                         .foregroundStyle(Theme.accent)
                 } else {
-                    Text(portSectionStatusText)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(portSectionStatusColor)
-                    let canCheck = store.futuPluginEnabled && !store.isEditingPort && !store.refreshing && store.validPort && !store.preview && !store.installingOpenD
+                    statusBadge(portSectionStatusText, color: portSectionStatusColor)
+                    let canCheck = store.canCheckOpenDConnection
                     Button { store.checkConnection() } label: {
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12))
+                            .font(Theme.Typography.secondary())
                             .foregroundStyle(canCheck ? .secondary : .tertiary)
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(HoverTextButtonStyle(horizontalPadding: 4, verticalPadding: 4))
                     .disabled(!canCheck)
                     .help("刷新连接状态")
                     .accessibilityLabel("刷新 OpenD 连接状态")
                 }
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 let portEditable = store.isEditingPort && store.futuPluginEnabled && !store.checking && !store.refreshing
-                TahoeInputContainer(
-                    highlighted: portEditable && store.validPort,
-                    disabled: !portEditable,
-                    borderColor: portEditable && !store.validPort ? Theme.warning : nil,
-                    height: 34
-                ) {
-                    Text("127.0.0.1 :")
-                        .font(.system(size: 12.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
-                    RoundedInput(
-                        placeholder: "11111",
-                        text: $store.portText,
-                        label: "OpenD 端口",
-                        enabled: portEditable,
-                        alignment: .left,
-                        borderless: true,
-                        focusTrigger: portFocusTrigger,
-                        onSubmit: {
-                            if store.validPort { store.commitPortEditing() }
-                        },
-                        onCancel: {
-                            store.cancelPortEditing()
-                        }
-                    )
-                    .frame(height: 20)
-                }
-                .frame(width: 224)
                 if store.isEditingPort {
+                    TahoeInputContainer(
+                        highlighted: portEditable && store.validPort,
+                        disabled: !portEditable,
+                        borderColor: portEditable && !store.validPort ? Theme.warning : nil,
+                        height: 32
+                    ) {
+                        Text("127.0.0.1 :")
+                            .font(Theme.Typography.mono(12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                        RoundedInput(
+                            placeholder: "11111",
+                            text: $store.portText,
+                            label: "OpenD 端口",
+                            enabled: portEditable,
+                            alignment: .left,
+                            borderless: true,
+                            focusTrigger: portFocusTrigger,
+                            onSubmit: {
+                                if store.validPort { store.commitPortEditing() }
+                            },
+                            onCancel: {
+                                store.cancelPortEditing()
+                            }
+                        )
+                        .frame(height: 20)
+                    }
+                    .frame(width: 224)
                     Button("保存") { store.commitPortEditing() }
                         .buttonStyle(.borderedProminent)
                         .tint(Theme.accentProminent)
@@ -421,6 +421,11 @@ struct PluginsPage: View {
                         .buttonStyle(.bordered)
                         .controlSize(.regular)
                 } else {
+                    Text("127.0.0.1 : \(store.portText)")
+                        .font(Theme.Typography.mono(13))
+                        .monospacedDigit()
+                        .foregroundStyle(store.futuPluginEnabled ? Theme.ink : .secondary)
+                        .textSelection(.enabled)
                     Button("编辑") {
                         store.beginPortEditing()
                         if store.isEditingPort { portFocusTrigger += 1 }
@@ -430,12 +435,12 @@ struct PluginsPage: View {
                     .disabled(!store.futuPluginEnabled || store.checking || store.refreshing)
                 }
                 if store.isEditingPort && !store.validPort {
-                    Text("端口必须为 1–65535。").font(.system(size: 12)).foregroundStyle(Theme.warning)
+                    Text("端口必须为 1–65535。").font(Theme.Typography.secondary()).foregroundStyle(Theme.warning)
                 }
                 Spacer()
             }
             if let fault = store.connectionFault {
-                Text(fault).font(.system(size: 12)).foregroundStyle(Theme.error).textSelection(.enabled)
+                Text(fault).font(Theme.Typography.secondary()).foregroundStyle(Theme.error).textSelection(.enabled)
             }
         }
     }
@@ -465,9 +470,9 @@ struct PluginsPage: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("资金与持仓覆盖校验").font(.system(size: 14.5, weight: .semibold))
+                    Text("资金与持仓覆盖校验").font(Theme.Typography.title())
                     Text("只读查询实盘资金与持仓，筛除无法覆盖 1 手 CSP / CC 的合约，不请求交易密码或下单。")
-                        .font(.system(size: 12))
+                        .font(Theme.Typography.secondary())
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -489,14 +494,14 @@ struct PluginsPage: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 12) {
                         Text("实盘账户")
-                            .font(.system(size: 13))
+                            .font(Theme.Typography.body())
                             .foregroundStyle(.secondary)
                         if store.checkingCoverageAccounts {
                             ProgressView().controlSize(.small)
-                            Text("正在读取实盘账户…").font(.system(size: 12.5)).foregroundStyle(.secondary)
+                            Text("正在读取实盘账户…").font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                         } else if store.coverageAccounts.count == 1, let only = store.coverageAccounts.first {
                             Text(only.maskedLabel)
-                                .font(.system(size: 13, weight: .medium))
+                                .font(Theme.Typography.body(.medium))
                                 .monospacedDigit()
                                 .foregroundStyle(Theme.ink)
                         } else if store.coverageAccounts.count > 1 {
@@ -516,7 +521,7 @@ struct PluginsPage: View {
                             .frame(maxWidth: 380)
                         } else {
                             Text("请先启动并登录 OpenD")
-                                .font(.system(size: 12.5))
+                                .font(Theme.Typography.secondary())
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -528,7 +533,7 @@ struct PluginsPage: View {
 
                     if let err = store.coverageAccountError {
                         Text(err)
-                            .font(.system(size: 12))
+                            .font(Theme.Typography.secondary())
                             .foregroundStyle(Theme.error)
                             .textSelection(.enabled)
                     }
@@ -573,22 +578,22 @@ struct AIPage: View {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
                                 Text(agent.rawValue)
-                                    .font(.system(size: 15.5, weight: .semibold))
+                                    .font(Theme.Typography.cardHeroTitle)
                                     .foregroundStyle(Theme.ink)
                                 HStack(spacing: 5) {
                                     Circle()
                                         .fill(installed ? Theme.success : Color.secondary.opacity(0.5))
                                         .frame(width: 6, height: 6)
                                     Text(status?.installation ?? "正在检查技能…")
-                                        .font(.system(size: 12, weight: .medium))
+                                        .font(Theme.Typography.secondary(.medium))
                                         .foregroundStyle(installed ? Theme.success : .secondary)
                                 }
                             }
                             Text("安装 Lynx 技能后，在 \(agent.rawValue) 中用自然语言操作本地 App。")
-                                .font(.system(size: 12.5))
+                                .font(Theme.Typography.secondary())
                                 .foregroundStyle(.secondary)
                             Text(status?.client ?? "正在检查客户端…")
-                                .font(.system(size: 11.5))
+                                .font(Theme.Typography.micro())
                                 .foregroundStyle(.tertiary)
                         }
                         Spacer(minLength: 16)
@@ -598,8 +603,8 @@ struct AIPage: View {
                                     do { try agent.uninstall(); store.integrationMessage = "已卸载 Lynx 技能" }
                                     catch { store.integrationMessage = error.localizedDescription }; reloadStatuses()
                                 }
-                                .buttonStyle(.borderless)
-                                .font(.system(size: 12.5))
+                                .buttonStyle(HoverTextButtonStyle())
+                                .font(Theme.Typography.secondary())
                                 .foregroundStyle(Theme.error)
                                 .disabled(store.preview || status == nil)
                             }
@@ -629,8 +634,8 @@ struct AIPage: View {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 24), GridItem(.flexible(), spacing: 24), GridItem(.flexible(), spacing: 24)], alignment: .leading, spacing: 18) {
                     ForEach(capabilities, id: \.0) { name, detail in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
-                            Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Text(name).font(Theme.Typography.body(.semibold)).foregroundStyle(Theme.ink)
+                            Text(detail).font(Theme.Typography.secondary()).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -643,15 +648,15 @@ struct AIPage: View {
             pageSectionTitle("开始使用")
             Card {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("安装后可在 Agent 中这样提问：").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("安装后可在 Agent 中这样提问：").font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                     examplePromptRow("“看看美股 CSP 的前三推荐，解释它们为什么排在前面。”")
                     Divider()
                     examplePromptRow("“把刷新间隔改成 30 分钟。”")
                     Divider()
                     Text("Agent 通过本机入口操作正在运行的 App。默认不读取真实账户、持仓或交易，不修改费用；开启「资金与持仓覆盖校验」后仅进行只读查询。系统通知权限仍由你在 macOS 中批准。")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                     if let message = store.integrationMessage {
-                        Text(message).font(.system(size: 12.5)).foregroundStyle(Theme.ink).textSelection(.enabled)
+                        Text(message).font(Theme.Typography.secondary()).foregroundStyle(Theme.ink).textSelection(.enabled)
                     }
                 }.padding(Theme.inset).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -659,11 +664,26 @@ struct AIPage: View {
     }
 
     private func examplePromptRow(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 13))
-            .foregroundStyle(Theme.ink)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        let plainPrompt = text.trimmingCharacters(in: CharacterSet(charactersIn: "“”\""))
+        return HStack(spacing: 12) {
+            Text(text)
+                .font(Theme.Typography.body())
+                .foregroundStyle(Theme.ink)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(plainPrompt, forType: .string)
+                store.showToast("已复制提问示例")
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(Theme.Typography.secondary())
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(HoverTextButtonStyle(horizontalPadding: 6, verticalPadding: 4))
+            .help("复制提问示例")
+            .accessibilityLabel("复制提问示例：\(plainPrompt)")
+        }
     }
     private func reloadStatuses() {
         statuses = Dictionary(uniqueKeysWithValues: AgentSkill.allCases.map { ($0, $0.status()) })
@@ -678,8 +698,8 @@ struct SettingsPage: View {
             Card {
                 HStack(alignment: .center, spacing: 20) {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("显示模式").font(.system(size: 14, weight: .medium))
-                        Text("选择浅色、深色或跟随 macOS 系统外观。").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text("显示模式").font(Theme.Typography.title(.medium))
+                        Text("选择浅色、深色或跟随 macOS 系统外观。").font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 20)
                     HStack(spacing: 14) {
@@ -704,7 +724,7 @@ struct SettingsPage: View {
                 settingRow("刷新间隔", detail: "两个市场共用间隔，分别判断开休市。") {
                     Picker("刷新间隔", selection: store.preference(\.refreshMinutes)) {
                         Text("关闭").tag(0); Text("10 分钟").tag(10); Text("30 分钟").tag(30); Text("1 小时").tag(60)
-                    }.frame(width: 130).labelsHidden().controlSize(.large)
+                    }.frame(width: 130).labelsHidden().controlSize(.regular)
                 }
                 footer("休市自动跳过；睡眠期间不刷新，唤醒后到期仅补一次。")
             }
@@ -736,7 +756,9 @@ struct SettingsPage: View {
                 }
                 Divider()
                 settingRow("关闭窗口后留在菜单栏", detail: "继续按设置刷新；退出 Lynx 不停止 OpenD。") {
-                    Image(systemName: "checkmark").foregroundStyle(.secondary)
+                    Text("已开启")
+                        .font(Theme.Typography.secondary(.medium))
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -748,7 +770,7 @@ struct SettingsPage: View {
                     Text("配置与最近结果只保存在本机，不做云同步。行情来自已启用的券商插件；CNY 费用门槛使用腾讯公开汇率。")
                     Text("当前费用模型依据 Futu HK 的港美期权费率估算；其他 moomoo 地区尚未核验。费用随 App 更新，不提供手工修改。")
                     if let message = store.integrationMessage { Text(message).foregroundStyle(Theme.warning) }
-                }.font(.callout).padding(Theme.inset)
+                }.font(Theme.Typography.secondary()).padding(Theme.inset)
             }
         }
 
@@ -763,7 +785,7 @@ struct SettingsPage: View {
                     HStack(spacing: 10) {
                         if store.preferences.isAutoUpdateCustomized {
                             Text("已自定义")
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(Theme.Typography.micro(.medium))
                                 .foregroundStyle(.secondary)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
@@ -775,7 +797,7 @@ struct SettingsPage: View {
                                 store.showToast("已恢复默认更新设置")
                             } label: {
                                 Image(systemName: "arrow.counterclockwise")
-                                    .font(.system(size: 12.5, weight: .medium))
+                                    .font(Theme.Typography.secondary(.medium))
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.borderless)
@@ -812,14 +834,14 @@ struct SettingsPage: View {
                         }
                         .frame(width: 210)
                         .labelsHidden()
-                        .controlSize(.large)
+                        .controlSize(.regular)
                     }
                 }
                 if case let .failed(message) = store.updateState {
                     VStack(spacing: 0) {
                         Divider()
                         Text(message)
-                            .font(.system(size: 12))
+                            .font(Theme.Typography.secondary())
                             .foregroundStyle(Theme.error)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -875,7 +897,7 @@ struct SettingsPage: View {
     private func footer(_ text: String) -> some View {
         VStack(spacing: 0) {
             Divider()
-            Text(text).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(text).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.inset).padding(.vertical, 14)
                 .background {
                     Rectangle().fill(Theme.subtle)
@@ -886,8 +908,8 @@ struct SettingsPage: View {
     private func settingRow<Control: View>(_ title: String, detail: String, @ViewBuilder control: () -> Control) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.system(size: 14, weight: .medium))
-                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(title).font(Theme.Typography.title(.medium))
+                Text(detail).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
             }
             Spacer(minLength: 24); control()
         }.padding(.horizontal, Theme.inset).padding(.vertical, 18)
@@ -915,7 +937,7 @@ private struct AppearanceOptionTile: View {
                             .strokeBorder(selected ? Theme.accent : .clear, lineWidth: 2)
                     )
                 Text(mode.title)
-                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .font(Theme.Typography.secondary(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Theme.selectionInk : .secondary)
             }
             .contentShape(Rectangle())
