@@ -38,7 +38,7 @@ extension AppStore {
             guard ["true", "false"].contains(text) else { throw AnalysisError.message("布尔参数需为 true / false") }; return text == "true"
         }
         switch request.command {
-        case "list": return ["commands": known, "format": "command + arguments (string values)", "scope": "本地行情分析；不读取账户、持仓或交易；名称解析是 watch.add 的内部步骤"]
+        case "list": return ["commands": known, "format": "command + arguments (string values)", "scope": "本地行情分析；默认不读取账户或持仓，开启 checkAccountCoverage 后仅进行只读资金与持仓覆盖校验；不支持交易或修改费用；名称解析是 watch.add 的内部步骤"]
         case "status":
             var futuInfo: [String: Any] = [
                 "enabled": futuPluginEnabled,
@@ -107,7 +107,9 @@ extension AppStore {
             return ["running": refreshing, "sharedExistingTask": already, "message": refreshing ? "查看 status 跟踪结果；启动不等于成功" : progress] as [String: Any]
         case "watch.add":
             guard canSave else { throw AnalysisError.message(storageError ?? "配置文件已损坏，暂不修改") }
-            let stock = try await resolveAndAdd(try required("symbol"), market: try targetMarket()); return try object(stock)
+            let stock = try await resolveAndAdd(try required("symbol"), market: try targetMarket())
+            let effective = configuration.stocks.first(where: { $0.id == stock.id }) ?? stock
+            return try object(effective)
         case "watch.remove":
             guard canSave else { throw AnalysisError.message(storageError ?? "配置文件已损坏，暂不修改") }
             let stock = try WatchStock(market: try targetMarket(), code: try required("symbol"))
@@ -196,11 +198,17 @@ enum AgentSkill: String, CaseIterable {
         (try? String(contentsOf: folder.appendingPathComponent("SKILL.md"), encoding: .utf8))?.contains("<!-- managed-by-lynx-v1 -->") == true
     }
     var installationStatus: String {
-        if installed {
-            let content = (try? String(contentsOf: folder.appendingPathComponent("SKILL.md"), encoding: .utf8)) ?? ""
-            return content.contains(Bundle.main.executableURL?.path ?? "\0") ? "Lynx 技能已安装 · v1" : "技能已安装 · App 位置变化，请更新"
+        installationStatus(targetFolder: folder, executablePath: Bundle.main.executableURL?.path)
+    }
+    func installationStatus(targetFolder: URL, executablePath: String?) -> String {
+        let skillFile = targetFolder.appendingPathComponent("SKILL.md")
+        let content = (try? String(contentsOf: skillFile, encoding: .utf8)) ?? ""
+        if content.contains("<!-- managed-by-lynx-v1 -->") {
+            guard let execPath = executablePath else { return "技能已安装 · App 位置变化，请更新" }
+            let quoted = "'" + execPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            return (content.contains(quoted) || content.contains(execPath)) ? "Lynx 技能已安装 · v1" : "技能已安装 · App 位置变化，请更新"
         }
-        return FileManager.default.fileExists(atPath: folder.path) ? "同名目录已占用，未覆盖" : "尚未安装 Lynx 技能"
+        return FileManager.default.fileExists(atPath: targetFolder.path) ? "同名目录已占用，未覆盖" : "尚未安装 Lynx 技能"
     }
     var clientStatus: String {
         let name = self == .codex ? "codex" : "claude"
@@ -232,7 +240,7 @@ enum AgentSkill: String, CaseIterable {
         Read: status, recommendations, explain (market; optional strategy/symbol), logs (optional limit 1-200, market, level info/warn/error, event prefix). Results include timestamps, stale/complete and simulation flags; never describe incomplete or historical data as current recommendations.
         Writes require explicit user intent: watch.add/watch.remove (market,symbol); strategy.set (market,symbol,strategy plus enabled,minStrike,maxStrike,minDTE,maxDTE,maxAbsoluteDelta,minAnnualYield,minNetPremiumCNY,maxSpread,minIVRV,minIVMinusRV); strategy.reset preserves enabled, CSP maxStrike, and CC minStrike. watch.add resolves names internally; ambiguity returns choices. settings.set accepts port,refreshMinutes (0/10/30/60),recommendationNotifications,connectionNotifications,launchAtLogin,appearance (light/dark/system),futuPluginEnabled,checkAccountCoverage,autoInstallUpdatesOnIdle,autoUpdateWindow (anytime/00-02..22-24). Boolean strings are true/false. Do not batch unrelated user changes.
         refresh shares the App task; running is not success. Check status afterward. Every write returns effective configuration; verify it. If a write times out, its result is unknown: inspect status before deciding whether to retry. Notification/startup permission remains a macOS prompt, never bypass it.
-        No accounts, cash, holdings, ledger, orders, fees editing, temporary option queries or OpenD process management. App must be running. Do not install Python or other runtimes. Restart the Agent session after skill installation/update if it is not discovered.
+        Default mode does not read real accounts or positions; when checkAccountCoverage is explicitly enabled, Lynx performs read-only cash/position coverage checks only (no trading password, unlock, orders, ledger, fees editing, temporary option queries, or OpenD process management). App must be running. Do not install Python or other runtimes. Restart the Agent session after skill installation/update if it is not discovered.
         """
         try text.write(to: path, atomically: true, encoding: .utf8)
     }

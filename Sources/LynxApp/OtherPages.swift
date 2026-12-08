@@ -227,6 +227,12 @@ struct PluginsPage: View {
                             .disabled(store.preview || !store.futuPluginEnabled)
                         } else if store.openDLatestRelease != nil {
                             Text("已是最新").font(Theme.Typography.secondary()).foregroundStyle(.secondary)
+                        } else if let releaseErr = store.openDReleaseError {
+                            Text(releaseErr)
+                                .font(Theme.Typography.micro())
+                                .foregroundStyle(Theme.warning)
+                                .lineLimit(1)
+                                .help(releaseErr)
                         }
                         Spacer()
                     }
@@ -774,6 +780,7 @@ struct SettingsPage: View {
                 Divider()
                 settingRow("新手引导", detail: "重新查看配置与默认标的；保留已有参数。") {
                     Button("重新打开") { store.reopenOnboarding() }
+                        .disabled(!store.canSave)
                 }
                 Divider()
                 settingRow("关闭窗口后留在菜单栏", detail: "继续按设置刷新；退出 Lynx 不停止 OpenD。") {
@@ -815,7 +822,7 @@ struct SettingsPage: View {
                                 withAnimation(.easeInOut(duration: 0.16)) {
                                     store.resetAutoUpdatePreferences()
                                 }
-                                store.showToast("已恢复默认更新设置")
+                                if store.canSave { store.showToast("已恢复默认更新设置") }
                             } label: {
                                 Image(systemName: "arrow.counterclockwise")
                                     .font(Theme.Typography.secondary(.medium))
@@ -831,7 +838,9 @@ struct SettingsPage: View {
                                 withAnimation(.easeInOut(duration: 0.16)) {
                                     store.preference(\.autoInstallUpdatesOnIdle).wrappedValue = enabled
                                 }
-                                store.showToast(enabled ? "已开启空闲时自动安装更新" : "已关闭空闲时自动安装更新")
+                                if store.canSave {
+                                    store.showToast(enabled ? "已开启空闲时自动安装更新" : "已关闭空闲时自动安装更新")
+                                }
                             }
                         ))
                         .labelsHidden()
@@ -846,7 +855,7 @@ struct SettingsPage: View {
                             get: { store.preferences.autoUpdateWindow },
                             set: { window in
                                 store.preference(\.autoUpdateWindow).wrappedValue = window
-                                store.showToast("已更新自动更新时段")
+                                if store.canSave { store.showToast("已更新自动更新时段") }
                             }
                         )) {
                             ForEach(AutoUpdateWindow.allCases) { window in

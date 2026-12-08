@@ -362,7 +362,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             while !Task.isCancelled {
                 self?.objectWillChange.send()
                 self?.applyScheduledMarketSwitchIfNeeded()
-                self?.refresh(manual: false)
+                if self?.showingOnboarding != true {
+                    self?.refresh(manual: false)
+                }
                 self?.probeConnectionInBackground(minInterval: firstTick ? 0 : Self.heartbeatInterval)
                 if !firstTick {
                     self?.checkForAppUpdatesInBackgroundIfDue()
@@ -653,20 +655,22 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 guard let self, self.coverageAccountsCheckID == checkID else { return }
                 self.coverageAccounts = accounts
                 self.coverageAccountError = nil
+                let wasFaulted = self.connectionFault != nil
                 self.lastHandshake = Date()
                 self.lastHeartbeatAt = Date()
                 self.connectionFault = nil
                 self.resetConnectionFaultNotification()
-                if Self.isUncheckedConnectionMessage(self.connectionMessage) {
-                    self.connectionMessage = "OpenD 已连接"
+                if wasFaulted || Self.isUncheckedConnectionMessage(self.connectionMessage) {
+                    self.connectionMessage = self.connectedOpenDMessage(serverVersion: self.lastHandshakeServerVersion)
                 }
                 let currentValid = self.coverageAccountID.map { id in accounts.contains(where: { $0.id == id }) } ?? false
                 if !currentValid {
                     let cancelInFlight = !self.awaitingCoverageAccountsForRefresh
+                    let allFundsKnown = accounts.allSatisfy { $0.hasAssets != nil }
                     let funded = accounts.filter { $0.hasAssets == true }
                     if accounts.count == 1, let only = accounts.first {
                         self.setCoverageAccountID(only.id, cancelInFlightRefresh: cancelInFlight)
-                    } else if funded.count == 1, let onlyFunded = funded.first {
+                    } else if allFundsKnown, funded.count == 1, let onlyFunded = funded.first {
                         self.setCoverageAccountID(onlyFunded.id, cancelInFlightRefresh: cancelInFlight)
                     } else if self.coverageAccountID != nil {
                         self.setCoverageAccountID(nil, cancelInFlightRefresh: cancelInFlight)
@@ -800,17 +804,17 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     func addConfiguredStock(query: String, market: Market, csp: StrategySettings, cc: StrategySettings) async throws -> WatchStock {
         guard canSave else { throw AnalysisError.message(storageError ?? "配置文件已损坏，暂不修改") }
-        var preparedCSP = csp
-        var preparedCC = cc
+        var preparedCSP = csp.enabled ? csp : StrategySettings()
+        var preparedCC = cc.enabled ? cc : StrategySettings()
         if preparedCSP.minDTE.isEmpty { preparedCSP.minDTE = String(market.defaultMinDTE) }
         if preparedCSP.maxDTE.isEmpty { preparedCSP.maxDTE = String(market.defaultMaxDTE) }
         if preparedCC.minDTE.isEmpty { preparedCC.minDTE = String(market.defaultMinDTE) }
         if preparedCC.maxDTE.isEmpty { preparedCC.maxDTE = String(market.defaultMaxDTE) }
-        if let err = preparedCSP.validationMessage(for: .csp) { throw AnalysisError.message("CSP：\(err)") }
+        if preparedCSP.enabled, let err = preparedCSP.validationMessage(for: .csp) { throw AnalysisError.message("CSP：\(err)") }
         if preparedCC.enabled && preparedCC.minStrike.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw AnalysisError.message("CC：请填写最低行权价")
         }
-        if let err = preparedCC.validationMessage(for: .cc) { throw AnalysisError.message("CC：\(err)") }
+        if preparedCC.enabled, let err = preparedCC.validationMessage(for: .cc) { throw AnalysisError.message("CC：\(err)") }
 
         var stock: WatchStock
         if preview {
@@ -1106,8 +1110,8 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         let market = response.notification.request.content.userInfo["market"] as? String
         let page = response.notification.request.content.userInfo["page"] as? String
         await MainActor.run {
-            self.market = market.flatMap(Market.init(rawValue:)) ?? .us
             self.page = page.flatMap(Page.init(rawValue:)) ?? .options
+            self.market = market.flatMap(Market.init(rawValue:)) ?? .us
             self.openMainWindow?()
             NSApp.activate(ignoringOtherApps: true)
             NSApp.windows.first(where: { $0.title == "Lynx" })?.makeKeyAndOrderFront(nil)

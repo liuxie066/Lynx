@@ -30,7 +30,7 @@ public struct StrategySettings: Codable, Equatable, Sendable {
     public init() {}
 
     public var overrideCount: Int {
-        (!maxAbsoluteDelta.isEmpty ? 1 : 0) + (overrides?.count ?? 0)
+        (!maxAbsoluteDelta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 1 : 0) + (overrides?.count ?? 0)
     }
 
     public mutating func clearOverrides() {
@@ -40,21 +40,26 @@ public struct StrategySettings: Codable, Equatable, Sendable {
     }
 
     public func validationMessage(for strategy: Strategy) -> String? {
-        for (name, text) in [("最低行权价", minStrike), ("最高行权价", maxStrike)] where !text.isEmpty {
+        let minS = minStrike.trimmingCharacters(in: .whitespacesAndNewlines)
+        let maxS = maxStrike.trimmingCharacters(in: .whitespacesAndNewlines)
+        let minD = minDTE.trimmingCharacters(in: .whitespacesAndNewlines)
+        let maxD = maxDTE.trimmingCharacters(in: .whitespacesAndNewlines)
+        let maxDeltaText = maxAbsoluteDelta.trimmingCharacters(in: .whitespacesAndNewlines)
+        for (name, text) in [("最低行权价", minS), ("最高行权价", maxS)] where !text.isEmpty {
             guard let value = Double(text), value.isFinite, value > 0 else { return "\(name)必须大于 0" }
         }
-        for (name, text) in [("最短 DTE", minDTE), ("最长 DTE", maxDTE)] where !text.isEmpty {
+        for (name, text) in [("最短 DTE", minD), ("最长 DTE", maxD)] where !text.isEmpty {
             guard let value = Int(text), (1...365).contains(value) else { return "\(name)必须为 1–365 的整数" }
         }
-        if let low = Double(minStrike), let high = Double(maxStrike), low > high { return "最低行权价不能高于最高行权价" }
-        if let low = Int(minDTE), let high = Int(maxDTE), low > high { return "最短 DTE 不能大于最长 DTE" }
-        if !maxAbsoluteDelta.isEmpty {
-            guard let value = Double(maxAbsoluteDelta), value.isFinite, (0...1).contains(value) else { return "绝对 Delta 必须在 0 到 1 之间" }
+        if let low = Double(minS), let high = Double(maxS), low > high { return "最低行权价不能高于最高行权价" }
+        if let low = Int(minD), let high = Int(maxD), low > high { return "最短 DTE 不能大于最长 DTE" }
+        if !maxDeltaText.isEmpty {
+            guard let value = Double(maxDeltaText), value.isFinite, (0...1).contains(value) else { return "绝对 Delta 必须在 0 到 1 之间" }
         }
         if let error = advanced?.validationMessage { return error }
         if let error = overrides?.validationMessage { return error }
-        if enabled && strategy == .csp && maxStrike.isEmpty { return "待设置：填写最高行权价作为接货上限" }
-        if enabled && strategy == .cc && minStrike.isEmpty { return "待设置：填写最低行权价作为卖出下限" }
+        if enabled && strategy == .csp && maxS.isEmpty { return "待设置：填写最高行权价作为接货上限" }
+        if enabled && strategy == .cc && minS.isEmpty { return "待设置：填写最低行权价作为卖出下限" }
         return nil
     }
 }

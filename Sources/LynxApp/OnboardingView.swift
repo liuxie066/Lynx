@@ -149,8 +149,10 @@ struct OnboardingView: View {
                 ForEach(Market.allCases) { market in
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 12) {
+                            let allWatched = remainingPresetIDs(for: market).isEmpty
                             Toggle("\(market.title) · 全选", isOn: groupSelection(market))
                                 .font(Theme.Typography.title())
+                                .disabled(allWatched)
                             Spacer(minLength: 12)
                             HStack(spacing: StockTableLayout.strikeSpacing) {
                                 Text("CSP · 最高行权价")
@@ -235,9 +237,16 @@ struct OnboardingView: View {
         }
     }
 
+    private func remainingPresetIDs(for market: Market) -> Set<String> {
+        Set(DefaultWatchlist.presets.filter { preset in
+            preset.market == market && !store.configuration.stocks.contains(where: { $0.id == preset.id })
+        }.map(\.id))
+    }
+
     private func groupSelection(_ market: Market) -> Binding<Bool> {
-        let ids = Set(DefaultWatchlist.presets.filter { preset in preset.market == market && !store.configuration.stocks.contains(where: { $0.id == preset.id }) }.map(\.id))
-        return Binding(get: { !ids.isEmpty && ids.isSubset(of: selectedIDs) }, set: { checked in
+        let ids = remainingPresetIDs(for: market)
+        return Binding(get: { ids.isEmpty || ids.isSubset(of: selectedIDs) }, set: { checked in
+            guard !ids.isEmpty else { return }
             if checked { selectedIDs.formUnion(ids) } else { selectedIDs.subtract(ids) }
         })
     }

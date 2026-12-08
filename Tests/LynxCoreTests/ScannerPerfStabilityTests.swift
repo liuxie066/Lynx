@@ -545,4 +545,49 @@ func fatalFrameStopsScanAndFillsAllRemainingEnabledStocks(stage: String) async t
     try await serving.value
 }
 
+@Test func earningsWindowValidatesDateFormatAndNormalizesTimestamps() throws {
+    let owner = QuoteSecurity(market: 11, code: "AAPL")
+    let decodeItems: (String) throws -> [EarningsReply.Item] = { json in
+        try JSONDecoder().decode(EarningsReply.self, from: Data(json.utf8)).itemList ?? []
+    }
+    // Timestamped date inside window blocks.
+    let inside = try decodeItems(#"{"itemList":[{"security":{"market":11,"code":"AAPL"},"earningsDate":"2026-12-15 16:00:00"}]}"#)
+    #expect(try BrokerSession.checkEarningsWindow(items: inside, owner: owner, market: .us, begin: "2026-12-12", expiry: "2026-12-18") == true)
+
+    // Valid date outside window does not block.
+    let outside = try decodeItems(#"{"itemList":[{"security":{"market":11,"code":"AAPL"},"earningsDate":"2026-12-25"}]}"#)
+    #expect(try BrokerSession.checkEarningsWindow(items: outside, owner: owner, market: .us, begin: "2026-12-12", expiry: "2026-12-18") == false)
+
+    // Empty/missing date fails closed (throws).
+    let missing = try decodeItems(#"{"itemList":[{"security":{"market":11,"code":"AAPL"},"earningsDate":""}]}"#)
+    #expect(throws: Error.self) {
+        _ = try BrokerSession.checkEarningsWindow(items: missing, owner: owner, market: .us, begin: "2026-12-12", expiry: "2026-12-18")
+    }
+
+    // Malformed date fails closed (throws).
+    let malformed = try decodeItems(#"{"itemList":[{"security":{"market":11,"code":"AAPL"},"earningsDate":"2026-13-45"}]}"#)
+    #expect(throws: Error.self) {
+        _ = try BrokerSession.checkEarningsWindow(items: malformed, owner: owner, market: .us, begin: "2026-12-12", expiry: "2026-12-18")
+    }
+}
+
+@Test func resolveQueriesETFsInAdditionToEquities() async throws {
+    let server = try RecoveryServer()
+    let serving = server.serve { server in
+        let client = try server.acceptClient()
+        defer { close(client) }
+        try recoveryHandshake(client)
+        // secType 3 (equities) returns no match
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 3202),
+                          s2c: #"{"staticInfoList":[{"basic":{"security":{"market":11,"code":"AAPL"},"name":"苹果","secType":3}}]}"#)
+        // secType 4 (ETFs) returns SPY
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 3202),
+                          s2c: #"{"staticInfoList":[{"basic":{"security":{"market":11,"code":"SPY"},"name":"标普500 ETF","secType":4}}]}"#)
+    }
+    let stock = try BrokerSession(port: server.port).resolve(market: .us, query: "标普500")
+    #expect(stock.code == "SPY")
+    #expect(stock.name == "标普500 ETF")
+    try await serving.value
+}
+
 }

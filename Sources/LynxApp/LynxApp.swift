@@ -786,6 +786,7 @@ struct RootView: View {
             let reopen = { openWindow(id: "main") }
             store.openMainWindow = reopen
             LynxDelegate.openMainWindow = reopen
+            LynxDelegate.onTerminate = { store.stop() }
             store.applyAppearance()
         }
         .onChange(of: store.preferences.appearance) { _, newValue in
@@ -801,7 +802,10 @@ struct RootView: View {
     private func navigationButton(_ page: Page) -> some View {
         let isSelected = store.page == page
         let isHovered = hoveredPage == page
-        return Button { store.page = page } label: {
+        return Button {
+            store.page = page
+            focusedPage = page
+        } label: {
             HStack(spacing: 8) {
                 SidebarPageIcon(
                     page: page,
@@ -1054,7 +1058,11 @@ struct TahoeInputContainer<Content: View>: View {
 
 @MainActor final class LynxDelegate: NSObject, NSApplicationDelegate {
     static var openMainWindow: (() -> Void)?
+    static var onTerminate: (() -> Void)?
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationWillTerminate(_ notification: Notification) {
+        Self.onTerminate?()
+    }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if let window = sender.windows.first(where: { $0.title == "Lynx" }) {
             window.makeKeyAndOrderFront(nil)
@@ -1182,8 +1190,10 @@ struct LynxMenu: View {
     }
 
     private func openMainOptions(market: Market) {
-        store.page = .options
-        store.market = market
+        if !store.showingOnboarding {
+            store.page = .options
+            store.market = market
+        }
         openWindow(id: "main")
         NSApp.activate(ignoringOtherApps: true)
     }
