@@ -323,17 +323,27 @@ extension OpenDClient {
             let prelim = Self.extractRealAccounts(from: reply)
             var assetsByAccID: [UInt64: Bool] = [:]
             for account in prelim {
-                guard let firstMarket = account.markets.first else { continue }
-                let header = TrdHeaderPayload(trdEnv: 1, accID: account.accID, trdMarket: firstMarket.trdMarketCode)
-                let currencyCode = firstMarket == .us ? 2 : 1
-                if let fundsReply: TrdGetFundsReply = try? session.request(
-                    .trdGetFunds,
-                    TrdGetFundsRequest(header: header, refreshCache: false, currency: currencyCode)
-                ), let funds = fundsReply.funds {
-                    let positiveTotal = (funds.totalAssets ?? 0) > 0
-                    let positiveCash = (funds.cash ?? 0) > 0
-                    let positiveCurrencyCash = funds.cashInfoList?.contains { ($0.cash ?? 0) > 0 } ?? false
-                    assetsByAccID[account.accID] = positiveTotal || positiveCash || positiveCurrencyCash
+                var sawFunds = false
+                var hasAnyAssets = false
+                for market in account.markets {
+                    let header = TrdHeaderPayload(trdEnv: 1, accID: account.accID, trdMarket: market.trdMarketCode)
+                    let currencyCode = market == .us ? 2 : 1
+                    if let fundsReply: TrdGetFundsReply = try? session.request(
+                        .trdGetFunds,
+                        TrdGetFundsRequest(header: header, refreshCache: false, currency: currencyCode)
+                    ), let funds = fundsReply.funds {
+                        sawFunds = true
+                        let positiveTotal = (funds.totalAssets ?? 0) > 0
+                        let positiveCash = (funds.cash ?? 0) > 0
+                        let positiveCurrencyCash = funds.cashInfoList?.contains { ($0.cash ?? 0) > 0 } ?? false
+                        if positiveTotal || positiveCash || positiveCurrencyCash {
+                            hasAnyAssets = true
+                            break
+                        }
+                    }
+                }
+                if sawFunds {
+                    assetsByAccID[account.accID] = hasAnyAssets
                 }
             }
             return Self.extractRealAccounts(from: reply, assetsByAccID: assetsByAccID)
@@ -434,13 +444,24 @@ public struct OpenDInstallation: Equatable, Sendable {
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: appPath, isDirectory: &isDir), isDir.boolValue else { return nil }
-        let plistURL = URL(fileURLWithPath: appPath).appendingPathComponent("Contents/Info.plist")
+        let appURL = URL(fileURLWithPath: appPath)
+        guard appURL.pathExtension.lowercased() == "app" else { return nil }
+        let plistURL = appURL.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: plistURL),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
             return nil
         }
         let version = (plist["CFBundleShortVersionString"] as? String) ?? (plist["CFBundleVersion"] as? String)
         let bundleID = plist["CFBundleIdentifier"] as? String
+        let lowerName = appURL.lastPathComponent.lowercased()
+        let lowerID = (bundleID ?? "").lowercased()
+        let lowerExec = ((plist["CFBundleExecutable"] as? String) ?? "").lowercased()
+        let looksLikeOpenD = lowerID.contains("futu")
+            || lowerID.contains("moomoo")
+            || lowerID.contains("opend")
+            || lowerName.contains("opend")
+            || lowerExec.contains("opend")
+        guard looksLikeOpenD else { return nil }
         return OpenDInstallation(path: appPath, version: version, bundleIdentifier: bundleID)
     }
 }
@@ -483,11 +504,27 @@ private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate,
     }
 }
 
+private final class OfficialHostRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let url = request.url, OpenDInstaller.isOfficialHostURL(url) else {
+            completionHandler(nil)
+            task.cancel()
+            return
+        }
+        completionHandler(request)
+    }
+}
+
 public enum OpenDInstaller {
-    public static func validateOfficialDownloadURL(_ url: URL) throws {
+    public static func isOfficialHostURL(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https",
-              let host = url.host?.lowercased(),
-              host == "futunn.com" || host.hasSuffix(".futunn.com") else {
+              let host = url.host?.lowercased() else { return false }
+        return host == "futunn.com" || host.hasSuffix(".futunn.com")
+    }
+
+    public static func validateOfficialDownloadURL(_ url: URL) throws {
+        guard isOfficialHostURL(url) else {
             throw AnalysisError.message("拒绝非富途官方下载地址：\(url.absoluteString)")
         }
         let lower = url.lastPathComponent.lowercased()
@@ -535,9 +572,14 @@ public enum OpenDInstaller {
         guard let version = parseVersion(from: resolved) else {
             throw AnalysisError.message("无法识别官方 OpenD 版本号：\(resolved.lastPathComponent)")
         }
+        let strictSession = URLSession(configuration: config, delegate: OfficialHostRedirectDelegate(), delegateQueue: nil)
+        defer { strictSession.finishTasksAndInvalidate() }
         var headReq = URLRequest(url: resolved)
         headReq.httpMethod = "HEAD"
-        let (_, headResp) = try await URLSession.shared.data(for: headReq)
+        let (_, headResp) = try await strictSession.data(for: headReq)
+        if let finalURL = headResp.url, !isOfficialHostURL(finalURL) {
+            throw AnalysisError.message("拒绝跳转到非富途官方域名：\(finalURL.absoluteString)")
+        }
         let bytes: Int64? = (headResp as? HTTPURLResponse).flatMap {
             let len = $0.expectedContentLength
             return len > 0 ? len : nil
@@ -551,7 +593,7 @@ public enum OpenDInstaller {
         onProgress: @escaping @Sendable (OpenDInstallProgress) -> Void,
         onLog: @escaping @Sendable (String) -> Void
     ) async throws -> OpenDInstallation {
-        func log(_ text: String) {
+        @Sendable func log(_ text: String) {
             let stamp = Date().formatted(date: .omitted, time: .standard)
             onLog("[\(stamp)] \(text)")
         }
@@ -572,7 +614,14 @@ public enum OpenDInstaller {
         onProgress(OpenDInstallProgress(step: 2, title: "从富途官方下载 OpenD 安装包", detail: "GET \(release.downloadURL.absoluteString)", fraction: 0.08))
         log("[2/4] 开始下载 \(release.downloadURL.lastPathComponent)")
 
-        let (bytesStream, response) = try await URLSession.shared.bytes(from: release.downloadURL)
+        let downloadConfig = URLSessionConfiguration.ephemeral
+        downloadConfig.timeoutIntervalForRequest = 30
+        let downloadSession = URLSession(configuration: downloadConfig, delegate: OfficialHostRedirectDelegate(), delegateQueue: nil)
+        defer { downloadSession.finishTasksAndInvalidate() }
+        let (bytesStream, response) = try await downloadSession.bytes(from: release.downloadURL)
+        if let finalURL = response.url, !isOfficialHostURL(finalURL) {
+            throw AnalysisError.message("拒绝跳转到非富途官方域名：\(finalURL.absoluteString)")
+        }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw AnalysisError.message("官方安装包下载失败（HTTP 非 200）")
         }
@@ -634,12 +683,12 @@ public enum OpenDInstaller {
         let lowerArchive = archiveURL.lastPathComponent.lowercased()
         if lowerArchive.hasSuffix(".tar.gz") {
             log("[3/4] 执行 /usr/bin/tar -xzf 解压归档…")
-            try runTool("/usr/bin/tar", ["-xzf", archiveURL.path, "-C", extractDir.path]) { line in
+            try await runToolCancellable("/usr/bin/tar", ["-xzf", archiveURL.path, "-C", extractDir.path]) { line in
                 log("[3/4] tar: \(line)")
             }
         } else if lowerArchive.hasSuffix(".zip") {
             log("[3/4] 执行 /usr/bin/ditto -xk 解压归档…")
-            try runTool("/usr/bin/ditto", ["-xk", archiveURL.path, extractDir.path]) { line in
+            try await runToolCancellable("/usr/bin/ditto", ["-xk", archiveURL.path, extractDir.path]) { line in
                 log("[3/4] ditto: \(line)")
             }
         }
@@ -651,7 +700,7 @@ public enum OpenDInstaller {
                 let mountDir = workDir.appendingPathComponent("mount", isDirectory: true)
                 try fm.createDirectory(at: mountDir, withIntermediateDirectories: true)
                 log("[3/4] 挂载磁盘镜像 \(dmgURL.lastPathComponent)…")
-                try runTool("/usr/bin/hdiutil", ["attach", dmgURL.path, "-nobrowse", "-readonly", "-mountpoint", mountDir.path]) { line in
+                try await runToolCancellable("/usr/bin/hdiutil", ["attach", dmgURL.path, "-nobrowse", "-readonly", "-mountpoint", mountDir.path]) { line in
                     log("[3/4] hdiutil: \(line)")
                 }
                 mountedPoint = mountDir
@@ -664,7 +713,7 @@ public enum OpenDInstaller {
         }
         log("[3/4] 已定位应用包：\(appBundle.lastPathComponent)")
         log("[3/4] 校验 Apple 代码签名（codesign --verify --deep --strict）…")
-        try runTool("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-v", appBundle.path]) { line in
+        try await runToolCancellable("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-v", appBundle.path]) { line in
             log("[3/4] codesign: \(line)")
         }
         log("[3/4] 官方代码签名校验通过 ✓")
@@ -727,19 +776,59 @@ public enum OpenDInstaller {
         return nil
     }
 
+    private final class OutputBox: @unchecked Sendable {
+        var data = Data()
+    }
+
+    private static func runToolCancellable(
+        _ executable: String,
+        _ arguments: [String],
+        onLog: (@Sendable (String) -> Void)?
+    ) async throws {
+        try Task.checkCancellation()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        try await withTaskCancellationHandler {
+            try await Task.detached {
+                try Self.runProcessDrainingPipes(process, executable: executable, onLog: onLog)
+            }.value
+        } onCancel: {
+            if process.isRunning { process.terminate() }
+        }
+        try Task.checkCancellation()
+    }
+
     private static func runTool(_ executable: String, _ arguments: [String], onLog: ((String) -> Void)?) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        try runProcessDrainingPipes(process, executable: executable, onLog: onLog)
+    }
+
+    private static func runProcessDrainingPipes(_ process: Process, executable: String, onLog: ((String) -> Void)?) throws {
         let outPipe = Pipe()
         let errPipe = Pipe()
         process.standardOutput = outPipe
         process.standardError = errPipe
         try process.run()
+        // Drain stdout and stderr concurrently to avoid 64KB pipe buffer deadlocks.
+        let outBox = OutputBox()
+        let errBox = OutputBox()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            outBox.data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .utility).async {
+            errBox.data = errPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
         process.waitUntilExit()
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-        let combined = [String(data: outData, encoding: .utf8), String(data: errData, encoding: .utf8)]
+        group.wait()
+        let combined = [String(data: outBox.data, encoding: .utf8), String(data: errBox.data, encoding: .utf8)]
             .compactMap { $0 }
             .joined(separator: "\n")
             .split(whereSeparator: \.isNewline)

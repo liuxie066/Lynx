@@ -237,11 +237,14 @@ import Testing
     store.idleSecondsProvider = { 599 }
     #expect(store.evaluateIdleAutoUpdate(now: at0300, timeZone: shanghai) == false)
 
-    // Gate 4: active task blocks auto-install.
+    // Gate 4: active task (including Add Stock sheet) blocks auto-install.
     store.idleSecondsProvider = { 600 }
     store.refreshing = true
     #expect(store.evaluateIdleAutoUpdate(now: at0300, timeZone: shanghai) == false)
     store.refreshing = false
+    store.isAddingStock = true
+    #expect(store.evaluateIdleAutoUpdate(now: at0300, timeZone: shanghai) == false)
+    store.isAddingStock = false
 
     // Gate 5: install failure preserves running app without terminating.
     shouldFailInstall = true

@@ -490,3 +490,98 @@ private final class ClosedCacheAppOpenD: @unchecked Sendable {
     #expect(store.record(.us).result?.stocks.first?.candidates.count == 1)
     #expect(store.record(.us).lastSuccess == healthyAt)
 }
+
+@Test @MainActor func batch2ContractFixesDuplicateStockCorruptLockAgentBridgeAndRefreshProgress() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lynx-b2-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    // 1. Duplicate stock in addConfiguredStock throws explicit error instead of silently succeeding.
+    let store = AppStore(preview: true, configurationURL: folder.appendingPathComponent("configuration.json"))
+    var csp = StrategySettings(); csp.enabled = true; csp.maxStrike = "200"
+    let cc = StrategySettings()
+    do {
+        _ = try await store.addConfiguredStock(query: "AAPL", market: .us, csp: csp, cc: cc)
+        Issue.record("Expected duplicate stock error for AAPL")
+    } catch {
+        #expect(error.localizedDescription.contains("已在关注列表中"))
+    }
+
+    // 2. Corrupt config blocks insertStock and AgentBridge writes without mutating in-memory state.
+    let corruptURL = folder.appendingPathComponent("corrupt.json")
+    try Data("{bad json".utf8).write(to: corruptURL)
+    let corruptStore = AppStore(preview: false, configurationURL: corruptURL)
+    #expect(!corruptStore.canSave)
+    let beforeCount = corruptStore.configuration.stocks.count
+    try corruptStore.insertStock(WatchStock(market: .us, code: "NVDA"))
+    #expect(corruptStore.configuration.stocks.count == beforeCount)
+    let badWrite = await corruptStore.agentHandle(try JSONEncoder().encode(
+        AgentRequest(command: "settings.set", arguments: ["appearance": "dark"])
+    ))
+    let badWriteObj = try #require(JSONSerialization.jsonObject(with: badWrite) as? [String: Any])
+    #expect(badWriteObj["ok"] as? Bool == false)
+    #expect(corruptStore.preferences.appearance == .system)
+
+    // 3. AgentBridge recommendations/explain validates strategy even with nil result, reflects coverage simulation flag, and pads HK symbols.
+    let liveStore = AppStore(preview: false, configurationURL: folder.appendingPathComponent("live.json"))
+    let invalidStrategyData = await liveStore.agentHandle(try JSONEncoder().encode(
+        AgentRequest(command: "recommendations", arguments: ["market": "hk", "strategy": "INVALID"])
+    ))
+    let invalidStrategyObj = try #require(JSONSerialization.jsonObject(with: invalidStrategyData) as? [String: Any])
+    #expect(invalidStrategyObj["ok"] as? Bool == false)
+
+    liveStore.setCheckAccountCoverage(true)
+    let hkStock = try WatchStock(market: .hk, code: "00700")
+    var hkRow = StockResult(stock: hkStock, strategy: .csp)
+    let hkPolicy = try EffectivePolicy(settings: csp, strategy: .csp, market: .hk, spot: 350)
+    let now = Date()
+    hkRow.candidates = [Candidate(
+        evidence: OptionEvidence(
+            id: "hk.TCH261218P340000", stockID: "hk.00700", strategy: .csp, expiry: "2026-12-18",
+            dte: 14, spot: 350, strike: 340, multiplier: 100, bid: 4.0, ask: 4.2, tick: 0.1,
+            openInterest: 200, delta: -0.2, iv: 0.35, rv: 0.2, cnyRate: 0.92, earningsBlocked: false,
+            receivedAt: now, spotObservedAt: now
+        ),
+        policy: hkPolicy, sellLimit: 4.1, fee: 21, netPremium: 389,
+        holdingYield: 0.011, annualYield: 0.28, distance: 0.03, collateral: 34000, spread: 0.048
+    )]
+    _ = liveStore.records["hk", default: MarketRecord()].accept(MarketResult(market: .hk, startedAt: now, completedAt: now, stocks: [hkRow]))
+    let hkQueryData = await liveStore.agentHandle(try JSONEncoder().encode(
+        AgentRequest(command: "recommendations", arguments: ["market": "hk", "symbol": "700"])
+    ))
+    let hkQueryObj = try #require(JSONSerialization.jsonObject(with: hkQueryData) as? [String: Any])
+    let hkData = try #require(hkQueryObj["data"] as? [String: Any])
+    #expect(hkData["simulation"] as? Bool == false)
+    let hkRows = try #require(hkData["result"] as? [[String: Any]])
+    #expect(hkRows.count == 1)
+
+    // 4. Port change clears coverage accounts; non-due auto-refresh does not overwrite progress.
+    liveStore.coverageAccounts = [OpenDAccountSummary(accID: 1, accType: 1, markets: [.us], maskedLabel: "美股 (***0001)", hasAssets: true)]
+    liveStore.portText = "11112"
+    liveStore.savePort()
+    #expect(liveStore.coverageAccounts.isEmpty)
+
+    liveStore.progress = ""
+    liveStore.refresh(manual: false)
+    #expect(liveStore.progress.isEmpty)
+
+    // 5. invalidate() immediately clears refreshing so an immediate re-refresh is not swallowed.
+    liveStore.setCheckAccountCoverage(false)
+    try liveStore.insertStock(hkStock)
+    liveStore.settings(stockID: hkStock.id, strategy: .csp).wrappedValue = csp
+    let calls = ScanCounter()
+    liveStore.scan = { _, _, _ in
+        await calls.step()
+        try await Task.sleep(for: .milliseconds(200))
+        return .closed("休市")
+    }
+    liveStore.refresh(manual: true)
+    #expect(liveStore.refreshing == true)
+    while await calls.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    liveStore.invalidate(.hk)
+    #expect(liveStore.refreshing == false)
+    liveStore.refresh(manual: true)
+    #expect(liveStore.refreshing == true)
+    while liveStore.refreshing { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(await calls.count == 2)
+}

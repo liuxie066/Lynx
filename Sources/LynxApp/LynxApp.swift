@@ -598,25 +598,17 @@ struct RootView: View {
     @ViewState<Page?> private var hoveredPage = nil
 
     private var sidebarStatusColor: Color {
-        if store.preview { return .secondary }
-        if !store.futuPluginEnabled { return .secondary }
-        if store.installingOpenD || store.checking { return Theme.accent }
-        if store.openDInstallation == nil { return .secondary }
-        if store.connectionFault != nil { return Theme.error }
-        if store.isOpenDConnected { return Theme.success }
-        return Theme.warning
+        switch store.openDStatusDisplay.tone {
+        case .success: return Theme.success
+        case .warning: return Theme.warning
+        case .error: return Theme.error
+        case .accent: return Theme.accent
+        case .neutral: return .secondary
+        }
     }
 
     private var sidebarStatusText: String {
-        if store.preview { return "界面预览 · 离线数据" }
-        if store.installingOpenD { return "正在安装 OpenD…" }
-        if !store.futuPluginEnabled { return "OpenD 插件已停用" }
-        if store.openDInstallation == nil { return "OpenD 未安装" }
-        if store.checking { return "正在检查本机 OpenD…" }
-        if store.isOpenDConnected, AppStore.isUncheckedConnectionMessage(store.connectionMessage) {
-            return "OpenD 已连接"
-        }
-        return store.connectionMessage
+        store.openDStatusDisplay.text
     }
 
     var body: some View {
@@ -1137,7 +1129,9 @@ enum MenuBarPresentation {
         if !futuPluginEnabled {
             return StatusBadge(text: "插件已停用", tone: .neutral)
         }
-        if connectionFault != nil || record.message.contains("失败") || record.message.contains("异常") || record.message.contains("无法") {
+        let thisMarketFault = record.message.contains("失败") || record.message.contains("异常") || record.message.contains("无法")
+        let healthyLiveMarket = record.result != nil && !record.stale
+        if thisMarketFault || (connectionFault != nil && !healthyLiveMarket) {
             return StatusBadge(text: "连接异常", tone: .error)
         }
         if record.message.contains("休市") {
@@ -1307,13 +1301,15 @@ struct LynxMenu: View {
 
             // Footer: compact OpenD status + Open Lynx + Quit
             HStack(spacing: 8) {
+                let openDStatus = store.openDStatusDisplay
+                let openDDotColor = color(for: openDStatus.tone)
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(store.connectionFault != nil ? Theme.error : (store.isOpenDConnected ? Theme.success : Color.secondary.opacity(0.6)))
+                        .fill(openDStatus.tone == .neutral ? Color.secondary.opacity(0.6) : openDDotColor)
                         .frame(width: 6, height: 6)
-                    Text(store.connectionMessage)
+                    Text(openDStatus.text)
                         .font(Theme.Typography.micro())
-                        .foregroundStyle(store.connectionFault != nil ? Theme.error : .secondary)
+                        .foregroundStyle(openDStatus.tone == .error ? Theme.error : .secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if store.checking {

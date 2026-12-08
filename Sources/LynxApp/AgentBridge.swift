@@ -87,11 +87,14 @@ extension AppStore {
             ] as [String: Any]
         case "recommendations", "explain":
             let market = try targetMarket(), record = record(market)
-            var result: [String: Any] = ["market": market.rawValue, "stale": record.stale, "status": record.message, "simulation": true]
+            let direction = args["strategy"].flatMap(Strategy.init(rawValue:))
+            if args["strategy"] != nil && direction == nil { throw AnalysisError.message("strategy 仅支持 CSP / CC") }
+            let normalizedSymbol: String? = args["symbol"].map { raw in
+                (try? WatchStock(market: market, code: raw).code) ?? raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            }
+            var result: [String: Any] = ["market": market.rawValue, "stale": record.stale, "status": record.message, "simulation": !checkAccountCoverage]
             if let snapshot = record.result {
-                let direction = args["strategy"].flatMap(Strategy.init(rawValue:))
-                if args["strategy"] != nil && direction == nil { throw AnalysisError.message("strategy 仅支持 CSP / CC") }
-                let rows = snapshot.stocks.filter { (args["symbol"] == nil || $0.stock.code == args["symbol"]?.uppercased()) && (direction == nil || $0.strategy == direction) }
+                let rows = snapshot.stocks.filter { (normalizedSymbol == nil || $0.stock.code == normalizedSymbol) && (direction == nil || $0.strategy == direction) }
                 result["result"] = try object(rows); result["completedAt"] = snapshot.completedAt.ISO8601Format(); result["complete"] = snapshot.complete
                 result["ranking"] = Dictionary(uniqueKeysWithValues: Strategy.allCases.map { ($0.rawValue, snapshot.representatives($0).map(\.id)) })
                 result["top"] = Dictionary(uniqueKeysWithValues: Strategy.allCases.map { ($0.rawValue, snapshot.top($0)) })
@@ -103,11 +106,14 @@ extension AppStore {
             let already = refreshing; refresh()
             return ["running": refreshing, "sharedExistingTask": already, "message": refreshing ? "查看 status 跟踪结果；启动不等于成功" : progress] as [String: Any]
         case "watch.add":
+            guard canSave else { throw AnalysisError.message(storageError ?? "配置文件已损坏，暂不修改") }
             let stock = try await resolveAndAdd(try required("symbol"), market: try targetMarket()); return try object(stock)
         case "watch.remove":
+            guard canSave else { throw AnalysisError.message(storageError ?? "配置文件已损坏，暂不修改") }
             let stock = try WatchStock(market: try targetMarket(), code: try required("symbol"))
             removeStock(stock.id)
         case "strategy.set", "strategy.reset":
+            guard canSave else { throw AnalysisError.message(storageError ?? "配置文件已损坏，暂不修改") }
             let stock = try WatchStock(market: try targetMarket(), code: try required("symbol"))
             guard let index = configuration.stocks.firstIndex(where: { $0.id == stock.id }), let strategy = Strategy(rawValue: try required("strategy")) else { throw AnalysisError.message("关注股票或策略不存在") }
             var setting = configuration.stocks[index][strategy]
@@ -139,6 +145,7 @@ extension AppStore {
             if let error = setting.validationMessage(for: strategy) { throw AnalysisError.message(error) }
             settings(stockID: stock.id, strategy: strategy).wrappedValue = setting
         case "settings.set":
+            guard canSave else { throw AnalysisError.message(storageError ?? "配置文件已损坏，暂不修改") }
             let allowed = Set(["port", "refreshMinutes", "recommendationNotifications", "connectionNotifications", "launchAtLogin", "appearance", "futuPluginEnabled", "checkAccountCoverage", "autoInstallUpdatesOnIdle", "autoUpdateWindow"])
             guard Set(args.keys).isSubset(of: allowed) else { throw AnalysisError.message("不支持的设置；费用不可更改") }
             var pref = preferences

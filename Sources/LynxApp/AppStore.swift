@@ -53,6 +53,8 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     @Published var notificationStatus = "默认关闭"
     @Published var launchAtLogin = false
     @Published var integrationMessage: String?
+    @Published var skillMessage: String?
+    @Published var isAddingStock = false
     @Published var updateState: AppUpdateState = .idle
     @Published var stagedUpdate: StagedAppUpdate?
     @Published var toastMessage: String?
@@ -63,11 +65,14 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     let historyCacheURL: URL
     let scanLogger: ScanLogger
     let relaunchArguments: [String]
-    private var canSave = true
+    private(set) var canSave = true
     private var canSaveResults = true
     private var checkTask: Task<Void, Never>?
+    private var checkRunID: UUID?
     private var refreshTask: Task<Void, Never>?
+    private var refreshRunID: UUID?
     private var heartbeatTask: Task<Void, Never>?
+    private var heartbeatRunID: UUID?
     private var timerTask: Task<Void, Never>?
     private var openDReleaseTask: Task<Void, Never>?
     private var openDInstallTask: Task<Void, Never>?
@@ -80,7 +85,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     private var toastTask: Task<Void, Never>?
     private var lastUpdateCheckAt: Date?
     private var lastHeartbeatAt: Date?
-    private var heartbeatFaultNotified = false
+    private var connectionFaultNotified = false
     private var lastAutoMarketSlot: String?
     private var liveMarketOpen: [Market: (isOpen: Bool, at: Date)] = [:]
     private var observers: [NSObjectProtocol] = []
@@ -271,6 +276,8 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         if !skipped && isOpenDConnected && enabled {
             page = .options
             if !checking && !refreshing { refresh() }
+        } else if !skipped && (checking || refreshing) {
+            page = .options
         } else {
             page = !skipped && !additions.isEmpty ? .configuration : .options
         }
@@ -341,6 +348,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshOpenDInstallation()
+                self?.refreshSystemIntegrationStatus()
                 self?.applyScheduledMarketSwitchIfNeeded()
                 self?.probeConnectionInBackground(minInterval: self?.showingOnboarding == true && self?.onboardingStep == .openD ? 2 : Self.foregroundProbeMinInterval)
             }
@@ -365,7 +373,56 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             }
         }
     }
-    func systemWillSleep() { sleeping = true; refreshTask?.cancel(); checkTask?.cancel(); cancelHeartbeat(); appUpdateTask?.cancel() }
+    func refreshSystemIntegrationStatus() {
+        guard !preview else { return }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        Task {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral:
+                notificationStatus = "已允许"
+            case .denied:
+                notificationStatus = "系统未授权；可在系统设置中更改"
+            case .notDetermined:
+                notificationStatus = (preferences.recommendationNotifications || preferences.connectionNotifications)
+                    ? "系统尚未授权通知"
+                    : "默认关闭"
+            @unknown default:
+                break
+            }
+        }
+    }
+    var openDStatusDisplay: (text: String, tone: MenuBarPresentation.Tone) {
+        if preview { return ("界面预览 · 离线数据", .neutral) }
+        if installingOpenD { return ("正在安装 OpenD…", .accent) }
+        if !futuPluginEnabled { return ("OpenD 插件已停用", .neutral) }
+        if openDInstallation == nil { return ("OpenD 未安装", .neutral) }
+        if checking { return ("正在检查本机 OpenD…", .accent) }
+        if connectionFault != nil { return (connectionMessage, .error) }
+        if isOpenDConnected {
+            if Self.isUncheckedConnectionMessage(connectionMessage) {
+                return ("OpenD 已连接", .success)
+            }
+            return (connectionMessage, .success)
+        }
+        return (connectionMessage, .warning)
+    }
+    private func resetConnectionFaultNotification() {
+        connectionFaultNotified = false
+        for market in Market.allCases {
+            records[market.rawValue]?.faultNotified = false
+        }
+    }
+    private func cancelInFlightRefresh() {
+        refreshRunID = nil
+        refreshTask?.cancel()
+        refreshTask = nil
+        awaitingCoverageAccountsForRefresh = false
+        refreshing = false
+        progress = ""
+    }
+    func systemWillSleep() { sleeping = true; cancelInFlightRefresh(); cancelCheck(); cancelHeartbeat(); appUpdateTask?.cancel() }
     func systemDidWake() {
         sleeping = false
         refreshOpenDInstallation()
@@ -394,11 +451,12 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         )
     }
     func stop() {
-        refreshTask?.cancel(); checkTask?.cancel(); cancelHeartbeat(); timerTask?.cancel()
+        cancelInFlightRefresh(); cancelCheck(); cancelHeartbeat(); timerTask?.cancel()
         openDReleaseTask?.cancel(); openDInstallTask?.cancel(); appUpdateTask?.cancel(); toastTask?.cancel(); cancelCoverageAccounts()
         agentBridge?.stop()
     }
     private func cancelHeartbeat() {
+        heartbeatRunID = nil
         heartbeatTask?.cancel()
         heartbeatTask = nil
     }
@@ -445,8 +503,15 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         }
         let port = configuration.port
         let probeClosure = probeOpenD
+        let runID = UUID()
+        heartbeatRunID = runID
         heartbeatTask = Task { [weak self] in
-            defer { self?.heartbeatTask = nil }
+            defer {
+                if self?.heartbeatRunID == runID {
+                    self?.heartbeatTask = nil
+                    self?.heartbeatRunID = nil
+                }
+            }
             do {
                 let report: ProbeReport
                 if let probeClosure {
@@ -455,13 +520,13 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                     report = try await OpenDClient(port: port).probe(timeout: .seconds(4))
                 }
                 try Task.checkCancellation()
-                guard let self, self.futuPluginEnabled, !self.sleeping, self.configuration.port == port else { return }
+                guard let self, self.heartbeatRunID == runID, self.futuPluginEnabled, !self.sleeping, self.configuration.port == port else { return }
                 let wasFaulted = self.connectionFault != nil
                 self.lastHandshake = report.checkedAt
                 self.lastHandshakeServerVersion = report.serverVersion
                 self.lastHeartbeatAt = now
                 self.connectionFault = nil
-                self.heartbeatFaultNotified = false
+                self.resetConnectionFaultNotification()
                 self.refreshOpenDInstallation()
                 if wasFaulted || Self.isUncheckedConnectionMessage(self.connectionMessage) {
                     self.connectionMessage = self.connectedOpenDMessage(serverVersion: report.serverVersion)
@@ -477,7 +542,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 }
             } catch is CancellationError {
             } catch {
-                guard let self, self.futuPluginEnabled, !self.sleeping, self.configuration.port == port else { return }
+                guard let self, self.heartbeatRunID == runID, self.futuPluginEnabled, !self.sleeping, self.configuration.port == port else { return }
                 let wasConnected = self.lastHandshake != nil
                 self.lastHeartbeatAt = now
                 self.refreshOpenDInstallation()
@@ -492,9 +557,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                         details: ["port": String(port)],
                         now: now
                     )
-                    if self.preferences.connectionNotifications && !self.heartbeatFaultNotified {
+                    if self.preferences.connectionNotifications && !self.connectionFaultNotified {
                         self.notify("OpenD 连接异常", market: self.market, page: .plugins)
-                        self.heartbeatFaultNotified = true
+                        self.connectionFaultNotified = true
                     }
                 } else {
                     self.lastHandshake = nil
@@ -591,7 +656,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 self.lastHandshake = Date()
                 self.lastHeartbeatAt = Date()
                 self.connectionFault = nil
-                self.heartbeatFaultNotified = false
+                self.resetConnectionFaultNotification()
                 if Self.isUncheckedConnectionMessage(self.connectionMessage) {
                     self.connectionMessage = "OpenD 已连接"
                 }
@@ -621,6 +686,11 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     func setCustomOpenDAppPath(_ path: String) {
         guard !preview else { return }
+        guard OpenDInstallation.inspect(appPath: path) != nil else {
+            openDInstallError = "所选应用不是有效的 Futu / moomoo OpenD 应用包"
+            return
+        }
+        openDInstallError = nil
         var plugins = configuration.effectivePlugins
         plugins.futuOpenD.customAppPath = path
         configuration.plugins = plugins
@@ -715,10 +785,12 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     func addStock(code: String) throws { try insertStock(WatchStock(market: market, code: code)) }
     func insertStock(_ stock: WatchStock) throws {
+        guard canSave else { return }
         guard !configuration.stocks.contains(where: { $0.id == stock.id }) else { return }
         configuration.stocks.append(stock); invalidate(stock.market); save()
     }
     func resolveAndAdd(_ query: String, market: Market) async throws -> WatchStock {
+        guard canSave else { throw AnalysisError.message(storageError ?? "配置文件已损坏，暂不修改") }
         guard futuPluginEnabled else { throw AnalysisError.message("富途 / moomoo 插件未启用，请先在插件页启用") }
         let stock = try await resolve(configuration.port, market, query)
         try Task.checkCancellation()
@@ -727,6 +799,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         return stock
     }
     func addConfiguredStock(query: String, market: Market, csp: StrategySettings, cc: StrategySettings) async throws -> WatchStock {
+        guard canSave else { throw AnalysisError.message(storageError ?? "配置文件已损坏，暂不修改") }
         var preparedCSP = csp
         var preparedCC = cc
         if preparedCSP.minDTE.isEmpty { preparedCSP.minDTE = String(market.defaultMinDTE) }
@@ -749,6 +822,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         }
         stock.csp = preparedCSP
         stock.cc = preparedCC
+        guard !configuration.stocks.contains(where: { $0.id == stock.id }) else {
+            throw AnalysisError.message("\(stock.code) 已在关注列表中")
+        }
         try insertStock(stock)
         if let storageError { throw AnalysisError.message(storageError) }
         return stock
@@ -771,7 +847,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     func invalidate(_ market: Market) {
         records[market.rawValue, default: MarketRecord()].invalidate()
-        refreshTask?.cancel()
+        cancelInFlightRefresh()
     }
     func setFutuPluginEnabled(_ enabled: Bool) {
         var plugins = configuration.effectivePlugins
@@ -783,9 +859,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         if !enabled {
             cancelPortEditing()
             cancelHeartbeat()
-            heartbeatFaultNotified = false
-            refreshTask?.cancel()
-            checkTask?.cancel()
+            resetConnectionFaultNotification()
+            cancelInFlightRefresh()
+            cancelCheck()
             cancelCoverageAccounts()
             lastHandshake = nil
             connectionMessage = "富途 / moomoo 插件已停用"
@@ -828,9 +904,12 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         configuration.plugins = plugins
         lastHandshake = nil
         lastHeartbeatAt = nil
-        heartbeatFaultNotified = false
+        resetConnectionFaultNotification()
         connectionFault = nil
         connectionMessage = "端口已更改，尚未检查"
+        cancelCoverageAccounts()
+        coverageAccounts = []
+        coverageAccountError = nil
         cancelHeartbeat(); cancelCheck(); Market.allCases.forEach(invalidate); save()
     }
     var validPort: Bool {
@@ -981,7 +1060,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     @discardableResult
     func evaluateIdleAutoUpdate(now: Date = Date(), timeZone: TimeZone = .current) -> Bool {
-        let hasActiveTasks = refreshing || installingOpenD || checking || checkingCoverageAccounts || isEditingPort || showingOnboarding || sleeping || isUpdatingApp
+        let hasActiveTasks = refreshing || installingOpenD || checking || checkingCoverageAccounts || isEditingPort || isAddingStock || showingOnboarding || sleeping || isUpdatingApp
         let eligible = installAppUpdate != nil || ((try? AppUpdater.validateInstallTarget(bundleURL: appBundleURL)) != nil)
         guard AutoUpdatePolicy.shouldAutoInstall(
             enabled: preferences.autoInstallUpdatesOnIdle,
@@ -1046,12 +1125,26 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             guard configuration.stocks.contains(where: { $0.market == market && ($0.csp.enabled || $0.cc.enabled) }) else { return false }
             return manual || record(market).lastAttempt.map { now.timeIntervalSince($0) >= Double(interval * 60) } ?? true
         }
-        guard !markets.isEmpty else { progress = "在监控配置页启用 CSP 或 CC 后刷新"; return }
+        guard !markets.isEmpty else {
+            if manual { progress = "在监控配置页启用 CSP 或 CC 后刷新" }
+            return
+        }
         if isEditingPort { cancelPortEditing() }
         cancelHeartbeat()
+        let runID = UUID()
+        refreshRunID = runID
         refreshing = true
         refreshTask = Task {
-            defer { awaitingCoverageAccountsForRefresh = false; refreshing = false; refreshTask = nil; progress = ""; saveResults() }
+            defer {
+                if self.refreshRunID == runID {
+                    self.awaitingCoverageAccountsForRefresh = false
+                    self.refreshing = false
+                    self.refreshTask = nil
+                    self.refreshRunID = nil
+                    self.progress = ""
+                    self.saveResults()
+                }
+            }
             if configuration.effectivePlugins.futuOpenD.checkAccountCoverage, coverageAccountsTask != nil {
                 awaitingCoverageAccountsForRefresh = true
                 progress = "正在识别实盘账户…"
@@ -1109,11 +1202,10 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                         let wasFaulted = connectionFault != nil
                         records[market.rawValue, default: MarketRecord()].message = message
                         records[market.rawValue]?.stale = true
-                        records[market.rawValue]?.faultNotified = false
                         liveMarketOpen[market] = (false, Date())
                         lastHandshake = Date()
                         lastHeartbeatAt = Date()
-                        heartbeatFaultNotified = false
+                        resetConnectionFaultNotification()
                         connectionFault = nil
                         if wasFaulted || Self.isUncheckedConnectionMessage(connectionMessage) {
                             connectionMessage = connectedOpenDMessage(serverVersion: lastHandshakeServerVersion)
@@ -1148,11 +1240,10 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                             let candidateCount = result.stocks.reduce(0) { $0 + $1.candidates.count }
                             let incompleteRows = result.stocks.filter(\.incomplete)
                             let wasFaulted = connectionFault != nil
-                            records[market.rawValue]?.faultNotified = false
                             liveMarketOpen[market] = (true, Date())
                             lastHandshake = Date()
                             lastHeartbeatAt = Date()
-                            heartbeatFaultNotified = false
+                            resetConnectionFaultNotification()
                             connectionFault = nil
                             if wasFaulted || Self.isUncheckedConnectionMessage(connectionMessage) {
                                 connectionMessage = connectedOpenDMessage(serverVersion: lastHandshakeServerVersion)
@@ -1214,8 +1305,10 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     func connectionFailed(_ message: String, market: Market) {
         var value = record(market); value.stale = true; value.message = message
-        if preferences.connectionNotifications && !value.faultNotified {
-            notify("\(market.title)行情连接异常", market: market, page: .plugins); value.faultNotified = true
+        if preferences.connectionNotifications && !connectionFaultNotified && !value.faultNotified {
+            notify("\(market.title)行情连接异常", market: market, page: .plugins)
+            value.faultNotified = true
+            connectionFaultNotified = true
         }
         records[market.rawValue] = value
         lastHandshake = nil
@@ -1229,15 +1322,22 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             connectionMessage = "富途 / moomoo 插件已停用"
             return
         }
-        cancelHeartbeat(); savePort(); let port = configuration.port; checking = true; connectionFault = nil; connectionMessage = "正在检查本机 OpenD…"
+        cancelHeartbeat(); savePort(); let port = configuration.port; let runID = UUID(); checkRunID = runID; checking = true; connectionFault = nil; connectionMessage = "正在检查本机 OpenD…"
         checkTask = Task {
-            defer { checking = false; checkTask = nil }
+            defer {
+                if self.checkRunID == runID {
+                    self.checking = false
+                    self.checkTask = nil
+                    self.checkRunID = nil
+                }
+            }
             do {
                 let report = try await OpenDClient(port: port).probe(timeout: .seconds(8)); try Task.checkCancellation()
+                guard self.checkRunID == runID, self.futuPluginEnabled, self.configuration.port == port else { return }
                 lastHandshake = report.checkedAt
                 lastHandshakeServerVersion = report.serverVersion
                 lastHeartbeatAt = Date()
-                heartbeatFaultNotified = false
+                resetConnectionFaultNotification()
                 connectionFault = nil
                 refreshOpenDInstallation()
                 connectionMessage = connectedOpenDMessage(serverVersion: report.serverVersion)
@@ -1247,8 +1347,11 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                     message: "OpenD 握手成功",
                     details: ["port": String(port), "serverVersion": String(report.serverVersion)]
                 )
-            } catch is CancellationError { connectionMessage = "检查已取消" }
+            } catch is CancellationError {
+                if self.checkRunID == runID, self.futuPluginEnabled { connectionMessage = "检查已取消" }
+            }
             catch {
+                guard self.checkRunID == runID, self.futuPluginEnabled, self.configuration.port == port else { return }
                 lastHandshake = nil
                 lastHeartbeatAt = Date()
                 connectionFault = error.localizedDescription
@@ -1262,5 +1365,10 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             }
         }
     }
-    func cancelCheck() { checkTask?.cancel() }
+    func cancelCheck() {
+        checkRunID = nil
+        checkTask?.cancel()
+        checkTask = nil
+        checking = false
+    }
 }

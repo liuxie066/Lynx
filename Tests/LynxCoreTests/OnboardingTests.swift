@@ -254,6 +254,16 @@ private func onboardingBaseline(_ market: Market, contract: String) throws -> Ma
     }
 }
 
+@Test @MainActor func onboardingCompletionWhileCheckingRoutesToOptionsMatchingFooterCopy() throws {
+    try withOnboardingStore { store, _ in
+        store.checking = true
+        store.lastHandshake = nil
+        store.completeOnboarding(selectedIDs: ["us.NVDA"])
+        #expect(store.showingOnboarding == false)
+        #expect(store.page == .options)
+    }
+}
+
 @Test @MainActor func recoverableHistoryWriteErrorClearsAfterSuccessfulSave() throws {
     try withOnboardingStore { store, _ in
         try FileManager.default.createDirectory(at: store.resultsURL, withIntermediateDirectories: true)

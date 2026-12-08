@@ -186,6 +186,15 @@ struct ConfigurationPage: View {
         .sheet(isPresented: $adding) {
             addStockSheet
         }
+        .onChange(of: adding) { _, open in
+            store.isAddingStock = open || resolving
+        }
+        .onChange(of: resolving) { _, active in
+            store.isAddingStock = adding || active
+        }
+        .onDisappear {
+            store.isAddingStock = false
+        }
         .onAppear {
             if store.pendingAddStockSheet {
                 store.pendingAddStockSheet = false
@@ -404,10 +413,11 @@ private struct UniversalFilterCard: View {
     let onChange: (MarketFilterDefaults) -> Void
     let onReset: () -> Void
     @ViewState<Bool> private var expanded = false
+    @ViewState<String?> private var validationError = nil
 
     private var summary: String {
         let ann = formatDecimal(defaults.minAnnualYield * 100)
-        return "Delta ≤ \(formatDecimal(defaults.maxAbsoluteDelta)) · 价差 ≤ \(formatDecimal(defaults.maxSpread)) · 年化 ≥ \(ann)% · 净权利金 ≥ \(formatDecimal(defaults.minNetPremiumCNY)) CNY · IV/RV ≥ \(formatDecimal(defaults.minIVRV))"
+        return "Delta ≤ \(formatDecimal(defaults.maxAbsoluteDelta)) · 价差 ≤ \(formatDecimal(defaults.maxSpread)) · 年化 ≥ \(ann)% · 净权利金 ≥ \(formatDecimal(defaults.minNetPremiumCNY)) CNY · IV/RV ≥ \(formatDecimal(defaults.minIVRV)) · IV−RV ≥ \(formatDecimal(defaults.minIVMinusRV))"
     }
 
     var body: some View {
@@ -424,7 +434,10 @@ private struct UniversalFilterCard: View {
                 }
                 Spacer(minLength: 16)
                 if expanded {
-                    Button("恢复默认", action: onReset)
+                    Button("恢复默认") {
+                        validationError = nil
+                        onReset()
+                    }
                         .buttonStyle(HoverTextButtonStyle())
                         .font(Theme.Typography.secondary())
                         .foregroundStyle(Theme.accent)
@@ -453,19 +466,28 @@ private struct UniversalFilterCard: View {
                 Divider()
                 VStack(spacing: 0) {
                     universalPairRow(
-                        left: ThresholdFieldMeta.all[0], leftValue: binding(\.maxAbsoluteDelta),
-                        right: ThresholdFieldMeta.all[1], rightValue: binding(\.maxSpread)
+                        left: ThresholdFieldMeta.all[0], leftKeyPath: \.maxAbsoluteDelta, leftScale: 1,
+                        right: ThresholdFieldMeta.all[1], rightKeyPath: \.maxSpread, rightScale: 1
                     )
                     Divider().padding(.horizontal, Theme.inset)
                     universalPairRow(
-                        left: ThresholdFieldMeta.all[2], leftValue: percentBinding(\.minAnnualYield),
-                        right: ThresholdFieldMeta.all[3], rightValue: binding(\.minNetPremiumCNY)
+                        left: ThresholdFieldMeta.all[2], leftKeyPath: \.minAnnualYield, leftScale: 100,
+                        right: ThresholdFieldMeta.all[3], rightKeyPath: \.minNetPremiumCNY, rightScale: 1
                     )
                     Divider().padding(.horizontal, Theme.inset)
                     universalPairRow(
-                        left: ThresholdFieldMeta.all[4], leftValue: binding(\.minIVRV),
-                        right: ThresholdFieldMeta.all[5], rightValue: binding(\.minIVMinusRV)
+                        left: ThresholdFieldMeta.all[4], leftKeyPath: \.minIVRV, leftScale: 1,
+                        right: ThresholdFieldMeta.all[5], rightKeyPath: \.minIVMinusRV, rightScale: 1
                     )
+                    if let validationError {
+                        Divider().padding(.horizontal, Theme.inset)
+                        Label(validationError, systemImage: "exclamationmark.circle")
+                            .font(Theme.Typography.secondary())
+                            .foregroundStyle(Theme.warning)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, Theme.inset)
+                            .padding(.vertical, 10)
+                    }
                 }
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -474,21 +496,62 @@ private struct UniversalFilterCard: View {
                 }
             }
         }
+        .onChange(of: market) { _, _ in validationError = nil }
     }
 
     private func universalPairRow(
-        left: ThresholdFieldMeta, leftValue: Binding<Double>,
-        right: ThresholdFieldMeta, rightValue: Binding<Double>
+        left: ThresholdFieldMeta, leftKeyPath: WritableKeyPath<MarketFilterDefaults, Double>, leftScale: Double,
+        right: ThresholdFieldMeta, rightKeyPath: WritableKeyPath<MarketFilterDefaults, Double>, rightScale: Double
     ) -> some View {
         HStack(spacing: 36) {
-            universalFieldCell(meta: left, value: leftValue)
-            universalFieldCell(meta: right, value: rightValue)
+            universalFieldCell(meta: left, keyPath: leftKeyPath, scale: leftScale)
+            universalFieldCell(meta: right, keyPath: rightKeyPath, scale: rightScale)
         }
         .padding(.horizontal, Theme.inset)
         .padding(.vertical, 11)
     }
 
-    private func universalFieldCell(meta: ThresholdFieldMeta, value: Binding<Double>) -> some View {
+    private func universalFieldCell(
+        meta: ThresholdFieldMeta,
+        keyPath: WritableKeyPath<MarketFilterDefaults, Double>,
+        scale: Double
+    ) -> some View {
+        UniversalDecimalField(
+            meta: meta,
+            value: defaults[keyPath: keyPath],
+            scale: scale,
+            onCommit: { newValue in
+                var updated = defaults
+                updated[keyPath: keyPath] = newValue
+                if let err = updated.validationMessage {
+                    validationError = err
+                    return false
+                }
+                validationError = nil
+                onChange(updated)
+                return true
+            },
+            onInvalidText: {
+                validationError = "\(meta.title) 需为有效数字"
+            }
+        )
+    }
+}
+
+private struct UniversalDecimalField: View {
+    let meta: ThresholdFieldMeta
+    let value: Double
+    let scale: Double
+    let onCommit: (Double) -> Bool
+    let onInvalidText: () -> Void
+    @ViewState private var draft = ""
+    @FocusState private var isFocused: Bool
+
+    private var formattedValue: String {
+        formatDecimal(scale == 1 ? value : ((value * scale * 100).rounded() / 100))
+    }
+
+    var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 5) {
                 Text(meta.title).font(Theme.Typography.body())
@@ -496,11 +559,23 @@ private struct UniversalFilterCard: View {
             }
             Spacer(minLength: 10)
             TahoeInputContainer(height: 32) {
-                FocusHidingNumberField(
-                    placeholder: meta.title,
-                    value: value,
-                    accessibilityLabel: "通用 \(meta.title)"
-                )
+                TextField(isFocused ? "" : meta.title, text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(Theme.Typography.body())
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .focused($isFocused)
+                    .accessibilityLabel("通用 \(meta.title)")
+                    .onAppear { draft = formattedValue }
+                    .onChange(of: value) { _, _ in
+                        if !isFocused { draft = formattedValue }
+                    }
+                    .onChange(of: isFocused) { _, focused in
+                        if !focused { commitOrRevert() }
+                    }
+                    .onSubmit {
+                        commitOrRevert()
+                    }
                 if !meta.unit.isEmpty {
                     Text(meta.unit)
                         .font(Theme.Typography.micro())
@@ -512,26 +587,19 @@ private struct UniversalFilterCard: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func binding(_ keyPath: WritableKeyPath<MarketFilterDefaults, Double>) -> Binding<Double> {
-        Binding(
-            get: { defaults[keyPath: keyPath] },
-            set: { newValue in
-                var updated = defaults
-                updated[keyPath: keyPath] = newValue
-                onChange(updated)
-            }
-        )
-    }
-
-    private func percentBinding(_ keyPath: WritableKeyPath<MarketFilterDefaults, Double>) -> Binding<Double> {
-        Binding(
-            get: { (defaults[keyPath: keyPath] * 10000).rounded() / 100 },
-            set: { newPercent in
-                var updated = defaults
-                updated[keyPath: keyPath] = newPercent / 100
-                onChange(updated)
-            }
-        )
+    private func commitOrRevert() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = Double(trimmed), parsed.isFinite else {
+            onInvalidText()
+            draft = formattedValue
+            return
+        }
+        let stored = scale == 1 ? parsed : parsed / scale
+        if onCommit(stored) {
+            draft = formatDecimal(scale == 1 ? stored : ((stored * scale * 100).rounded() / 100))
+        } else {
+            draft = formattedValue
+        }
     }
 }
 
