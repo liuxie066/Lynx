@@ -165,8 +165,8 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         probeConnectionInBackground(minInterval: 0)
     }
     func skipOnboarding() { finishOnboarding(selectedIDs: [], skipped: true) }
-    func completeOnboarding(selectedIDs: Set<String>) { finishOnboarding(selectedIDs: selectedIDs, skipped: false) }
-    private func finishOnboarding(selectedIDs: Set<String>, skipped: Bool) {
+    func completeOnboarding(selectedIDs: Set<String>, now: Date = Date()) { finishOnboarding(selectedIDs: selectedIDs, skipped: false, now: now) }
+    private func finishOnboarding(selectedIDs: Set<String>, skipped: Bool, now: Date = Date()) {
         guard canSave else { return }
         let original = configuration
         let existingIDs = Set(configuration.stocks.map(\.id))
@@ -175,16 +175,21 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         var pref = preferences
         pref.onboardingCompleted = true
         configuration.preferences = pref
-        guard save() else {
+        guard save(persistResults: false) else {
             configuration = original
             onboardingError = storageError ?? "配置保存失败，请重试。"
             return
         }
+        for market in Set(additions.map(\.market)) { invalidate(market) }
+        saveResults()
         onboardingError = nil
         showingOnboarding = false
         if onboardingReopenedFromSettings {
             onboardingReopenedFromSettings = false
             return
+        }
+        if !skipped {
+            market = DefaultMarketSelector.preferredMarket(at: now, openMarkets: currentLiveOpenMarkets(at: now), stocks: configuration.stocks)
         }
         let enabled = configuration.stocks.contains { $0.csp.enabled || $0.cc.enabled }
         if !skipped && isOpenDConnected && enabled {
@@ -656,12 +661,12 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         return UInt16(trimmed).map { $0 > 0 } ?? false
     }
     /// Reports configuration persistence only; result-history failures are separate.
-    @discardableResult func save() -> Bool {
+    @discardableResult func save(persistResults: Bool = true) -> Bool {
         guard !preview else { return true }
         guard canSave else { return false }
         do { try file.save(configuration); storageError = nil }
         catch { storageError = "配置尚未保存：\(error.localizedDescription)"; return false }
-        saveResults()
+        if persistResults { saveResults() }
         return true
     }
     func saveResults() {
@@ -669,6 +674,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         do {
             try FileManager.default.createDirectory(at: resultsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(SavedResults(configuration: configuration, markets: records)).write(to: resultsURL, options: .atomic)
+            historyError = nil
         } catch { historyError = "结果尚未保存：\(error.localizedDescription)" }
     }
     func setPreferences(_ value: Preferences) {

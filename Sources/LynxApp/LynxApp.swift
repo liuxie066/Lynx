@@ -339,6 +339,10 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
+            if store.showingOnboarding {
+                OnboardingView()
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
+            } else {
             HStack(spacing: 0) {
                 if store.sidebarVisible {
                     VStack(alignment: .leading, spacing: 0) {
@@ -471,10 +475,6 @@ struct RootView: View {
             .padding(.leading, 82)
             }
 
-            if store.showingOnboarding {
-                OnboardingView()
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
-                    .zIndex(10)
             }
         }
         .animation(.easeOut(duration: 0.24), value: store.showingOnboarding)

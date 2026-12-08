@@ -33,22 +33,24 @@ if [[ -n "$app_path" ]]; then
   [[ -d "$app_path" ]] || fail "Application not found: $app_path"
   app_path="$(cd "$app_path" && pwd -P)"
 fi
-if [[ -n "$output_dir" ]]; then
-  mkdir -p "$output_dir"
-  output_dir="$(cd "$output_dir" && pwd -P)"
-fi
+if [[ -n "$output_dir" && "$output_dir" != /* ]]; then output_dir="$PWD/$output_dir"; fi
 cd "$(dirname "$0")/.."
 repo_root="$(pwd -P)"
 output_dir="${output_dir:-$repo_root/build}"
-mkdir -p "$output_dir"
+if [[ -n "$app_path" ]]; then
+  # realpath resolves existing symlink ancestors even when the final directory
+  # does not exist. Check before mkdir so packaging cannot alter the input app.
+  command -v python3 >/dev/null || fail 'python3 is required to validate --app-path output isolation.'
+  output_dir="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$output_dir")"
+  case "$output_dir" in
+    "$app_path"|"$app_path"/*) fail '--output-dir must be outside --app-path.' ;;
+  esac
+fi
 sign_identity="${CODESIGN_IDENTITY:--}"
-work_dir="$(mktemp -d "$output_dir/.lynx-dmg.XXXXXX")"
-# macOS rejects mountpoints on some external filesystems. Mount only in the
-# local OS scratch directory; deliverable files remain in output_dir.
-mount_dir="$(mktemp -d "${TMPDIR:-/tmp}/lynx-dmg-mounts.XXXXXX")"
-mount_dir="$(cd "$mount_dir" && pwd -P)"
-rw_mount="$mount_dir/read-write"
-verify_mount="$mount_dir/verify"
+work_dir=''
+mount_dir=''
+rw_mount=''
+verify_mount=''
 layout_pid=''
 cleanup() {
   local result=$?
@@ -56,6 +58,7 @@ cleanup() {
   if [[ -n "$layout_pid" ]]; then kill "$layout_pid" 2>/dev/null || true; wait "$layout_pid" 2>/dev/null || true; fi
   local mount_path
   for mount_path in "$verify_mount" "$rw_mount"; do
+    [[ -n "$mount_path" ]] || continue
     if mount | /usr/bin/grep -Fq " on $mount_path ("; then
       hdiutil detach -quiet "$mount_path" || hdiutil detach -quiet -force "$mount_path" || {
         warn "Could not detach $mount_path; leaving scratch directory for recovery."
@@ -63,10 +66,21 @@ cleanup() {
       }
     fi
   done
-  rm -rf "$mount_dir" "$work_dir"
+  if [[ -n "$mount_dir" ]]; then rm -rf "$mount_dir"; fi
+  if [[ -n "$work_dir" ]]; then rm -rf "$work_dir"; fi
   exit "$result"
 }
+# Install cleanup before either allocation: failure of the second mktemp must
+# still remove the first directory.
 trap cleanup EXIT
+mkdir -p "$output_dir"
+work_dir="$(mktemp -d "$output_dir/.lynx-dmg.XXXXXX")"
+# macOS rejects mountpoints on some external filesystems. Mount only in the
+# local OS scratch directory; deliverable files remain in output_dir.
+mount_dir="$(mktemp -d "${TMPDIR:-/tmp}/lynx-dmg-mounts.XXXXXX")"
+mount_dir="$(cd "$mount_dir" && pwd -P)"
+rw_mount="$mount_dir/read-write"
+verify_mount="$mount_dir/verify"
 
 # A successful version probe, rather than an existing directory, establishes
 # that a complete Xcode is available. A selected Xcode build may never fall back.
@@ -119,7 +133,7 @@ ditto "$app_path" "$stage_dir/Lynx.app"
 codesign --force --deep --options runtime --sign "$sign_identity" "$stage_dir/Lynx.app"
 verify_app() {
   codesign --verify --deep --strict "$1"
-  lipo -verify_arch arm64 "$1/Contents/MacOS/Lynx"
+  [[ "$(lipo -archs "$1/Contents/MacOS/Lynx")" == arm64 ]] || fail 'Expected an arm64-only Lynx executable.'
   [[ -f "$1/Contents/Resources/Lynx.icns" ]] || fail 'Missing app icon.'
   [[ -f "$1/Contents/Resources/LICENSE" && -f "$1/Contents/Resources/ThirdPartyNotices.md" ]] || fail 'Missing license notices.'
 }

@@ -150,3 +150,100 @@ import LynxCore
         #expect(try ConfigurationFile(url: url).load().preferences?.onboardingCompleted == true)
     }
 }
+
+private func onboardingBaseline(_ market: Market, contract: String) throws -> MarketRecord {
+    let stock = try WatchStock(market: market, code: market == .us ? "AAPL" : "00700")
+    var row = StockResult(stock: stock, strategy: .cc)
+    row.candidates = [try rankedCandidate(contract, yield: 0.02, distance: 0.1, strategy: .cc)]
+    var record = MarketRecord()
+    _ = record.accept(MarketResult(market: market, startedAt: Date(), completedAt: Date(), stocks: [row]))
+    return record
+}
+
+@Test @MainActor func onboardingImportInvalidatesOnlyAddedMarketsAndPersistsNotificationReset() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("configuration.json")
+    let store = AppStore(preview: false, configurationURL: url)
+    try store.insertStock(DefaultWatchlist.presets[0].makeStock())
+    let us = try onboardingBaseline(.us, contract: "old")
+    let hk = try onboardingBaseline(.hk, contract: "hk-old")
+    store.records = ["us": us, "hk": hk]
+    store.page = .settings
+    store.reopenOnboarding()
+    // A running scan must be cancelled when its input stock list changes.
+    store.scan = { _, _, _ in try await Task.sleep(for: .seconds(30)); return .closed("unexpected") }
+    store.refresh()
+    #expect(store.refreshing)
+    store.completeOnboarding(selectedIDs: ["us.NVDA"])
+    #expect(store.record(.us).stale && store.record(.us).baseline.isEmpty)
+    #expect(store.records["hk"] == hk)
+    while store.refreshing { try await Task.sleep(for: .milliseconds(5)) }
+    for command in ["recommendations", "status"] {
+        let request = try JSONSerialization.data(withJSONObject: ["command": command, "arguments": ["market": "us"]])
+        let response = await store.agentHandle(request)
+        let json = try JSONSerialization.jsonObject(with: response) as! [String: Any]
+        let data = json["data"] as! [String: Any]
+        if command == "status" {
+            let markets = data["markets"] as! [String: Any]
+            #expect((markets["us"] as! [String: Any])["stale"] as? Bool == true)
+        } else { #expect(data["stale"] as? Bool == true) }
+    }
+    let reopened = AppStore(preview: false, configurationURL: url)
+    #expect(reopened.record(.us).baseline.isEmpty)
+    var next = try #require(onboardingBaseline(.us, contract: "new").result)
+    // The first new complete result establishes the notification baseline.
+    #expect(reopened.records["us"]?.accept(next).isEmpty == true)
+    next.completedAt = Date()
+    #expect(reopened.records["us"]?.accept(next).isEmpty == true)
+}
+
+@Test @MainActor func onboardingNoAdditionsOrFailedSaveKeepRecordsUnchanged() throws {
+    try withOnboardingStore { store, url in
+        try store.insertStock(DefaultWatchlist.presets[0].makeStock())
+        store.records["us"] = try onboardingBaseline(.us, contract: "old")
+        let original = store.records
+        store.reopenOnboarding()
+        store.completeOnboarding(selectedIDs: ["us.AAPL"])
+        #expect(store.records == original)
+        store.reopenOnboarding(); store.skipOnboarding()
+        #expect(store.records == original)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let configuration = store.configuration
+        store.reopenOnboarding()
+        store.completeOnboarding(selectedIDs: ["us.NVDA"])
+        #expect(store.records == original && store.configuration == configuration)
+        #expect(store.showingOnboarding && store.onboardingError != nil)
+    }
+}
+
+@Test @MainActor func onboardingCompletionSelectsImportedMarketButSkipAndRevisitPreserveMarket() throws {
+    // 2026-12-08 12:00 Beijing: empty watchlists default to HK.
+    let noon = ISO8601DateFormatter().date(from: "2026-12-08T04:00:00Z")!
+    try withOnboardingStore { _, url in
+        let store = AppStore(preview: false, configurationURL: url, autoSelectMarket: true, now: noon)
+        #expect(store.market == .hk)
+        store.completeOnboarding(selectedIDs: ["us.AAPL"], now: noon)
+        #expect(store.market == .us && store.page == .configuration)
+        store.market = .hk; store.reopenOnboarding()
+        store.completeOnboarding(selectedIDs: ["us.NVDA"], now: noon)
+        #expect(store.market == .hk)
+    }
+    try withOnboardingStore { store, _ in
+        store.market = .hk
+        store.skipOnboarding()
+        #expect(store.market == .hk)
+    }
+}
+
+@Test @MainActor func recoverableHistoryWriteErrorClearsAfterSuccessfulSave() throws {
+    try withOnboardingStore { store, _ in
+        try FileManager.default.createDirectory(at: store.resultsURL, withIntermediateDirectories: true)
+        store.saveResults()
+        #expect(store.historyError != nil)
+        try FileManager.default.removeItem(at: store.resultsURL)
+        store.saveResults()
+        #expect(store.historyError == nil)
+    }
+}
