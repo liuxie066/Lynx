@@ -340,13 +340,13 @@ struct OptionsCard: View {
     @ViewBuilder private func emptyState(stocks: [WatchStock], record: MarketRecord) -> some View {
         if stocks.isEmpty {
             EmptyState(symbol: "slider.horizontal.3", title: "尚无已启用标的", detail: "添加关注股票，并开启 \(strategy.rawValue) 后开始分析。")
-            Button("前往配置") { store.page = .configuration }.buttonStyle(.bordered)
+            Button("前往监控配置") { store.page = .configuration }.buttonStyle(.bordered)
                 .frame(maxWidth: .infinity).padding(.bottom, 24)
         } else if store.refreshing {
             EmptyState(symbol: "arrow.clockwise", title: "正在获取行情", detail: "完成后会在这里显示合格合约。你可以继续浏览其他页面。")
         } else if record.result != nil {
             EmptyState(symbol: "line.3.horizontal.decrease.circle", title: record.stale ? "暂无可用候选" : "本轮没有合格候选",
-                       detail: "展开下方标的查看筛选或数据原因；也可以在配置页调整参数。")
+                       detail: "展开下方标的查看筛选或数据原因；也可以在监控配置页调整参数。")
         } else {
             EmptyState(symbol: "chart.xyaxis.line", title: "等待首次行情", detail: "登录本机 OpenD 后点击刷新，查看符合条件的合约。")
         }

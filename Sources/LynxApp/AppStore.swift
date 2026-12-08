@@ -990,7 +990,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             guard configuration.stocks.contains(where: { $0.market == market && ($0.csp.enabled || $0.cc.enabled) }) else { return false }
             return manual || record(market).lastAttempt.map { now.timeIntervalSince($0) >= Double(interval * 60) } ?? true
         }
-        guard !markets.isEmpty else { progress = "在配置页启用 CSP 或 CC 后刷新"; return }
+        guard !markets.isEmpty else { progress = "在监控配置页启用 CSP 或 CC 后刷新"; return }
         if isEditingPort { cancelPortEditing() }
         cancelHeartbeat()
         refreshing = true

@@ -50,17 +50,96 @@ struct LynxApp: App {
 }
 
 enum Page: String, CaseIterable, Identifiable {
-    case options = "期权", configuration = "配置", plugins = "插件", ai = "AI 集成", settings = "设置"
+    case options = "期权雷达", configuration = "监控配置", plugins = "插件", ai = "AI 集成", settings = "设置"
     var id: Self { self }
     static let primaryPages: [Page] = [.options, .configuration, .plugins, .ai]
-    var symbol: String {
-        switch self {
-        case .options: return "chart.xyaxis.line"
-        case .configuration: return "slider.horizontal.3"
-        case .plugins: return "puzzlepiece.extension"
-        case .ai: return "sparkles"
-        case .settings: return "gearshape"
+}
+
+struct SidebarPageIcon: View {
+    let page: Page
+    let color: Color
+
+    var body: some View {
+        Canvas { context, size in
+            let scale = min(size.width, size.height) / 16
+            let ox = (size.width - 16 * scale) / 2
+            let oy = (size.height - 16 * scale) / 2
+            let strokeStyle = StrokeStyle(lineWidth: 1.45 * scale, lineCap: .round, lineJoin: .round)
+            let shading = GraphicsContext.Shading.color(color)
+
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: ox + x * scale, y: oy + y * scale)
+            }
+            func circlePath(cx: CGFloat, cy: CGFloat, r: CGFloat) -> Path {
+                Path(ellipseIn: CGRect(x: ox + (cx - r) * scale, y: oy + (cy - r) * scale, width: r * 2 * scale, height: r * 2 * scale))
+            }
+
+            switch page {
+            case .options:
+                context.stroke(circlePath(cx: 8, cy: 8, r: 6.0), with: shading, style: strokeStyle)
+                context.stroke(
+                    circlePath(cx: 8, cy: 8, r: 3.1),
+                    with: .color(color.opacity(0.52)),
+                    style: StrokeStyle(lineWidth: 1.2 * scale, lineCap: .round, lineJoin: .round)
+                )
+                var sweep = Path()
+                sweep.move(to: pt(8, 8))
+                sweep.addLine(to: pt(12.2, 3.8))
+                context.stroke(sweep, with: shading, style: strokeStyle)
+                context.fill(circlePath(cx: 8, cy: 8, r: 1.25), with: shading)
+
+            case .configuration:
+                var tracks = Path()
+                tracks.move(to: pt(2.2, 5.2)); tracks.addLine(to: pt(3.6, 5.2))
+                tracks.move(to: pt(7.6, 5.2)); tracks.addLine(to: pt(13.8, 5.2))
+                tracks.move(to: pt(2.2, 10.8)); tracks.addLine(to: pt(8.4, 10.8))
+                tracks.move(to: pt(12.4, 10.8)); tracks.addLine(to: pt(13.8, 10.8))
+                context.stroke(tracks, with: shading, style: strokeStyle)
+                context.stroke(circlePath(cx: 5.6, cy: 5.2, r: 2.0), with: shading, style: strokeStyle)
+                context.stroke(circlePath(cx: 10.4, cy: 10.8, r: 2.0), with: shading, style: strokeStyle)
+
+            case .plugins:
+                var plug = Path()
+                plug.move(to: pt(5.8, 2.2)); plug.addLine(to: pt(5.8, 5.2))
+                plug.move(to: pt(10.2, 2.2)); plug.addLine(to: pt(10.2, 5.2))
+                plug.move(to: pt(3.8, 5.2))
+                plug.addLine(to: pt(12.2, 5.2))
+                plug.addLine(to: pt(12.2, 7.6))
+                plug.addArc(center: pt(8, 7.6), radius: 4.2 * scale, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
+                plug.closeSubpath()
+                plug.move(to: pt(8, 11.8)); plug.addLine(to: pt(8, 14.2))
+                context.stroke(plug, with: shading, style: strokeStyle)
+
+            case .ai:
+                let rect = CGRect(x: ox + 2.0 * scale, y: oy + 2.6 * scale, width: 12.0 * scale, height: 10.8 * scale)
+                context.stroke(Path(roundedRect: rect, cornerRadius: 2.4 * scale), with: shading, style: strokeStyle)
+                var prompt = Path()
+                prompt.move(to: pt(5.2, 6.2))
+                prompt.addLine(to: pt(7.4, 8.0))
+                prompt.addLine(to: pt(5.2, 9.8))
+                prompt.move(to: pt(8.8, 9.8))
+                prompt.addLine(to: pt(11.2, 9.8))
+                context.stroke(prompt, with: shading, style: strokeStyle)
+
+            case .settings:
+                var hex = Path()
+                hex.move(to: pt(8, 1.9))
+                hex.addLine(to: pt(13.1, 4.85))
+                hex.addQuadCurve(to: pt(13.6, 5.75), control: pt(13.6, 5.15))
+                hex.addLine(to: pt(13.6, 10.25))
+                hex.addQuadCurve(to: pt(13.1, 11.15), control: pt(13.6, 10.85))
+                hex.addLine(to: pt(8, 14.1))
+                hex.addLine(to: pt(2.9, 11.15))
+                hex.addQuadCurve(to: pt(2.4, 10.25), control: pt(2.4, 10.85))
+                hex.addLine(to: pt(2.4, 5.75))
+                hex.addQuadCurve(to: pt(2.9, 4.85), control: pt(2.4, 5.15))
+                hex.closeSubpath()
+                context.stroke(hex, with: shading, style: strokeStyle)
+                context.stroke(circlePath(cx: 8, cy: 8, r: 2.1), with: shading, style: strokeStyle)
+            }
         }
+        .frame(width: 16, height: 16)
+        .accessibilityHidden(true)
     }
 }
 
@@ -520,10 +599,10 @@ struct RootView: View {
         let isSelected = store.page == page
         return Button { store.page = page } label: {
             HStack(spacing: 8) {
-                Image(systemName: page.symbol)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(isSelected && controlActiveState != .inactive ? Theme.accent : .secondary)
-                    .frame(width: 16, alignment: .center)
+                SidebarPageIcon(
+                    page: page,
+                    color: isSelected && controlActiveState != .inactive ? Theme.accent : Color.secondary
+                )
                 Text(page.rawValue)
                     .font(.system(size: 13, weight: isSelected ? .medium : .regular))
                     .foregroundStyle(isSelected ? Theme.ink : .secondary)

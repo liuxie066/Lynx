@@ -143,7 +143,7 @@ struct OnboardingView: View {
             stepTitle(
                 "步骤 2 / 2 · 默认监控标的",
                 "选择你的第一组标的",
-                "导入后默认同时开启 CSP 与 CC，并预填参考行权价（可在「配置」页随时修改）。CSP 最高行权价限定愿意接货的最高价（实际不超过现价）；CC 最低行权价限定愿意卖出的最低价（不低于现价，开启实盘持仓校验时同时不低于持仓平均成本 × 1.02）。"
+                "导入后按预设开启 CSP / CC 并预填参考行权价（可在「监控配置」页随时修改）。CSP 最高行权价限定愿意接货的最高价（实际不超过现价）；CC 最低行权价限定愿意卖出的最低价（不低于现价，开启实盘持仓校验时同时不低于持仓平均成本 × 1.02）。"
             )
             Card {
                 ForEach(Market.allCases) { market in
@@ -202,7 +202,7 @@ struct OnboardingView: View {
                     .buttonStyle(.borderedProminent).tint(Theme.accentProminent)
             }
             if store.checking {
-                Text("连接检查仍在进行，完成引导后可在期权页手动刷新。")
+                Text("连接检查仍在进行，完成引导后可在期权雷达页手动刷新。")
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
@@ -219,7 +219,8 @@ struct OnboardingView: View {
 
     private func ccStrikeSummary(preset: DefaultStockPreset, existing: WatchStock?) -> String {
         guard let existing else {
-            return "≥ \(preset.defaultCCMinStrike) \(preset.market.currency)"
+            guard let strike = preset.defaultCCMinStrike else { return "未开启" }
+            return "≥ \(strike) \(preset.market.currency)"
         }
         guard existing.cc.enabled else { return "未开启" }
         let strike = existing.cc.minStrike.trimmingCharacters(in: .whitespacesAndNewlines)
