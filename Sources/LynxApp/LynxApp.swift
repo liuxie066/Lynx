@@ -356,10 +356,29 @@ private struct SidebarToggleNSButton: NSViewRepresentable {
     }
 }
 
+enum MainWindowMetrics {
+    static let minOuterSize = NSSize(width: 1180, height: 720)
+    // RootView ignores the top safe area for its background, while SwiftUI sizes the frame
+    // inside the 40pt compact titlebar safe area (680 + 40 == 720 outer frame height).
+    static let minSafeAreaHeight: CGFloat = 680
+}
+
 // Configures the native unified macOS titlebar so traffic lights align cleanly at y ≈ 26pt with zero toolbar clutter.
-private struct WindowChromeConfigurator: NSViewRepresentable {
+struct WindowChromeConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> ChromeProbe { ChromeProbe() }
     func updateNSView(_ view: ChromeProbe, context: Context) { view.configureWindow() }
+
+    @MainActor
+    static func apply(to window: NSWindow) {
+        if window.toolbar == nil {
+            window.toolbar = NSToolbar(identifier: "LynxChromeToolbar")
+        }
+        window.toolbarStyle = .unifiedCompact
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.isMovableByWindowBackground = true
+    }
 
     final class ChromeProbe: NSView {
         private static let configuredWindows = NSHashTable<NSWindow>.weakObjects()
@@ -368,19 +387,16 @@ private struct WindowChromeConfigurator: NSViewRepresentable {
             configureWindow()
         }
         func configureWindow() {
-            guard let window, !Self.configuredWindows.contains(window) else { return }
-            Self.configuredWindows.add(window)
-            if window.toolbar == nil {
-                window.toolbar = NSToolbar(identifier: "LynxChromeToolbar")
+            guard let window else { return }
+            let firstTime = !Self.configuredWindows.contains(window)
+            if firstTime {
+                Self.configuredWindows.add(window)
             }
-            window.toolbarStyle = .unifiedCompact
-            window.titleVisibility = .hidden
-            window.titlebarAppearsTransparent = true
-            window.titlebarSeparatorStyle = .none
-            window.isMovableByWindowBackground = true
-            window.minSize = NSSize(width: 1180, height: 720)
-            DispatchQueue.main.async { [weak window] in
-                window?.makeFirstResponder(nil)
+            WindowChromeConfigurator.apply(to: window)
+            if firstTime {
+                DispatchQueue.main.async { [weak window] in
+                    window?.makeFirstResponder(nil)
+                }
             }
         }
     }
@@ -593,7 +609,10 @@ struct RootView: View {
             store.applyAppearance(newValue)
         }
         .font(.system(size: 13)).foregroundStyle(Theme.ink)
-        .frame(minWidth: 1180, minHeight: 680)
+        .frame(
+            minWidth: MainWindowMetrics.minOuterSize.width,
+            minHeight: MainWindowMetrics.minSafeAreaHeight
+        )
     }
 
     private func navigationButton(_ page: Page) -> some View {

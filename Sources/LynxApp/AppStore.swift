@@ -61,6 +61,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     let resultsURL: URL
     let historyCacheURL: URL
     let scanLogger: ScanLogger
+    let relaunchArguments: [String]
     private var canSave = true
     private var canSaveResults = true
     private var checkTask: Task<Void, Never>?
@@ -114,13 +115,14 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         autoSelectMarket: Bool = false,
         now: Date = Date(),
         resetOnboarding: Bool = CommandLine.arguments.contains("--reset-onboarding"),
-        logPolicy: ScanLogPolicy = ScanLogPolicy()
+        logPolicy: ScanLogPolicy = ScanLogPolicy(),
+        commandLineArguments: [String] = CommandLine.arguments
     ) {
         self.preview = preview
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let args = CommandLine.arguments
-        let overrideIndex = args.firstIndex(of: "--data-directory")
-        let override = overrideIndex.flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1], isDirectory: true).appendingPathComponent("configuration.json") : nil }
+        let overridePath = AppUpdater.dataDirectoryOverride(from: commandLineArguments)
+        let override = overridePath.map { URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("configuration.json") }
+        relaunchArguments = AppUpdater.relaunchArguments(from: commandLineArguments)
         file = ConfigurationFile(url: configurationURL ?? override ?? support.appendingPathComponent("Lynx/configuration.json"))
         let dataDir = file.url.deletingLastPathComponent()
         resultsURL = dataDir.appendingPathComponent("results.json")
@@ -910,8 +912,13 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         guard !preview, let staged = stagedUpdate else { return false }
         if case .installing = updateState { return false }
         let target = appBundleURL
+        let relaunchArgs = relaunchArguments
         let installer = installAppUpdate ?? { stagedURL, targetURL in
-            try AppUpdater.scheduleReplaceAndRelaunch(stagedAppURL: stagedURL, targetAppURL: targetURL)
+            try AppUpdater.scheduleReplaceAndRelaunch(
+                stagedAppURL: stagedURL,
+                targetAppURL: targetURL,
+                relaunchArguments: relaunchArgs
+            )
         }
         do {
             try installer(staged.stagedAppURL, target)

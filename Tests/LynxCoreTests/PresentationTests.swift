@@ -282,3 +282,34 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     )
     #expect(menuLive.tone == .success && menuLive.text.hasPrefix("开市"))
 }
+
+@Test @MainActor func mainWindowOuterFrameReachesExactMinimum1180x720() {
+    _ = NSApplication.shared
+    let store = AppStore(preview: true)
+    let window = NSWindow(
+        contentRect: NSRect(x: 60, y: 50, width: 1320, height: 820),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+        backing: .buffered,
+        defer: false
+    )
+    window.isReleasedWhenClosed = false
+    defer {
+        window.contentView = nil
+        window.close()
+    }
+    let hosting = NSHostingView(rootView: RootView().environmentObject(store))
+    window.contentView = hosting
+    WindowChromeConfigurator.apply(to: window)
+    window.layoutIfNeeded()
+    #expect(window.minSize == MainWindowMetrics.minOuterSize)
+
+    // Resizing to the exact target minimum outer frame (1180x720) must not be inflated by the unifiedCompact titlebar.
+    window.setFrame(NSRect(x: 60, y: 50, width: 1180, height: 720), display: false)
+    window.layoutIfNeeded()
+    #expect(window.frame.size == MainWindowMetrics.minOuterSize)
+
+    // Shrinking below the minimum outer frame must clamp cleanly at 1180x720.
+    window.setFrame(NSRect(x: 60, y: 50, width: 900, height: 500), display: false)
+    window.layoutIfNeeded()
+    #expect(window.frame.size == MainWindowMetrics.minOuterSize)
+}
