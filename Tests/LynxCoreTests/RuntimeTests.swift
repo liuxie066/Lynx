@@ -264,3 +264,62 @@ actor ScanCounter {
     #expect(disableResp["ok"] as? Bool == true)
     #expect(store.checkAccountCoverage == false)
 }
+
+@Test @MainActor func refreshAwaitsInFlightCoverageAccountAutoSelectionWithoutCancelling() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = AppStore(preview: false, configurationURL: folder.appendingPathComponent("configuration.json"))
+    store.market = .hk
+    try store.addStock(code: "00700")
+    var cc = StrategySettings(); cc.enabled = true; cc.minStrike = "350"
+    store.settings(stockID: "hk.00700", strategy: .cc).wrappedValue = cc
+
+    let scanCount = ScanCounter()
+    store.listRealAccounts = { _ in
+        try await Task.sleep(for: .milliseconds(80))
+        return [
+            OpenDAccountSummary(accID: 100001, accType: 1, markets: [.hk], maskedLabel: "10***01", hasAssets: false),
+            OpenDAccountSummary(accID: 280016, accType: 1, markets: [.hk, .us], maskedLabel: "28***16", hasAssets: true)
+        ]
+    }
+    store.scan = { _, market, stocks in
+        await scanCount.step()
+        return .result(MarketResult(
+            market: market,
+            startedAt: Date(),
+            completedAt: Date(),
+            stocks: stocks.map { StockResult(stock: $0, strategy: .cc) }
+        ))
+    }
+
+    // Immediately refreshing right after enabling checkAccountCoverage must wait for auto-selection rather than cancelling.
+    store.setCheckAccountCoverage(true)
+    store.refresh()
+    while store.refreshing { try await Task.sleep(for: .milliseconds(10)) }
+
+    #expect(store.coverageAccountID == "280016")
+    #expect(await scanCount.count == 1)
+    #expect(store.record(.hk).stale == false)
+    #expect(store.record(.hk).message == "刷新成功")
+
+    // Disabling checkAccountCoverage while refresh is waiting must cancel immediately without hanging or scanning.
+    store.setCheckAccountCoverage(false)
+    store.listRealAccounts = { _ in
+        try await Task.sleep(for: .seconds(5))
+        return [OpenDAccountSummary(accID: 280016, accType: 1, markets: [.hk], maskedLabel: "28***16", hasAssets: true)]
+    }
+    store.setCheckAccountCoverage(true)
+    store.refresh()
+    try await Task.sleep(for: .milliseconds(20))
+    store.setCheckAccountCoverage(false)
+    while store.refreshing { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(await scanCount.count == 1)
+}
+
+@Test @MainActor func openDInstallCancellationClassifiesURLErrorCancelledWithoutFailure() {
+    #expect(AppStore.isOpenDInstallCancellation(CancellationError(), taskCancelled: false))
+    #expect(AppStore.isOpenDInstallCancellation(URLError(.cancelled), taskCancelled: false))
+    #expect(AppStore.isOpenDInstallCancellation(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled), taskCancelled: false))
+    #expect(AppStore.isOpenDInstallCancellation(URLError(.networkConnectionLost), taskCancelled: true))
+    #expect(!AppStore.isOpenDInstallCancellation(URLError(.timedOut), taskCancelled: false))
+}

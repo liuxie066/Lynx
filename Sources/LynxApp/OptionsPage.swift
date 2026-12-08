@@ -121,7 +121,7 @@ struct OptionDisplayRow: Identifiable {
     var annual: String { percent(annualYield) }
     var distance: String { percent(distanceValue) }
     var collateral: String { cash.map(money) ?? shares.map { "\($0) 股" } ?? "不可用" }
-    var currencySymbol: String { stockID.hasPrefix("HK.") ? "HK$" : "$" }
+    var currencySymbol: String { stockID.lowercased().hasPrefix("hk.") ? "HK$" : "$" }
     var expiryLabel: String {
         let parts = expiry.split(separator: "-")
         guard parts.count == 3, let month = Int(parts[1]), let day = Int(parts[2]) else { return expiry }
@@ -272,10 +272,10 @@ struct OptionsCard: View {
             }.width(min: 66, ideal: 76)
             TableColumn("行权价") { row in
                 cell(row) { secondaryNumber(row.currencySymbol + row.strike, child: row.child) }
-            }.width(min: 64, ideal: 74)
+            }.width(min: 74, ideal: 84)
             TableColumn("每手净权利金") { row in
                 cell(row) { heroNumber(row.currencySymbol + row.premium, size: row.child ? 12 : (row.rank != nil ? 13.5 : 13), emphasized: !row.child) }
-            }.width(min: 84, ideal: 94)
+            }.width(min: 94, ideal: 104)
             TableColumn("持有期收益率") { row in
                 cell(row) { heroNumber(row.yield, size: row.child ? 12.5 : (row.rank != nil ? 15 : 13.5), emphasized: !row.child, accent: row.rank != nil) }
             }.width(min: 86, ideal: 96)
@@ -287,7 +287,7 @@ struct OptionsCard: View {
             }.width(min: 68, ideal: 76)
             TableColumn(strategy == .csp ? "担保现金" : "担保股数") { row in
                 cell(row) { secondaryNumber((row.cash == nil ? "" : row.currencySymbol) + row.collateral, child: row.child) }
-            }.width(min: 80, ideal: 88)
+            }.width(min: 92, ideal: 104)
             TableColumn("距上次推荐变化") { row in
                 cell(row) {
                     let highlight = row.change == "新增" || row.change.hasPrefix("上升")

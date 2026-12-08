@@ -350,9 +350,15 @@ final class BrokerSession {
         if let cached = calendarCache[key] { return cached }
         let reply: CalendarReply = try request(.calendar, CalendarRequest(market: market, beginTime: begin, endTime: end))
         let days = reply.tradeDateList ?? []
-        guard !days.isEmpty else { throw AnalysisError.message("交易日历缺失或类型未知") }
+        if days.isEmpty {
+            // OpenD publishes future trading dates only through the current calendar year.
+            // An empty 2027 probe has no conflict with the reviewed static 2027 schedule,
+            // so allow it without caching the empty reply as shared evidence.
+            if verified2027 { return [] }
+            throw AnalysisError.message("交易日历缺失或类型未知")
+        }
         var observed: [String: Int] = [:]
-        var shareable = !days.isEmpty
+        var shareable = true
         for day in days {
             let date = String(day.time.prefix(10))
             guard let type = day.tradeDateType, [0,1,2].contains(type) else { throw AnalysisError.message("交易日历缺失或类型未知") }
@@ -381,10 +387,19 @@ final class BrokerSession {
         var sessions = try calendarDays(market: marketCode, begin: first, end: end).map { String($0.time.prefix(10)) }
         if today.hasPrefix("2026-"), last > "2026-12-31" {
             let futureEnd = min(last, "2027-12-31")
-            _ = try calendarDays(market: marketCode, begin: "2027-01-01", end: futureEnd, verified2027: true)
-            let official = market == .us ? USCalendar.schedule2027() : HKCalendar.schedule2027()
-            sessions += official.keys.filter { $0 <= futureEnd }
-            end = futureEnd
+            do {
+                _ = try calendarDays(market: marketCode, begin: "2027-01-01", end: futureEnd, verified2027: true)
+                let official = market == .us ? USCalendar.schedule2027() : HKCalendar.schedule2027()
+                sessions += official.keys.filter { $0 <= futureEnd }
+                end = futureEnd
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if fatalConnectionError != nil { throw error }
+                // Non-fatal 2027 calendar conflict or provider rejection: keep 2026 sessions
+                // and cap coverage at 2026-12-31 so 2026 expiries remain computable while
+                // 2027 expiries fail closed (expiry > calendarEnd).
+            }
         }
         return (sessions, end)
     }

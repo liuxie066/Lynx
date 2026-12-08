@@ -751,6 +751,125 @@ struct SettingsPage: View {
                 }.font(.callout).padding(Theme.inset)
             }
         }
+
+        VStack(alignment: .leading, spacing: 10) {
+            pageSectionTitle("自动更新")
+            Card {
+                settingRow("应用版本 · v\(store.currentAppVersion)", detail: updateStatusDetail) {
+                    updateActionControl
+                }
+                Divider()
+                settingRow("空闲时自动安装更新", detail: "更新下载完成后，当这台电脑 10 分钟无操作且没有任务运行时，自动重启应用完成安装。") {
+                    HStack(spacing: 10) {
+                        if store.preferences.isAutoUpdateCustomized {
+                            Text("已自定义")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Theme.segmentTrack))
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    store.resetAutoUpdatePreferences()
+                                }
+                                store.showToast("已恢复默认更新设置")
+                            } label: {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("恢复默认更新设置")
+                            .accessibilityLabel("恢复默认更新设置")
+                        }
+                        Toggle("空闲时自动安装更新", isOn: Binding(
+                            get: { store.preferences.autoInstallUpdatesOnIdle },
+                            set: { enabled in
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    store.preference(\.autoInstallUpdatesOnIdle).wrappedValue = enabled
+                                }
+                                store.showToast(enabled ? "已开启空闲时自动安装更新" : "已关闭空闲时自动安装更新")
+                            }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .tint(Theme.accentProminent)
+                    }
+                }
+                if store.preferences.autoInstallUpdatesOnIdle {
+                    Divider()
+                    settingRow("自动更新时段", detail: "按本机时间（\(TimeZone.current.identifier)）计算，仅在时段内且空闲无任务时自动重启更新。") {
+                        Picker("自动更新时段", selection: Binding(
+                            get: { store.preferences.autoUpdateWindow },
+                            set: { window in
+                                store.preference(\.autoUpdateWindow).wrappedValue = window
+                                store.showToast("已更新自动更新时段")
+                            }
+                        )) {
+                            ForEach(AutoUpdateWindow.allCases) { window in
+                                Text(window.title).tag(window)
+                            }
+                        }
+                        .frame(width: 210)
+                        .labelsHidden()
+                        .controlSize(.large)
+                    }
+                }
+                if case let .failed(message) = store.updateState {
+                    VStack(spacing: 0) {
+                        Divider()
+                        Text(message)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.error)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, Theme.inset)
+                            .padding(.vertical, 12)
+                            .background(Rectangle().fill(Theme.subtle))
+                    }
+                }
+            }
+        }
+    }
+
+    private var updateStatusDetail: String {
+        if store.preview { return "离线预览模式不联网检查或安装更新。" }
+        switch store.updateState {
+        case .idle:
+            return "从官方 GitHub Release 检查稳定版并校验 SHA-256 与签名。"
+        case .checking:
+            return "正在检查官方最新版本…"
+        case .upToDate(let checkedAt):
+            return "当前已是最新版本（上次检查 \(checkedAt.formatted(date: .omitted, time: .shortened))）。"
+        case .available(let release):
+            return "发现新版本 v\(release.version)，准备后台下载…"
+        case .downloading(_, let fraction, let detail):
+            if let fraction {
+                return "\(detail)（\(Int((fraction * 100).rounded()))%）"
+            }
+            return detail
+        case .readyToInstall(let staged):
+            return "v\(staged.release.version) 已下载并校验通过；可立即重启或等待空闲自动安装。"
+        case .installing(let version):
+            return "正在重启并安装 v\(version)…"
+        case .failed:
+            return "检查或升级未完成，当前运行版本不受影响。"
+        }
+    }
+
+    @ViewBuilder private var updateActionControl: some View {
+        switch store.updateState {
+        case .checking, .available, .downloading, .installing:
+            ProgressView().controlSize(.small)
+        case .readyToInstall:
+            Button("立即重启更新") { store.installStagedUpdateNow() }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accentProminent)
+                .disabled(store.preview)
+        case .idle, .upToDate, .failed:
+            Button("检查更新") { store.checkForAppUpdates(manual: true) }
+                .disabled(store.preview)
+        }
     }
 
     private func footer(_ text: String) -> some View {

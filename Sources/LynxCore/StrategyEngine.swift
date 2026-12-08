@@ -97,6 +97,8 @@ public struct Preferences: Codable, Equatable, Sendable {
     public var onboardingCompleted: Bool? = nil
     public var closeReminderShown = false
     public var appearance: AppearanceMode = .system
+    public var autoInstallUpdatesOnIdle = false
+    public var autoUpdateWindow: AutoUpdateWindow = .anytime
     public init() {}
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -106,6 +108,15 @@ public struct Preferences: Codable, Equatable, Sendable {
         onboardingCompleted = try container.decodeIfPresent(Bool.self, forKey: .onboardingCompleted)
         closeReminderShown = try container.decodeIfPresent(Bool.self, forKey: .closeReminderShown) ?? false
         appearance = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearance) ?? .system
+        autoInstallUpdatesOnIdle = try container.decodeIfPresent(Bool.self, forKey: .autoInstallUpdatesOnIdle) ?? false
+        autoUpdateWindow = try container.decodeIfPresent(AutoUpdateWindow.self, forKey: .autoUpdateWindow) ?? .anytime
+    }
+    public var isAutoUpdateCustomized: Bool {
+        autoInstallUpdatesOnIdle != false || autoUpdateWindow != .anytime
+    }
+    public mutating func resetAutoUpdatePreferences() {
+        autoInstallUpdatesOnIdle = false
+        autoUpdateWindow = .anytime
     }
     public func validate() throws {
         guard [0, 10, 30, 60].contains(refreshMinutes) else { throw AnalysisError.message("刷新间隔仅支持关闭、10、30、60 分钟") }

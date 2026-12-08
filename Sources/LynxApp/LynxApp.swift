@@ -460,6 +460,30 @@ struct RootView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(CanvasBackground())
+                .overlay(alignment: .top) {
+                    if let toast = store.toastMessage {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Theme.success)
+                            Text(toast)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Theme.ink)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Theme.panel)
+                                .overlay(Capsule(style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+                                .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
+                        )
+                        .padding(.top, 12)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .allowsHitTesting(false)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.18), value: store.toastMessage)
             }
 
             // Pinned sidebar toggle right beside the green traffic light (40pt compact titlebar, aligned on y = 20pt).
