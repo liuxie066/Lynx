@@ -7,21 +7,25 @@ import LynxCore
 struct OptionsPage: View {
     @EnvironmentObject private var store: AppStore
 
-    private var statusInfo: (label: String, color: Color) {
-        let record = store.record(store.market)
-        if store.preview { return ("离线预览", .secondary) }
-        if store.refreshing { return (store.progress.isEmpty ? "刷新中" : store.progress, Theme.accent) }
-        if !store.futuPluginEnabled { return ("插件已停用", .secondary) }
-        if store.connectionFault != nil || record.message.contains("失败") || record.message.contains("异常") || record.message.contains("无法") {
-            return ("连接异常", Theme.error)
+    private var statusBadge: MenuBarPresentation.StatusBadge {
+        OptionPresentation.statusBadge(
+            record: store.record(store.market),
+            refreshing: store.refreshing,
+            progress: store.progress,
+            preview: store.preview,
+            futuPluginEnabled: store.futuPluginEnabled,
+            connectionFault: store.connectionFault
+        )
+    }
+
+    private func color(for tone: MenuBarPresentation.Tone) -> Color {
+        switch tone {
+        case .success: return Theme.success
+        case .warning: return Theme.warning
+        case .error: return Theme.error
+        case .accent: return Theme.accent
+        case .neutral: return .secondary
         }
-        if record.message.contains("休市") {
-            return ("休市", Theme.warning)
-        }
-        if record.result != nil || store.lastHandshake != nil {
-            return ("开市", Theme.success)
-        }
-        return ("等待行情", .secondary)
     }
 
     private var cadenceText: String {
@@ -33,7 +37,8 @@ struct OptionsPage: View {
 
     var body: some View {
         let record = store.record(store.market)
-        let badge = statusInfo
+        let badge = statusBadge
+        let badgeColor = color(for: badge.tone)
         HStack(spacing: 16) {
             MarketPicker()
             Spacer(minLength: 16)
@@ -42,18 +47,19 @@ struct OptionsPage: View {
                     if store.refreshing {
                         ProgressView().controlSize(.mini)
                     } else {
-                        Circle().fill(badge.color).frame(width: 6, height: 6)
+                        Circle().fill(badgeColor).frame(width: 6, height: 6)
                     }
-                    Text(badge.label)
+                    Text(badge.text)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(badge.color == Theme.error || badge.color == Theme.warning ? badge.color : .secondary)
+                        .foregroundStyle(badge.tone == .error || badge.tone == .warning ? badgeColor : .secondary)
                 }
                 .help(store.refreshing ? store.progress : record.message)
 
                 if let result = record.result {
+                    let showStaleSuffix = record.stale && badge.text != "历史参考"
                     Text("·")
                         .foregroundStyle(.quaternary)
-                    Text("上次成功 \(result.completedAt.formatted(date: .omitted, time: .shortened))\(record.stale ? " · 历史参考" : "")")
+                    Text("上次成功 \(result.completedAt.formatted(date: .omitted, time: .shortened))\(showStaleSuffix ? " · 历史参考" : "")")
                         .font(.system(size: 12))
                         .foregroundStyle(record.stale ? Theme.warning : .secondary)
                         .monospacedDigit()
@@ -131,6 +137,35 @@ struct OptionDisplayRow: Identifiable {
 
 // Keep presentation linear in the visible contracts; the native Table owns scrolling/reuse.
 enum OptionPresentation {
+    static func statusBadge(
+        record: MarketRecord,
+        refreshing: Bool,
+        progress: String = "",
+        preview: Bool,
+        futuPluginEnabled: Bool,
+        connectionFault: String?
+    ) -> MenuBarPresentation.StatusBadge {
+        if preview { return .init(text: "离线预览", tone: .neutral) }
+        if refreshing { return .init(text: progress.isEmpty ? "刷新中" : progress, tone: .accent) }
+        if !futuPluginEnabled { return .init(text: "插件已停用", tone: .neutral) }
+        if connectionFault != nil || record.message.contains("失败") || record.message.contains("异常") || record.message.contains("无法") {
+            return .init(text: "连接异常", tone: .error)
+        }
+        if record.message.contains("休市") {
+            return .init(text: "休市", tone: .warning)
+        }
+        if record.message.contains("数据不完整") {
+            return .init(text: "数据不完整", tone: .warning)
+        }
+        if record.result != nil && !record.stale {
+            return .init(text: "开市", tone: .success)
+        }
+        if record.result != nil {
+            return .init(text: "历史参考", tone: .warning)
+        }
+        return .init(text: "等待行情", tone: .neutral)
+    }
+
     static func rows(result: MarketResult, strategy: Strategy, expanded: Set<String>, changes: [String: String]) -> [OptionDisplayRow] {
         let groups = Dictionary(result.stocks.filter { $0.strategy == strategy }.map { ($0.stock.id, $0) }, uniquingKeysWith: { first, _ in first })
         return result.representatives(strategy).enumerated().flatMap { rank, best in
