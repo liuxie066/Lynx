@@ -405,23 +405,24 @@ public enum StrategyEngine {
                        + max(premium * Double(shares) * 0.0000206, 0.01) + 0.01)
     }
     public static func evaluate(_ e: OptionEvidence, policy p: EffectivePolicy, market: Market, now: Date) -> Evaluation {
-        if e.bid == 0, let ask = e.ask, ask > 0, ask.isFinite {
-            return Evaluation(candidate: nil, reasons: ["当前没有有效买价"], incomplete: false)
-        }
         var gaps = e.unavailable
         func positive(_ value: Double?) -> Bool { value.map { $0.isFinite && $0 > 0 } ?? false }
-        if !positive(e.bid) || !positive(e.ask) || (e.ask ?? 0) < (e.bid ?? 0) { gaps.append("买卖报价缺失、为零或倒挂") }
         if !positive(e.tick) { gaps.append("最小价位缺失") }
         if (e.multiplier ?? 0) <= 0 { gaps.append("真实合约股数缺失或冲突") }
+        if !e.spot.isFinite || e.spot <= 0 || !e.strike.isFinite || e.strike <= 0 || e.dte <= 0 { gaps.append("现价、行权价或期限无效") }
+        if let date = e.spotObservedAt, (0...300).contains(now.timeIntervalSince(date)) {} else { gaps.append("标的现价时间缺失或过期") }
+        if !(0...300).contains(now.timeIntervalSince(e.receivedAt)) { gaps.append("行情接收时间已过期") }
+        // A verified fresh zero bid proves the contract cannot be sold, without requiring metrics.
+        // Missing identity, contract size, tick or timestamps must never use this exception.
+        if gaps.isEmpty, e.bid == 0, let ask = e.ask, ask.isFinite, ask >= 0 {
+            return Evaluation(candidate: nil, reasons: [ask == 0 ? "当前没有有效买卖报价" : "当前没有有效买价"], incomplete: false)
+        }
+        if !positive(e.bid) || !positive(e.ask) || (e.ask ?? 0) < (e.bid ?? 0) { gaps.append("买卖报价缺失、为零或倒挂") }
         if !positive(e.iv) || !positive(e.rv) { gaps.append("IV 或期限匹配 RV 不可用") }
         if !positive(e.cnyRate) { gaps.append("CNY 汇率不可用") }
         if e.earningsBlocked == nil { gaps.append("财报日历覆盖不足") }
-        if !e.spot.isFinite || e.spot <= 0 || !e.strike.isFinite || e.strike <= 0 || e.dte <= 0 { gaps.append("现价、行权价或期限无效") }
         if let delta = e.delta, delta.isFinite, abs(delta) <= 1,
            (e.strategy == .csp ? delta <= 0 : delta >= 0) {} else { gaps.append("Delta 缺失或符号无效") }
-        if let date = e.spotObservedAt, (0...300).contains(now.timeIntervalSince(date)) {} else { gaps.append("标的现价时间缺失或过期") }
-        let age = now.timeIntervalSince(e.receivedAt)
-        if age < 0 || age > 300 { gaps.append("行情接收时间已过期") }
         guard gaps.isEmpty, let bid = e.bid, let ask = e.ask, let tick = e.tick, let shares = e.multiplier,
               let iv = e.iv, let rv = e.rv, let fx = e.cnyRate, let delta = e.delta else {
             return Evaluation(candidate: nil, reasons: gaps, incomplete: true)

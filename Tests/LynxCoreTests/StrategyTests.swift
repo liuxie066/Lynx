@@ -165,3 +165,151 @@ func saved040DeltaConfigurationStillAllows040(strategy: Strategy) throws {
     #expect(result.candidate != nil)
     #expect(result.reasons.isEmpty && !result.incomplete)
 }
+
+private let zeroQuotePairs: [(Double, Double)] = [(0, 2), (0, 0)]
+
+// Explicit timestamps keep these classification tests independent of wall-clock freshness.
+private func zeroQuoteEvidence(strategy: Strategy, bid: Double?, ask: Double?, now: Date) -> OptionEvidence {
+    var e = evidence(strategy: strategy)
+    e.bid = bid; e.ask = ask
+    e.receivedAt = now
+    e.spotObservedAt = now
+    return e
+}
+
+@Test(arguments: Strategy.allCases)
+func zeroQuotesWithMissingMetricsRemainOrdinaryExclusions(strategy: Strategy) throws {
+    let now = Date(timeIntervalSince1970: 1_796_000_000)
+    let p = try policy(strategy: strategy)
+    let missingMetrics: [(String, (inout OptionEvidence) -> Void)] = [
+        ("IV", { $0.iv = nil }),
+        ("RV", { $0.rv = nil }),
+        ("FX", { $0.cnyRate = nil }),
+        ("Delta", { $0.delta = nil }),
+        ("earnings", { $0.earningsBlocked = nil }),
+        ("all", { $0.iv = nil; $0.rv = nil; $0.cnyRate = nil; $0.delta = nil; $0.earningsBlocked = nil })
+    ]
+    for (bid, ask) in zeroQuotePairs {
+        for (metric, remove) in missingMetrics {
+            var e = zeroQuoteEvidence(strategy: strategy, bid: bid, ask: ask, now: now)
+            remove(&e)
+            let result = StrategyEngine.evaluate(e, policy: p, market: .us, now: now)
+            #expect(result.candidate == nil, "\(strategy) \(bid)/\(ask): \(metric)")
+            #expect(!result.incomplete, "\(strategy) \(bid)/\(ask): \(metric)")
+            #expect(!result.reasons.isEmpty)
+        }
+    }
+}
+
+@Test(arguments: Strategy.allCases)
+func zeroQuotesCannotHideBaseEvidenceGaps(strategy: Strategy) throws {
+    let now = Date(timeIntervalSince1970: 1_796_000_000)
+    let p = try policy(strategy: strategy)
+    let gaps: [(String, (inout OptionEvidence) -> Void)] = [
+        ("identity", { $0.unavailable = ["合约身份字段不一致"] }),
+        ("receipt stale", { $0.receivedAt = now.addingTimeInterval(-301) }),
+        ("receipt future", { $0.receivedAt = now.addingTimeInterval(1) }),
+        ("spot time missing", { $0.spotObservedAt = nil }),
+        ("spot time stale", { $0.spotObservedAt = now.addingTimeInterval(-301) }),
+        ("spot time future", { $0.spotObservedAt = now.addingTimeInterval(1) }),
+        ("tick missing", { $0.tick = nil }),
+        ("tick zero", { $0.tick = 0 }),
+        ("tick negative", { $0.tick = -0.01 }),
+        ("tick nonfinite", { $0.tick = .infinity }),
+        ("multiplier missing", { $0.multiplier = nil }),
+        ("multiplier zero", { $0.multiplier = 0 }),
+        ("multiplier negative", { $0.multiplier = -1 }),
+        ("spot zero", { $0.spot = 0 }),
+        ("spot negative", { $0.spot = -1 }),
+        ("spot nonfinite", { $0.spot = .nan }),
+        ("strike zero", { $0.strike = 0 }),
+        ("strike nonfinite", { $0.strike = .infinity }),
+        ("dte zero", { $0.dte = 0 })
+    ]
+    for (bid, ask) in zeroQuotePairs {
+        for (name, introduce) in gaps {
+            var e = zeroQuoteEvidence(strategy: strategy, bid: bid, ask: ask, now: now)
+            introduce(&e)
+            let result = StrategyEngine.evaluate(e, policy: p, market: .us, now: now)
+            #expect(result.candidate == nil, "\(strategy) \(bid)/\(ask): \(name)")
+            #expect(result.incomplete, "\(strategy) \(bid)/\(ask): \(name)")
+            #expect(!result.reasons.isEmpty)
+        }
+    }
+}
+
+@Test(arguments: Strategy.allCases)
+func malformedQuotesRemainIncomplete(strategy: Strategy) throws {
+    let now = Date(timeIntervalSince1970: 1_796_000_000)
+    let p = try policy(strategy: strategy)
+    let abnormal: [(Double?, Double?)] = [
+        (nil, 0), (0, nil), (nil, 2), (2, nil), (1, 0),
+        (-1, 0), (0, -1), (-1, 2), (2, -1),
+        (.nan, 0), (0, .nan), (.infinity, 0), (0, .infinity),
+        (.nan, 2), (2, .infinity), (2, 1)
+    ]
+    for (bid, ask) in abnormal {
+        let e = zeroQuoteEvidence(strategy: strategy, bid: bid, ask: ask, now: now)
+        let result = StrategyEngine.evaluate(e, policy: p, market: .us, now: now)
+        #expect(result.candidate == nil)
+        #expect(result.incomplete)
+        #expect(!result.reasons.isEmpty)
+    }
+}
+
+@Test(arguments: Strategy.allCases)
+func zeroQuoteExclusionsAdvanceNotificationBaselineButEvidenceGapsDoNot(strategy: Strategy) throws {
+    let now = Date(timeIntervalSince1970: 1_796_000_000)
+    let p = try policy(strategy: strategy)
+    let stock = try WatchStock(market: .us, code: "TEST")
+    for (bid, ask) in zeroQuotePairs {
+        var seed = StockResult(stock: stock, strategy: strategy)
+        var seedEvidence = zeroQuoteEvidence(strategy: strategy, bid: 2.01, ask: 2.12, now: now)
+        seedEvidence.id = "previous"
+        seed.candidates = [Candidate(evidence: seedEvidence, policy: p, sellLimit: 2, fee: 3,
+                                     netPremium: 97, holdingYield: 0.02, annualYield: 0.02,
+                                     distance: 0.1, collateral: 5000, spread: 0.1)]
+        var record = MarketRecord()
+        let seeded = MarketResult(market: .us, startedAt: now, completedAt: now, stocks: [seed])
+        #expect(record.accept(seeded).isEmpty)
+        #expect(record.baseline[strategy.rawValue] == ["previous"])
+
+        var e = zeroQuoteEvidence(strategy: strategy, bid: bid, ask: ask, now: now)
+        e.iv = nil; e.rv = nil; e.delta = nil; e.cnyRate = nil; e.earningsBlocked = nil
+        e.unavailable = ["合约身份字段不一致"]
+        let missing = StrategyEngine.evaluate(e, policy: p, market: .us, now: now)
+        var row = StockResult(stock: stock, strategy: strategy)
+        row.incomplete = missing.incomplete; row.reasons = missing.reasons
+        let incomplete = MarketResult(market: .us, startedAt: now, completedAt: now, stocks: [row])
+        #expect(!incomplete.complete)
+        #expect(record.accept(incomplete).isEmpty)
+        #expect(record.baseline[strategy.rawValue] == ["previous"])
+
+        e.unavailable = []
+        let excluded = StrategyEngine.evaluate(e, policy: p, market: .us, now: now)
+        row.incomplete = excluded.incomplete; row.reasons = excluded.reasons
+        let complete = MarketResult(market: .us, startedAt: now, completedAt: now, stocks: [row])
+        #expect(complete.complete)
+        #expect(record.accept(complete) == [strategy])
+        #expect(record.baseline[strategy.rawValue] == [])
+        #expect(record.lastSuccess == now)
+        #expect(record.accept(complete).isEmpty)
+    }
+}
+
+@Test(arguments: Strategy.allCases)
+func zeroQuoteClassificationPreservesValidFreshnessBoundaries(strategy: Strategy) throws {
+    let now = Date(timeIntervalSince1970: 1_796_000_000)
+    let p = try policy(strategy: strategy)
+    for (bid, ask) in zeroQuotePairs {
+        for age in [TimeInterval(0), TimeInterval(300)] {
+            var e = zeroQuoteEvidence(strategy: strategy, bid: bid, ask: ask, now: now)
+            e.receivedAt = now.addingTimeInterval(-age)
+            e.spotObservedAt = now.addingTimeInterval(-age)
+            let result = StrategyEngine.evaluate(e, policy: p, market: .us, now: now)
+            #expect(result.candidate == nil)
+            #expect(!result.incomplete)
+            #expect(result.reasons == [ask == 0 ? "当前没有有效买卖报价" : "当前没有有效买价"])
+        }
+    }
+}
