@@ -322,6 +322,31 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         heartbeatTask?.cancel()
         heartbeatTask = nil
     }
+    static func formatOpenDVersion(installedVersion: String?, serverVersion: Int?) -> String? {
+        let serverPrefix: String? = serverVersion.flatMap { ver in
+            guard ver > 0 else { return nil }
+            return ver >= 100 ? "\(ver / 100).\(ver % 100)" : "\(ver)"
+        }
+        if let raw = installedVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let normalized = (raw.hasPrefix("v") || raw.hasPrefix("V")) ? String(raw.dropFirst()) : raw
+            if let serverPrefix {
+                if normalized == serverPrefix || normalized.hasPrefix("\(serverPrefix).") {
+                    return "v\(normalized)"
+                }
+                return "v\(serverPrefix)"
+            }
+            return "v\(normalized)"
+        }
+        return serverPrefix.map { "v\($0)" }
+    }
+
+    private func connectedOpenDMessage(serverVersion: Int) -> String {
+        if let version = Self.formatOpenDVersion(installedVersion: openDInstallation?.version, serverVersion: serverVersion) {
+            return "已连接 · OpenD \(version)"
+        }
+        return "已连接 · OpenD"
+    }
+
     static func isUncheckedConnectionMessage(_ text: String) -> Bool {
         text == "尚未检查 OpenD"
             || text == "插件已启用，尚未检查 OpenD"
@@ -359,7 +384,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 self.heartbeatFaultNotified = false
                 self.refreshOpenDInstallation()
                 if wasFaulted || Self.isUncheckedConnectionMessage(self.connectionMessage) {
-                    self.connectionMessage = "已连接 · OpenD \(report.serverVersion)"
+                    self.connectionMessage = self.connectedOpenDMessage(serverVersion: report.serverVersion)
                 }
             } catch is CancellationError {
             } catch {
@@ -835,7 +860,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 heartbeatFaultNotified = false
                 connectionFault = nil
                 refreshOpenDInstallation()
-                connectionMessage = "握手成功 · OpenD \(report.serverVersion)；刷新将检查行情权限"
+                connectionMessage = connectedOpenDMessage(serverVersion: report.serverVersion)
             } catch is CancellationError { connectionMessage = "检查已取消" }
             catch {
                 lastHandshake = nil
