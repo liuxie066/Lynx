@@ -362,3 +362,17 @@ import Testing
     #expect(providerValue >= 0)
     #expect(abs(providerValue - expectedAnyInput) < 5.0)
 }
+
+@Test func updaterRejectsLocalBuildBundleAndGuardsPostTimeoutOverwrite() {
+    #expect(throws: Error.self) {
+        try AppUpdater.validateInstallTarget(bundleURL: URL(fileURLWithPath: "/Users/test/Lynx/build/Lynx.app"))
+    }
+    let args = AppUpdater.relaunchShellInvocation(
+        stagedAppURL: URL(fileURLWithPath: "/tmp/staged/Lynx.app"),
+        targetAppURL: URL(fileURLWithPath: "/Applications/Lynx.app"),
+        currentPID: 4242,
+        relaunchArguments: ["--data-directory", "/tmp/isolated"]
+    )
+    let script = args[1]
+    #expect(script.contains("if kill -0 \"$pid\" 2>/dev/null; then\n  exit 1\nfi"))
+}

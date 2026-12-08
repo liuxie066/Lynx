@@ -83,10 +83,11 @@ struct OptionsToolbarControls: View {
                     .lineLimit(1)
             }
 
+            let hasEnabledStocks = store.configuration.stocks.contains { $0.csp.enabled || $0.cc.enabled }
             Button(store.refreshing ? "刷新中…" : "立即刷新") { store.refresh() }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
-                .disabled(store.refreshing || store.preview)
+                .disabled(store.refreshing || store.preview || !store.futuPluginEnabled || !store.canSave || !hasEnabledStocks)
                 .help("刷新两个市场的行情（⌘R）")
         }
     }
@@ -216,13 +217,15 @@ struct OptionsCard: View {
 
     // Presentation fixtures are isolated behind --preview and never become live results.
     private func fixture(stock: WatchStock, index: Int, child: Bool) -> OptionDisplayRow {
-        OptionDisplayRow(id: stock.id + (child ? "-child" : ""), symbol: stock.code, child: child,
+        let rank: Int? = (!child && index < 3) ? index + 1 : nil
+        return OptionDisplayRow(id: stock.id + (child ? "-child" : ""), symbol: stock.code, child: child,
                          spot: [189.50, 135.20, 338.40][index % 3], expiry: child ? "2026-12-25" : "2026-12-18",
                          strikeValue: strategy == .csp ? 180 : 200, premiumValue: child ? 152 : 235,
                          holdingYield: child ? 0.0084 : 0.0131, annualYield: child ? 0.121 : 0.19,
                          distanceValue: 0.0501, cash: strategy == .csp ? 18000 : nil, shares: 100,
                          change: child ? "—" : ["持平", "新增", "上升 1 位"][index % 3], stockID: stock.id,
-                         rank: child ? nil : index + 1, otherCount: child ? 0 : 1, name: stock.name, childIndex: child ? 1 : 0,
+                         explanation: child ? "离线预览示例 · 同标的其他合格候选" : "离线预览示例 · 按持有期净收益率 0.2% 分档排序",
+                         rank: rank, otherCount: child ? 0 : 1, name: stock.name, childIndex: child ? 1 : 0,
                          isExpanded: !child && expanded.contains(stock.id))
     }
     var body: some View {

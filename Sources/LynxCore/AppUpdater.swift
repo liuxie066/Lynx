@@ -238,7 +238,7 @@ public enum AppUpdater {
             throw AnalysisError.message("当前进程未以 .app 安装包运行，不支持自动替换升级")
         }
         let path = resolved.path
-        if path.contains("/.build/") || path.contains("/DerivedData/") || path.contains("/build/Xcode/") {
+        if path.contains("/.build/") || path.contains("/DerivedData/") || path.contains("/build/Xcode/") || path.hasSuffix("/build/Lynx.app") {
             throw AnalysisError.message("开发构建目录不支持自动升级，请先安装至「应用程序」目录")
         }
         if let values = try? resolved.resourceValues(forKeys: [.volumeIsReadOnlyKey]), values.volumeIsReadOnly == true {
@@ -432,6 +432,9 @@ public enum AppUpdater {
           sleep 0.1
           i=$((i + 1))
         done
+        if kill -0 "$pid" 2>/dev/null; then
+          exit 1
+        fi
         if [ -e "$target" ]; then
           /bin/mv "$target" "$backup" || exit 1
         fi

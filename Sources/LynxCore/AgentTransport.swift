@@ -66,6 +66,7 @@ public enum AgentTransport {
 public final class AgentServer: @unchecked Sendable {
     private let descriptor: Int32
     private let lock: Int32
+    private let socketPath: String
     private var source: DispatchSourceRead?
     public init(directory: String = AgentTransport.directory, handler: @escaping @Sendable (Data) async -> Data) throws {
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -78,11 +79,12 @@ public final class AgentServer: @unchecked Sendable {
         guard flock(lockFD, LOCK_EX | LOCK_NB) == 0 else { Darwin.close(lockFD); throw AnalysisError.message("另一份 Lynx 正在提供 Agent 入口") }
         let listenerFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard listenerFD >= 0 else { Darwin.close(lockFD); throw AnalysisError.message("本地入口 socket 不可用") }
-        unlink(directory + "/agent.sock")
-        var address = try AgentTransport.address(directory + "/agent.sock")
+        let sockPath = directory + "/agent.sock"
+        unlink(sockPath)
+        var address = try AgentTransport.address(sockPath)
         let result = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(listenerFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
         guard result == 0, Darwin.listen(listenerFD, 8) == 0 else { Darwin.close(listenerFD); Darwin.close(lockFD); throw AnalysisError.message("本地入口监听失败") }
-        descriptor = listenerFD; lock = lockFD
+        descriptor = listenerFD; lock = lockFD; socketPath = sockPath
         let fd = descriptor
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: DispatchQueue(label: "Lynx.Agent.Accept"))
         source.setEventHandler {
@@ -102,6 +104,10 @@ public final class AgentServer: @unchecked Sendable {
         }
         source.setCancelHandler { Darwin.close(fd) }; source.resume(); self.source = source
     }
-    public func stop() { source?.cancel(); source = nil }
+    public func stop() {
+        source?.cancel()
+        source = nil
+        unlink(socketPath)
+    }
     deinit { stop(); Darwin.close(lock) }
 }

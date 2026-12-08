@@ -585,3 +585,71 @@ private final class ClosedCacheAppOpenD: @unchecked Sendable {
     while liveStore.refreshing { try await Task.sleep(for: .milliseconds(10)) }
     #expect(await calls.count == 2)
 }
+
+@Test @MainActor func batch3P2Regressions() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let store = AppStore(preview: false, configurationURL: folder.appendingPathComponent("configuration.json"))
+
+    // 1. P2-2 + P2-15: checkCoverageAccounts does NOT auto-select if any account has unknown funds,
+    //    and recovers connectionMessage when previously faulted.
+    store.connectionFault = "连接超时"
+    store.connectionMessage = "连接超时"
+    store.listRealAccounts = { _ in
+        [
+            OpenDAccountSummary(accID: 1001, accType: 1, markets: [.us], maskedLabel: "美股 A (***1001)", hasAssets: true),
+            OpenDAccountSummary(accID: 1002, accType: 1, markets: [.us], maskedLabel: "美股 B (***1002)", hasAssets: nil)
+        ]
+    }
+    store.setCheckAccountCoverage(true)
+    while store.checkingCoverageAccounts { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(store.coverageAccountID == nil)
+    #expect(store.connectionFault == nil)
+    #expect(store.connectionMessage.contains("已连接"))
+    store.setCheckAccountCoverage(false)
+
+    // 2. P2-14: addConfiguredStock ignores stale invalid input on disabled CC direction.
+    var csp = StrategySettings()
+    csp.enabled = true
+    csp.maxStrike = "130"
+    var badDisabledCC = StrategySettings()
+    badDisabledCC.enabled = false
+    badDisabledCC.minStrike = "not-a-number"
+    store.resolve = { _, _, _ in
+        var stock = try WatchStock(market: .us, code: "NVDA")
+        stock.name = "英伟达"
+        return stock
+    }
+    let added = try await store.addConfiguredStock(query: "NVDA", market: .us, csp: csp, cc: badDisabledCC)
+    #expect(added.id == "us.NVDA")
+    #expect(added.csp.maxStrike == "130")
+    #expect(added.cc.enabled == false)
+    #expect(added.cc.minStrike.isEmpty)
+
+    // 3. P2-15: AgentBridge watch.add on already-watched stock returns existing configured WatchStock.
+    let dupResp = await store.agentHandle(try JSONEncoder().encode(
+        AgentRequest(command: "watch.add", arguments: ["market": "us", "symbol": "NVDA"])
+    ))
+    let dupObj = try #require(JSONSerialization.jsonObject(with: dupResp) as? [String: Any])
+    #expect(dupObj["ok"] as? Bool == true)
+    let dupStock = try #require(dupObj["data"] as? [String: Any])
+    let dupCSP = try #require(dupStock["csp"] as? [String: Any])
+    #expect(dupCSP["maxStrike"] as? String == "130")
+
+    // 4. P2-12: AgentServer.stop() unlinks agent.sock.
+    let sockDir = "/tmp/lynx-p2-\(UUID().uuidString.prefix(8))"
+    defer { try? FileManager.default.removeItem(atPath: sockDir) }
+    let server = try AgentServer(directory: sockDir) { _ in Data("{}".utf8) }
+    let sockPath = sockDir + "/agent.sock"
+    #expect(FileManager.default.fileExists(atPath: sockPath))
+    server.stop()
+    #expect(!FileManager.default.fileExists(atPath: sockPath))
+
+    // 5. P2-15: AgentSkill.installationStatus recognizes executable paths containing single quotes.
+    let quotedExec = URL(fileURLWithPath: "/Users/O'Brien/Applications/Lynx.app/Contents/MacOS/Lynx")
+    let skillDir = folder.appendingPathComponent("skills/lynx")
+    try AgentSkill.codex.install(executable: quotedExec, targetFolder: skillDir)
+    let status = AgentSkill.codex.installationStatus(targetFolder: skillDir, executablePath: quotedExec.path)
+    #expect(status == "Lynx 技能已安装 · v1")
+}

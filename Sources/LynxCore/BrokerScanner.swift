@@ -374,6 +374,30 @@ final class BrokerSession {
         throw OpenDError.timeout
     }
 
+    static func checkEarningsWindow(
+        items: [EarningsReply.Item]?,
+        owner: QuoteSecurity,
+        market: Market,
+        begin: String,
+        expiry: String
+    ) throws -> Bool {
+        let matching = (items ?? []).filter { $0.security == owner }
+        let dayFormatter = MarketDate.formatter(market)
+        var normalizedDates: [String] = []
+        for item in matching {
+            guard let rawDate = item.earningsDate?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  rawDate.count >= 10 else {
+                throw AnalysisError.message("财报日期缺失或格式无效")
+            }
+            let day = String(rawDate.prefix(10))
+            guard QFQHistoryBucket.isDay(day, formatter: dayFormatter) else {
+                throw AnalysisError.message("财报日期格式无效")
+            }
+            normalizedDates.append(day)
+        }
+        return normalizedDates.contains { $0 >= begin && $0 <= expiry }
+    }
+
     func earningsItems(market: Int, begin: String, end: String) throws -> [EarningsReply.Item]? {
         let key = RangeKey(market: market, begin: begin, end: end)
         if let cached = earningsCache[key] { return cached }
@@ -459,8 +483,12 @@ final class BrokerSession {
                 }
             } catch OpenDError.rejected { /* Could be a name, continue with the market directory. */ }
         }
-        let reply: StaticReply = try request(.staticInfo, StaticRequest(market: market.openDCode, secType: 3, securityList: nil))
-        let all = reply.staticInfoList ?? []
+        let stockReply: StaticReply = try request(.staticInfo, StaticRequest(market: market.openDCode, secType: 3, securityList: nil))
+        let etfReply: StaticReply? = try? request(.staticInfo, StaticRequest(market: market.openDCode, secType: 4, securityList: nil))
+        var seenCodes = Set<String>()
+        let all = ((stockReply.staticInfoList ?? []) + (etfReply?.staticInfoList ?? [])).filter {
+            seenCodes.insert($0.basic.security.code).inserted
+        }
         let exact = all.filter { $0.basic.name?.localizedCaseInsensitiveCompare(trimmed) == .orderedSame }
         let matches = exact.isEmpty ? all.filter { $0.basic.name?.localizedCaseInsensitiveContains(trimmed) == true } : exact
         guard matches.count == 1, let item = matches.first else {
@@ -575,7 +603,7 @@ final class BrokerSession {
             }
             stockResults[index].candidates = kept
             if !rejectedReasons.isEmpty {
-                stockResults[index].reasons.append(contentsOf: rejectedReasons.prefix(5))
+                stockResults[index].reasons.append(contentsOf: rejectedReasons)
                 stockResults[index].reasons = StockResult.consolidateReasons(stockResults[index].reasons)
             }
         }
@@ -865,9 +893,7 @@ final class BrokerSession {
             do {
                 let begin = max(today, MarketDate.adding(-6, to: expiry, market: stock.market)!)
                 let items = try earningsItems(market: stock.market.openDCode, begin: begin, end: expiry)
-                let matching = (items ?? []).filter { $0.security == owner }
-                guard matching.allSatisfy({ $0.earningsDate != nil }) else { throw AnalysisError.message("财报日期缺失") }
-                earningsBlocked = matching.contains { ($0.earningsDate ?? "") >= begin && ($0.earningsDate ?? "") <= expiry }
+                earningsBlocked = try Self.checkEarningsWindow(items: items, owner: owner, market: stock.market, begin: begin, expiry: expiry)
             } catch is CancellationError { throw CancellationError() }
             catch { if fatalConnectionError != nil { throw error }; earningsBlocked = nil }
             let chain: ChainReply

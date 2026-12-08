@@ -399,3 +399,22 @@ import Testing
         #expect(AppConfiguration().effectiveMarketDefaults(for: market).maxAbsoluteDelta == 0.35)
     }
 }
+
+@Test func strategySettingsValidationAndOverrideCountTrimWhitespace() {
+    var s = StrategySettings()
+    s.enabled = true
+    s.minStrike = "  90  "
+    s.maxStrike = "  120  "
+    s.minDTE = "  7  "
+    s.maxDTE = "  60  "
+    s.maxAbsoluteDelta = "   "
+    #expect(s.validationMessage(for: .csp) == nil)
+    #expect(s.overrideCount == 0)
+
+    s.maxAbsoluteDelta = " 0.30 "
+    #expect(s.validationMessage(for: .csp) == nil)
+    #expect(s.overrideCount == 1)
+
+    s.maxAbsoluteDelta = " 1.5 "
+    #expect(s.validationMessage(for: .csp) != nil)
+}
