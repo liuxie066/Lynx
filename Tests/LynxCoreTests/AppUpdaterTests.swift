@@ -257,3 +257,49 @@ import Testing
     #expect(terminateCalls == 1)
     #expect(store.updateState == .installing(version: "0.1.0"))
 }
+
+@Test @MainActor func relaunchArgumentsPreserveDataDirectoryWithoutOneShotFlags() {
+    #expect(AppUpdater.relaunchArguments(from: ["/Applications/Lynx.app/Contents/MacOS/Lynx"]) == [])
+    #expect(AppUpdater.relaunchArguments(from: ["/Applications/Lynx.app/Contents/MacOS/Lynx", "--data-directory"]) == [])
+
+    let isolatedDir = "/tmp/Lynx QA 隔离目录/run"
+    let parsed = AppUpdater.relaunchArguments(from: [
+        "/Applications/Lynx.app/Contents/MacOS/Lynx",
+        "--reset-onboarding",
+        "--data-directory",
+        isolatedDir
+    ])
+    #expect(parsed == ["--data-directory", URL(fileURLWithPath: isolatedDir, isDirectory: true).standardizedFileURL.path])
+
+    let stagedURL = URL(fileURLWithPath: "/tmp/staged/Lynx.app")
+    let targetURL = URL(fileURLWithPath: "/Applications/Lynx.app")
+    let argsWithDir = AppUpdater.relaunchShellInvocation(
+        stagedAppURL: stagedURL,
+        targetAppURL: targetURL,
+        currentPID: 12345,
+        relaunchArguments: parsed
+    )
+    #expect(argsWithDir.count == 8)
+    #expect(argsWithDir[0] == "-c")
+    #expect(argsWithDir[1].contains("shift 3"))
+    #expect(argsWithDir[1].contains("/usr/bin/open -n \"$target\" --args \"$@\""))
+    #expect(argsWithDir[2] == "lynx-updater")
+    #expect(argsWithDir[3] == "12345")
+    #expect(argsWithDir[4] == stagedURL.path)
+    #expect(argsWithDir[5] == targetURL.path)
+    #expect(Array(argsWithDir.dropFirst(6)) == parsed)
+
+    let argsDefault = AppUpdater.relaunchShellInvocation(
+        stagedAppURL: stagedURL,
+        targetAppURL: targetURL,
+        currentPID: 12345,
+        relaunchArguments: []
+    )
+    #expect(argsDefault.count == 6)
+
+    let store = AppStore(
+        preview: true,
+        commandLineArguments: ["/Applications/Lynx.app/Contents/MacOS/Lynx", "--data-directory", isolatedDir]
+    )
+    #expect(store.relaunchArguments == parsed)
+}

@@ -398,21 +398,34 @@ public enum AppUpdater {
         }
     }
 
-    public static func scheduleReplaceAndRelaunch(
+    public static func dataDirectoryOverride(from commandLineArguments: [String] = CommandLine.arguments) -> String? {
+        guard let index = commandLineArguments.firstIndex(of: "--data-directory"),
+              index + 1 < commandLineArguments.count else {
+            return nil
+        }
+        let raw = commandLineArguments[index + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        return URL(fileURLWithPath: raw, isDirectory: true).standardizedFileURL.path
+    }
+
+    public static func relaunchArguments(from commandLineArguments: [String] = CommandLine.arguments) -> [String] {
+        guard let directory = dataDirectoryOverride(from: commandLineArguments) else { return [] }
+        return ["--data-directory", directory]
+    }
+
+    public static func relaunchShellInvocation(
         stagedAppURL: URL,
         targetAppURL: URL,
-        currentPID: Int32 = ProcessInfo.processInfo.processIdentifier
-    ) throws {
-        try validateInstallTarget(bundleURL: targetAppURL)
-        guard FileManager.default.fileExists(atPath: stagedAppURL.path) else {
-            throw AnalysisError.message("待安装的更新包不存在，请重新检查更新")
-        }
+        currentPID: Int32 = ProcessInfo.processInfo.processIdentifier,
+        relaunchArguments: [String] = AppUpdater.relaunchArguments()
+    ) -> [String] {
         // Detached POSIX shell helper using positional arguments only (no string interpolation into shell code).
         // Waits for Lynx to exit, atomically swaps target with backup/rollback, and relaunches Lynx without touching OpenD.
         let script = """
         pid="$1"
         staged="$2"
         target="$3"
+        shift 3
         backup="${target}.lynx-backup-${pid}"
         i=0
         while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 150 ]; do
@@ -424,7 +437,11 @@ public enum AppUpdater {
         fi
         if /bin/mv "$staged" "$target"; then
           /bin/rm -rf "$backup"
-          /usr/bin/open -n "$target"
+          if [ "$#" -gt 0 ]; then
+            /usr/bin/open -n "$target" --args "$@"
+          else
+            /usr/bin/open -n "$target"
+          fi
         else
           if [ -e "$backup" ]; then
             /bin/mv "$backup" "$target"
@@ -432,9 +449,27 @@ public enum AppUpdater {
           exit 1
         fi
         """
+        return ["-c", script, "lynx-updater", String(currentPID), stagedAppURL.path, targetAppURL.path] + relaunchArguments
+    }
+
+    public static func scheduleReplaceAndRelaunch(
+        stagedAppURL: URL,
+        targetAppURL: URL,
+        currentPID: Int32 = ProcessInfo.processInfo.processIdentifier,
+        relaunchArguments: [String] = AppUpdater.relaunchArguments()
+    ) throws {
+        try validateInstallTarget(bundleURL: targetAppURL)
+        guard FileManager.default.fileExists(atPath: stagedAppURL.path) else {
+            throw AnalysisError.message("待安装的更新包不存在，请重新检查更新")
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", script, "lynx-updater", String(currentPID), stagedAppURL.path, targetAppURL.path]
+        process.arguments = relaunchShellInvocation(
+            stagedAppURL: stagedAppURL,
+            targetAppURL: targetAppURL,
+            currentPID: currentPID,
+            relaunchArguments: relaunchArguments
+        )
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
