@@ -64,16 +64,16 @@ private struct InfoPopoverButton: View {
     var body: some View {
         Button { presented.toggle() } label: {
             Image(systemName: "info.circle")
-                .font(.system(size: 12))
+                .font(Theme.Typography.secondary())
                 .foregroundStyle(presented ? Theme.accent : .secondary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("查看\(title)说明")
         .popover(isPresented: $presented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(title).font(Theme.Typography.body(.semibold))
                 Text(description)
-                    .font(.system(size: 12))
+                    .font(Theme.Typography.secondary())
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -112,15 +112,7 @@ struct ConfigurationPage: View {
             MarketPicker()
             Spacer()
             Button("添加股票") {
-                addError = nil
-                symbol = ""
-                addCSPEnabled = true
-                addCSPMinStrike = ""
-                addCSPMaxStrike = ""
-                addCCEnabled = false
-                addCCMinStrike = ""
-                addCCMaxStrike = ""
-                adding = true
+                presentAddStockSheet()
             }
             .buttonStyle(.borderedProminent)
             .tint(Theme.accentProminent)
@@ -129,7 +121,7 @@ struct ConfigurationPage: View {
 
         VStack(alignment: .leading, spacing: 8) {
             Text("通用配置")
-                .font(.system(size: 13, weight: .semibold))
+                .font(Theme.Typography.body(.semibold))
                 .foregroundStyle(.secondary)
             UniversalFilterCard(market: store.market, defaults: marketDefaults) { updated in
                 store.setMarketDefaults(updated, for: store.market)
@@ -140,7 +132,7 @@ struct ConfigurationPage: View {
 
         VStack(alignment: .leading, spacing: 8) {
             Text("标的配置")
-                .font(.system(size: 13, weight: .semibold))
+                .font(Theme.Typography.body(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
 
@@ -148,14 +140,14 @@ struct ConfigurationPage: View {
                 Card {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(strategy.rawValue)
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(Theme.Typography.cardHeroTitle)
                             .foregroundStyle(Theme.ink)
                         Text(strategy.title)
-                            .font(.system(size: 12.5))
+                            .font(Theme.Typography.secondary())
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 16)
                         Text(store.market.currency)
-                            .font(.system(size: 12))
+                            .font(Theme.Typography.secondary())
                             .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, Theme.inset)
@@ -181,7 +173,7 @@ struct ConfigurationPage: View {
                     Text(strategy == .csp
                          ? "最高行权价为必填项（接货上限）；空白 DTE 默认美股 7–60 天、港股 7–90 天。"
                          : "最低行权价为必填项（卖出下限）；未开启持仓校验时不低于现价，开启实盘持仓校验时同时不低于持仓平均成本 × 1.02。")
-                        .font(.system(size: 12))
+                        .font(Theme.Typography.secondary())
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, Theme.inset)
@@ -192,21 +184,45 @@ struct ConfigurationPage: View {
         .sheet(isPresented: $adding) {
             addStockSheet
         }
+        .onAppear {
+            if store.pendingAddStockSheet {
+                store.pendingAddStockSheet = false
+                presentAddStockSheet()
+            }
+        }
+        .onChange(of: store.pendingAddStockSheet) { _, pending in
+            if pending {
+                store.pendingAddStockSheet = false
+                presentAddStockSheet()
+            }
+        }
+    }
+
+    private func presentAddStockSheet() {
+        addError = nil
+        symbol = ""
+        addCSPEnabled = true
+        addCSPMinStrike = ""
+        addCSPMaxStrike = ""
+        addCCEnabled = false
+        addCCMinStrike = ""
+        addCCMaxStrike = ""
+        adding = true
     }
 
     private var addStockSheet: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("添加股票").font(.system(size: 17, weight: .semibold))
+                Text("添加股票").font(Theme.Typography.sheetTitle)
                 Spacer()
                 Text("\(store.market.title) · \(store.market.currency)")
-                    .font(.system(size: 12))
+                    .font(Theme.Typography.secondary())
                     .foregroundStyle(.secondary)
             }
             .padding(.bottom, 16)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("股票名称或代码").font(.system(size: 12.5, weight: .medium))
+                Text("股票名称或代码").font(Theme.Typography.secondary(.medium))
                 TahoeInputContainer(height: 36) {
                     FocusHidingTextField(
                         placeholder: store.market == .us ? "例如：NVDA、英伟达" : "例如：00700、腾讯",
@@ -225,8 +241,8 @@ struct ConfigurationPage: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("CSP").font(.system(size: 13.5, weight: .semibold))
-                        Text("现金担保卖出看跌").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text("CSP").font(Theme.Typography.body(.semibold))
+                        Text("现金担保卖出看跌").font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Toggle("启用 CSP", isOn: $addCSPEnabled)
@@ -250,8 +266,8 @@ struct ConfigurationPage: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("CC").font(.system(size: 13.5, weight: .semibold))
-                        Text("备兑卖出看涨").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text("CC").font(Theme.Typography.body(.semibold))
+                        Text("备兑卖出看涨").font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Toggle("启用 CC", isOn: $addCCEnabled)
@@ -271,7 +287,7 @@ struct ConfigurationPage: View {
             .padding(.vertical, 15)
 
             Text("DTE 自动按市场默认填入（美股 7–60 天 / 港股 7–90 天），添加后可在列表中修改。")
-                .font(.system(size: 11.5))
+                .font(Theme.Typography.micro())
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 2)
@@ -280,7 +296,7 @@ struct ConfigurationPage: View {
             if let addError {
                 Text(addError)
                     .foregroundStyle(Theme.error)
-                    .font(.system(size: 12))
+                    .font(Theme.Typography.secondary())
                     .padding(.bottom, 12)
             }
 
@@ -315,9 +331,9 @@ struct ConfigurationPage: View {
     private func sheetStrikeField(_ label: String, placeholder: String, text: Binding<String>, required: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 2) {
-                Text(label).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(label).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                 if required {
-                    Text("*").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                    Text("*").font(Theme.Typography.secondary(.semibold)).foregroundStyle(Theme.accent)
                 }
             }
             TahoeInputContainer(height: 34) {
@@ -328,7 +344,7 @@ struct ConfigurationPage: View {
                     accessibilityLabel: label
                 )
                 Text(store.market.currency)
-                    .font(.system(size: 11.5))
+                    .font(Theme.Typography.micro())
                     .foregroundStyle(.secondary)
             }
         }
@@ -397,9 +413,9 @@ private struct UniversalFilterCard: View {
             HStack(spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text("\(market.title)筛选门槛")
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(Theme.Typography.title())
                     Text(expanded ? "CSP 与 CC 共用" : summary)
-                        .font(.system(size: 12))
+                        .font(Theme.Typography.secondary())
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                         .lineLimit(1)
@@ -407,15 +423,15 @@ private struct UniversalFilterCard: View {
                 Spacer(minLength: 16)
                 if expanded {
                     Button("恢复默认", action: onReset)
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 12.5))
+                        .buttonStyle(HoverTextButtonStyle())
+                        .font(Theme.Typography.secondary())
                         .foregroundStyle(Theme.accent)
                 }
                 Button {
                     withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
                 } label: {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(Theme.Typography.micro(.semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 26)
                         .contentShape(Rectangle())
@@ -473,7 +489,7 @@ private struct UniversalFilterCard: View {
     private func universalFieldCell(meta: ThresholdFieldMeta, value: Binding<Double>) -> some View {
         HStack(spacing: 12) {
             HStack(spacing: 5) {
-                Text(meta.title).font(.system(size: 13))
+                Text(meta.title).font(Theme.Typography.body())
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
             Spacer(minLength: 10)
@@ -485,7 +501,7 @@ private struct UniversalFilterCard: View {
                 )
                 if !meta.unit.isEmpty {
                     Text(meta.unit)
-                        .font(.system(size: 11.5))
+                        .font(Theme.Typography.micro())
                         .foregroundStyle(.secondary)
                 }
             }
@@ -518,11 +534,11 @@ private struct UniversalFilterCard: View {
 }
 
 private enum ConfigTableLayout {
-    static let spacing: CGFloat = 20
+    static let spacing: CGFloat = 18
     static let symbolWidth: CGFloat = 132
-    static let enabledWidth: CGFloat = 64
-    static let inputWidth: CGFloat = 98
-    static let actionWidth: CGFloat = 82
+    static let enabledWidth: CGFloat = 60
+    static let inputWidth: CGFloat = 116
+    static let actionWidth: CGFloat = 96
 }
 
 private struct ConfigurationHeader: View {
@@ -537,14 +553,14 @@ private struct ConfigurationHeader: View {
                     HStack(spacing: 2) {
                         Text(column)
                         if required {
-                            Text("*").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                            Text("*").font(Theme.Typography.secondary(.semibold)).foregroundStyle(Theme.accent)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Color.clear.frame(width: ConfigTableLayout.actionWidth, height: 1)
             }
-            .font(.system(size: 12, weight: .medium))
+            .font(Theme.Typography.secondary(.medium))
             .foregroundStyle(.secondary)
             .padding(.horizontal, Theme.inset)
             .padding(.vertical, 10)
@@ -572,11 +588,13 @@ private struct ConfigurationRow: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: ConfigTableLayout.spacing) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(code).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
+                    Text(code).font(Theme.Typography.title()).foregroundStyle(Theme.ink)
                     if let name, !name.isEmpty {
-                        Text(name).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1).help(name)
+                        Text(name).font(Theme.Typography.micro()).foregroundStyle(.secondary).lineLimit(1).help(name)
                     }
-                }.frame(width: ConfigTableLayout.symbolWidth, alignment: .leading)
+                }
+                .frame(width: ConfigTableLayout.symbolWidth, alignment: .leading)
+                .opacity(settings.enabled ? 1 : 0.5)
                 Toggle("启用 \(code) \(strategy.rawValue)", isOn: $settings.enabled)
                     .labelsHidden()
                     .toggleStyle(.switch)
@@ -584,21 +602,31 @@ private struct ConfigurationRow: View {
                     .controlSize(.small)
                     .frame(width: ConfigTableLayout.enabledWidth, alignment: .leading)
                 parameter("最低行权价", text: $settings.minStrike)
+                    .opacity(settings.enabled ? 1 : 0.5)
                 parameter("最高行权价", text: $settings.maxStrike)
+                    .opacity(settings.enabled ? 1 : 0.5)
                 parameter("最短 DTE", text: $settings.minDTE)
+                    .opacity(settings.enabled ? 1 : 0.5)
                 parameter("最长 DTE", text: $settings.maxDTE)
+                    .opacity(settings.enabled ? 1 : 0.5)
                 Button {
                     withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 4) {
                         Text(count > 0 ? "已覆盖 \(count) 项" : "自定义")
-                            .font(.system(size: 12.5, weight: count > 0 ? .semibold : .regular))
+                            .font(Theme.Typography.secondary(count > 0 ? .semibold : .regular))
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(Theme.Typography.disclosureChevron)
                     }
-                    .frame(width: ConfigTableLayout.actionWidth, alignment: .trailing)
+                    .padding(.horizontal, count > 0 ? 8 : 0)
+                    .padding(.vertical, count > 0 ? 3 : 0)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(count > 0 ? Theme.selection : .clear)
+                    )
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(HoverTextButtonStyle(horizontalPadding: count > 0 ? 0 : 6, verticalPadding: count > 0 ? 0 : 3))
+                .frame(width: ConfigTableLayout.actionWidth, alignment: .trailing)
                 .foregroundStyle(count > 0 ? Theme.accent : .secondary)
                 .accessibilityLabel("\(code) \(strategy.rawValue) 自定义筛选门槛")
                 .accessibilityValue(expanded ? "已展开" : "已收起")
@@ -628,21 +656,21 @@ private struct ConfigurationRow: View {
                     Divider()
                     HStack {
                         Text("留空跟随通用配置，填写即覆盖当前标的")
-                            .font(.system(size: 12))
+                            .font(Theme.Typography.secondary())
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button("恢复跟随通用") {
                             settings.clearOverrides()
                         }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 12))
+                        .buttonStyle(HoverTextButtonStyle())
+                        .font(Theme.Typography.secondary())
                         .foregroundStyle(Theme.accent)
                         .disabled(count == 0 && settings.advanced == nil)
                         Button("移除关注", role: .destructive, action: onRemove)
-                            .buttonStyle(.borderless)
-                            .font(.system(size: 12))
+                            .buttonStyle(HoverTextButtonStyle())
+                            .font(Theme.Typography.secondary())
                             .foregroundStyle(Theme.error)
-                            .padding(.leading, 12)
+                            .padding(.leading, 8)
                     }
                 }
                 .padding(.horizontal, Theme.inset)
@@ -655,7 +683,7 @@ private struct ConfigurationRow: View {
 
             if let message = settings.validationMessage(for: strategy) {
                 Label(message, systemImage: "exclamationmark.circle")
-                    .font(.caption)
+                    .font(Theme.Typography.secondary())
                     .foregroundStyle(Theme.warning)
                     .padding(.horizontal, Theme.inset)
                     .padding(.bottom, 14)
@@ -668,7 +696,7 @@ private struct ConfigurationRow: View {
         let isOverridden = !settings.maxAbsoluteDelta.trimmingCharacters(in: .whitespaces).isEmpty
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 4) {
-                Text(meta.title).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(meta.title).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
             TahoeInputContainer(highlighted: isOverridden, height: 32) {
@@ -704,7 +732,7 @@ private struct ConfigurationRow: View {
         )
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 4) {
-                Text(meta.title).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(meta.title).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
             TahoeInputContainer(highlighted: current != nil, height: 32) {
@@ -715,7 +743,7 @@ private struct ConfigurationRow: View {
                     accessibilityLabel: "\(code) \(strategy.rawValue) \(meta.title)"
                 )
                 if !meta.unit.isEmpty {
-                    Text(meta.unit).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    Text(meta.unit).font(Theme.Typography.micro()).foregroundStyle(.secondary)
                 }
             }
         }
@@ -743,7 +771,7 @@ private struct ConfigurationRow: View {
         )
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 4) {
-                Text(meta.title).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(meta.title).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
             TahoeInputContainer(highlighted: current != nil, height: 32) {
@@ -753,7 +781,7 @@ private struct ConfigurationRow: View {
                     weight: current != nil ? .medium : .regular,
                     accessibilityLabel: "\(code) \(strategy.rawValue) \(meta.title)"
                 )
-                Text("%").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text("%").font(Theme.Typography.micro()).foregroundStyle(.secondary)
             }
         }
     }
@@ -778,7 +806,7 @@ private struct ConfigurationRow: View {
             )
             .frame(height: 20)
             Text(label.contains("DTE") ? "天" : market.currency)
-                .font(.system(size: 11.5))
+                .font(Theme.Typography.micro())
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         }

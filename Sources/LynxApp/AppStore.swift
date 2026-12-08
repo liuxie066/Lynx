@@ -56,6 +56,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     @Published var updateState: AppUpdateState = .idle
     @Published var stagedUpdate: StagedAppUpdate?
     @Published var toastMessage: String?
+    @Published var pendingAddStockSheet = false
     let preview: Bool
     let file: ConfigurationFile
     let resultsURL: URL
@@ -103,6 +104,40 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
 
     static let heartbeatInterval: TimeInterval = 60
     static let foregroundProbeMinInterval: TimeInterval = 10
+    static let projectHomeURL = URL(string: "https://github.com/liuxie066/Lynx")!
+
+    var dataDirectoryURL: URL { file.url.deletingLastPathComponent() }
+    var logsDirectoryURL: URL { dataDirectoryURL.appendingPathComponent("logs", isDirectory: true) }
+    var canCheckOpenDConnection: Bool {
+        futuPluginEnabled && !isEditingPort && !refreshing && validPort && !preview && !installingOpenD && !checking
+    }
+
+    func openMainWindowAndActivate() {
+        openMainWindow?()
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func requestAddStock() {
+        guard !showingOnboarding else { return }
+        page = .configuration
+        pendingAddStockSheet = true
+        openMainWindowAndActivate()
+    }
+
+    func openDataDirectory() {
+        let dir = dataDirectoryURL
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+
+    func openLogsDirectory() {
+        let dir = logsDirectoryURL
+        if FileManager.default.fileExists(atPath: dir.path) {
+            NSWorkspace.shared.open(dir)
+        } else {
+            openDataDirectory()
+        }
+    }
     static let backgroundUpdateCheckInterval: TimeInterval = 6 * 3600
 
     var resolve: @Sendable (UInt16, Market, String) async throws -> WatchStock = { port, market, query in

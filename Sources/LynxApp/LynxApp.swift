@@ -27,24 +27,169 @@ struct LynxApp: App {
         }
         .menuBarExtraStyle(.window)
         .commands {
-            CommandGroup(replacing: .newItem) {}
-            CommandGroup(after: .newItem) {
-                Button("立即刷新") { store.refresh() }
-                    .keyboardShortcut("r").disabled(store.refreshing || store.preview || store.showingOnboarding)
+            CommandGroup(after: .appInfo) {
+                Divider()
+                if case .readyToInstall(let staged) = store.updateState {
+                    Button("立即重启并安装 v\(staged.release.version)…") {
+                        _ = store.installStagedUpdateNow()
+                    }
+                    .disabled(store.preview)
+                } else {
+                    Button(updateMenuTitle) {
+                        if !store.showingOnboarding {
+                            store.page = .settings
+                        }
+                        store.openMainWindowAndActivate()
+                        store.checkForAppUpdates(manual: true)
+                    }
+                    .disabled(store.preview || isAppUpdateBusy)
+                }
             }
+
             CommandGroup(replacing: .appSettings) {
                 Button("设置…") {
-                    store.page = .settings; store.openMainWindow?()
-                    NSApp.activate(ignoringOtherApps: true)
-                }.keyboardShortcut(",")
+                    store.page = .settings
+                    store.openMainWindowAndActivate()
+                }
+                .keyboardShortcut(",")
+                .disabled(store.showingOnboarding)
             }
+
+            CommandGroup(replacing: .newItem) {
+                Button("添加股票…") {
+                    store.requestAddStock()
+                }
+                .keyboardShortcut("n")
+                .disabled(store.showingOnboarding)
+
+                Divider()
+
+                Button("打开本地数据目录") {
+                    store.openDataDirectory()
+                }
+            }
+
             CommandGroup(after: .sidebar) {
                 Button(store.sidebarVisible ? "隐藏边栏" : "显示边栏") {
                     withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible.toggle() }
                 }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(store.showingOnboarding)
+
+                Divider()
+
+                ForEach(Array(Page.primaryPages.enumerated()), id: \.element.id) { index, page in
+                    Toggle(
+                        page.rawValue,
+                        isOn: Binding(
+                            get: { (store.page ?? .options) == page },
+                            set: { active in
+                                guard active else { return }
+                                store.page = page
+                                store.openMainWindowAndActivate()
+                            }
+                        )
+                    )
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                    .disabled(store.showingOnboarding)
+                }
+
+                Divider()
+
+                ForEach(Array(Market.allCases.enumerated()), id: \.element.id) { index, market in
+                    Toggle(
+                        market.title,
+                        isOn: Binding(
+                            get: { store.market == market },
+                            set: { active in
+                                guard active else { return }
+                                store.market = market
+                            }
+                        )
+                    )
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
+                    .disabled(store.showingOnboarding)
+                }
+
+                Divider()
+
+                Button(store.refreshing ? "刷新中…" : "立即刷新") {
+                    store.refresh()
+                }
+                .keyboardShortcut("r")
+                .disabled(store.refreshing || store.preview || store.showingOnboarding)
+
+                Button("检查 OpenD 连接") {
+                    store.checkConnection()
+                }
+                .disabled(!store.canCheckOpenDConnection || store.showingOnboarding)
+
+                Divider()
+
+                Menu("外观") {
+                    Picker("外观", selection: store.preference(\.appearance)) {
+                        ForEach(AppearanceMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                }
             }
+
+            CommandGroup(before: .windowList) {
+                Button("显示主窗口") {
+                    store.openMainWindowAndActivate()
+                }
+                .keyboardShortcut("0")
+                Divider()
+            }
+
+            CommandGroup(replacing: .help) {
+                Button("重新打开新手引导") {
+                    store.openMainWindowAndActivate()
+                    store.reopenOnboarding()
+                }
+                .disabled(store.showingOnboarding)
+
+                Divider()
+
+                if store.openDInstallation != nil {
+                    Button("打开 Futu OpenD") {
+                        store.launchOpenDApp()
+                    }
+                } else {
+                    Button("前往 OpenD 下载页 ↗") {
+                        NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
+                    }
+                }
+
+                Button("打开日志目录") {
+                    store.openLogsDirectory()
+                }
+
+                Divider()
+
+                Button("GitHub 主页与问题反馈 ↗") {
+                    NSWorkspace.shared.open(AppStore.projectHomeURL)
+                }
+            }
+        }
+    }
+
+    private var isAppUpdateBusy: Bool {
+        switch store.updateState {
+        case .checking, .available, .downloading, .installing: return true
+        case .idle, .upToDate, .readyToInstall, .failed: return false
+        }
+    }
+
+    private var updateMenuTitle: String {
+        switch store.updateState {
+        case .checking: return "正在检查更新…"
+        case .downloading: return "正在下载更新…"
+        case .installing: return "正在安装更新…"
+        case .idle, .upToDate, .available, .readyToInstall, .failed: return "检查更新…"
         }
     }
 }
@@ -176,12 +321,32 @@ enum Theme {
     static let selection = adaptiveAlpha(light: (0x0067D9, 0.09), dark: (0x5EA3FF, 0.16))
     static let selectionBorder = adaptiveAlpha(light: (0x0067D9, 0.16), dark: (0x5EA3FF, 0.24))
     static let sidebarSelection = adaptiveAlpha(light: (0x000000, 0.065), dark: (0xFFFFFF, 0.10))
+    static let hoverFill = adaptiveAlpha(light: (0x000000, 0.04), dark: (0xFFFFFF, 0.055))
     static let sidebarDivider = adaptiveAlpha(light: (0x000000, 0.09), dark: (0x000000, 0.45))
     static let inactiveSelection = adaptiveAlpha(light: (0x000000, 0.045), dark: (0xFFFFFF, 0.065))
     static let inset: CGFloat = 20
     static let gap: CGFloat = 20
     static let cardRadius: CGFloat = 10
+    static let contentMaxWidth: CGFloat = 1600
     static let ink = adaptive(light: 0x18191C, dark: 0xF2F3F5)
+
+    // Whole-point typography scale aligned with macOS HIG (Body = 13pt, Emphasized = Semibold).
+    enum Typography {
+        static let brandDisplay = Font.system(size: 28, weight: .semibold)
+        static let stepTitle = Font.system(size: 20, weight: .semibold)
+        static let sheetTitle = Font.system(size: 17, weight: .semibold)
+        static let cardHeroTitle = Font.system(size: 16, weight: .semibold)
+        static let metricHero = Font.system(size: 15, weight: .semibold)
+
+        static func title(_ weight: Font.Weight = .semibold) -> Font { .system(size: 14, weight: weight) }
+        static func body(_ weight: Font.Weight = .regular) -> Font { .system(size: 13, weight: weight) }
+        static func secondary(_ weight: Font.Weight = .regular) -> Font { .system(size: 12, weight: weight) }
+        static func micro(_ weight: Font.Weight = .regular) -> Font { .system(size: 11, weight: weight) }
+        static func mono(_ size: CGFloat = 12, weight: Font.Weight = .regular) -> Font {
+            .system(size: size, weight: weight, design: .monospaced)
+        }
+        static let disclosureChevron = Font.system(size: 10, weight: .semibold)
+    }
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         adaptiveAlpha(light: (light, 1), dark: (dark, 1))
@@ -227,17 +392,37 @@ struct StrategyHeader: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(strategy.rawValue)
-                .font(.system(size: 16, weight: .semibold))
+                .font(Theme.Typography.cardHeroTitle)
                 .foregroundStyle(Theme.ink)
             Text(strategy.title)
-                .font(.system(size: 12.5))
+                .font(Theme.Typography.secondary())
                 .foregroundStyle(.secondary)
             Spacer(minLength: 16)
             Text(detail)
-                .font(.system(size: 12))
+                .font(Theme.Typography.secondary())
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }.padding(.horizontal, Theme.inset).frame(minHeight: 52)
+    }
+}
+
+struct HoverTextButtonStyle: ButtonStyle {
+    var horizontalPadding: CGFloat = 6
+    var verticalPadding: CGFloat = 3
+    @Environment(\.isEnabled) private var isEnabled
+    @ViewState<Bool> private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isEnabled && (hovered || configuration.isPressed) ? Theme.hoverFill : .clear)
+            )
+            .opacity(configuration.isPressed ? 0.78 : (isEnabled ? 1 : 0.45))
+            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .onHover { hovered = $0 }
     }
 }
 
@@ -247,10 +432,10 @@ struct EmptyState: View {
     let detail: String
     var body: some View {
         VStack(spacing: 6) {
-            Text(title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.ink)
-            Text(detail).font(.system(size: 12.5)).foregroundStyle(.secondary)
+            Text(title).font(Theme.Typography.title(.medium)).foregroundStyle(Theme.ink)
+            Text(detail).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 28)
+        }.frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 20)
     }
 }
 
@@ -410,6 +595,7 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var focusedPage: Page?
+    @ViewState<Page?> private var hoveredPage = nil
 
     private var sidebarStatusColor: Color {
         if store.preview { return .secondary }
@@ -464,7 +650,7 @@ struct RootView: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.top, 8)
-                        .padding(.bottom, 6)
+                        .padding(.bottom, 10)
 
                         HStack(alignment: .center, spacing: 8) {
                             Circle()
@@ -473,13 +659,13 @@ struct RootView: View {
                                 .frame(width: 16, alignment: .center)
                                 .accessibilityHidden(true)
                             Text(sidebarStatusText)
-                                .font(.system(size: 11.5))
+                                .font(Theme.Typography.micro())
                                 .foregroundStyle(.secondary)
                                 .lineLimit(2)
                         }
                         .help(sidebarStatusText)
                         .padding(.horizontal, 18)
-                        .padding(.bottom, 12)
+                        .padding(.bottom, 14)
                     }
                     .frame(width: 216)
                     .frame(maxHeight: .infinity)
@@ -504,6 +690,7 @@ struct RootView: View {
                     }
                 }
 
+                let activePage = store.page ?? .options
                 VStack(spacing: 0) {
                     HStack(alignment: .center, spacing: 12) {
                         if !store.sidebarVisible {
@@ -511,14 +698,14 @@ struct RootView: View {
                                 .fill(Theme.divider)
                                 .frame(width: 1, height: 14)
                         }
-                        Text((store.page ?? .options).rawValue)
-                            .font(.system(size: 13.5, weight: .semibold))
+                        Text(activePage.rawValue)
+                            .font(Theme.Typography.title())
                             .foregroundStyle(Theme.ink)
                         Spacer()
                     }
                     .padding(.leading, store.sidebarVisible ? 30 : 118)
                     .padding(.trailing, 30)
-                    .frame(maxWidth: 1600, alignment: .leading)
+                    .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
                     .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40)
 
                     Rectangle()
@@ -527,7 +714,7 @@ struct RootView: View {
 
                     if let error = store.storageError ?? store.historyError {
                         Label(error, systemImage: "exclamationmark.triangle")
-                            .font(.callout)
+                            .font(Theme.Typography.secondary())
                             .foregroundStyle(Theme.warning)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -535,11 +722,13 @@ struct RootView: View {
                             .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .padding(.horizontal, 30)
                             .padding(.top, 12)
+                            .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
+                            .frame(maxWidth: .infinity)
                     }
 
                     ScrollView {
                         VStack(alignment: .leading, spacing: Theme.gap) {
-                            switch store.page ?? .options {
+                            switch activePage {
                             case .options: OptionsPage()
                             case .configuration: ConfigurationPage()
                             case .plugins: PluginsPage()
@@ -550,7 +739,7 @@ struct RootView: View {
                         .padding(.horizontal, 30)
                         .padding(.top, 20)
                         .padding(.bottom, 32)
-                        .frame(maxWidth: 1600, alignment: .leading)
+                        .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
                         .frame(maxWidth: .infinity)
                     }
                 }
@@ -560,10 +749,10 @@ struct RootView: View {
                     if let toast = store.toastMessage {
                         HStack(spacing: 8) {
                             Image(systemName: "checkmark.circle")
-                                .font(.system(size: 13, weight: .medium))
+                                .font(Theme.Typography.body(.medium))
                                 .foregroundStyle(Theme.success)
                             Text(toast)
-                                .font(.system(size: 13, weight: .medium))
+                                .font(Theme.Typography.body(.medium))
                                 .foregroundStyle(Theme.ink)
                         }
                         .padding(.horizontal, 16)
@@ -602,13 +791,15 @@ struct RootView: View {
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(store.preferences.appearance.colorScheme)
         .onAppear {
-            store.openMainWindow = { openWindow(id: "main") }
+            let reopen = { openWindow(id: "main") }
+            store.openMainWindow = reopen
+            LynxDelegate.openMainWindow = reopen
             store.applyAppearance()
         }
         .onChange(of: store.preferences.appearance) { _, newValue in
             store.applyAppearance(newValue)
         }
-        .font(.system(size: 13)).foregroundStyle(Theme.ink)
+        .font(Theme.Typography.body()).foregroundStyle(Theme.ink)
         .frame(
             minWidth: MainWindowMetrics.minOuterSize.width,
             minHeight: MainWindowMetrics.minSafeAreaHeight
@@ -617,6 +808,7 @@ struct RootView: View {
 
     private func navigationButton(_ page: Page) -> some View {
         let isSelected = store.page == page
+        let isHovered = hoveredPage == page
         return Button { store.page = page } label: {
             HStack(spacing: 8) {
                 SidebarPageIcon(
@@ -624,8 +816,8 @@ struct RootView: View {
                     color: isSelected && controlActiveState != .inactive ? Theme.accent : Color.secondary
                 )
                 Text(page.rawValue)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(isSelected ? Theme.ink : .secondary)
+                    .font(Theme.Typography.body(isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected || isHovered ? Theme.ink : .secondary)
                 Spacer()
             }
             .padding(.horizontal, 8)
@@ -633,12 +825,19 @@ struct RootView: View {
             .background(
                 isSelected
                     ? (controlActiveState == .inactive ? Theme.inactiveSelection : Theme.sidebarSelection)
-                    : .clear,
+                    : (isHovered ? Theme.hoverFill : .clear),
                 in: RoundedRectangle(cornerRadius: 7, style: .continuous)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                hoveredPage = page
+            } else if hoveredPage == page {
+                hoveredPage = nil
+            }
+        }
         .focused($focusedPage, equals: page)
         .accessibilityLabel(page.rawValue)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -656,7 +855,7 @@ struct MarketPicker: View {
                     withAnimation(.easeInOut(duration: 0.14)) { store.market = market }
                 } label: {
                     Text(market.title)
-                        .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                        .font(Theme.Typography.body(selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Theme.ink : .secondary)
                         .frame(minWidth: 76, minHeight: 26)
                         .background {
@@ -727,7 +926,7 @@ struct FocusHidingTextField: View {
     var body: some View {
         let field = TextField(isFocused ? "" : placeholder, text: $text)
             .textFieldStyle(.plain)
-            .font(.system(size: 13, weight: weight))
+            .font(Theme.Typography.body(weight))
             .multilineTextAlignment(alignment)
             .focused($isFocused)
             .disabled(disabled)
@@ -749,7 +948,7 @@ struct FocusHidingNumberField: View {
     var body: some View {
         TextField(isFocused ? "" : placeholder, value: $value, format: .number)
             .textFieldStyle(.plain)
-            .font(.system(size: 13))
+            .font(Theme.Typography.body())
             .monospacedDigit()
             .multilineTextAlignment(.trailing)
             .focused($isFocused)
@@ -862,9 +1061,14 @@ struct TahoeInputContainer<Content: View>: View {
 
 
 @MainActor final class LynxDelegate: NSObject, NSApplicationDelegate {
+    static var openMainWindow: (() -> Void)?
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        sender.windows.first(where: { $0.title == "Lynx" })?.makeKeyAndOrderFront(nil)
+        if let window = sender.windows.first(where: { $0.title == "Lynx" }) {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            Self.openMainWindow?()
+        }
         return true
     }
 }
@@ -1007,7 +1211,7 @@ struct LynxMenu: View {
                             Circle().fill(badgeColor).frame(width: 6, height: 6)
                         }
                         Text(badge.text)
-                            .font(.system(size: 11.5))
+                            .font(Theme.Typography.micro())
                             .foregroundStyle(badge.tone == .error || badge.tone == .warning ? badgeColor : .secondary)
                             .monospacedDigit()
                             .lineLimit(1)
@@ -1026,7 +1230,7 @@ struct LynxMenu: View {
                 HStack(spacing: 8) {
                     HStack(spacing: 6) {
                         Text("刷新间隔")
-                            .font(.system(size: 12))
+                            .font(Theme.Typography.secondary())
                             .foregroundStyle(.secondary)
                         Picker("刷新间隔", selection: store.preference(\.refreshMinutes)) {
                             Text("关闭").tag(0)
@@ -1041,7 +1245,7 @@ struct LynxMenu: View {
                     }
                     Spacer(minLength: 8)
                     Text(MenuBarPresentation.marketSelectionHint(selected: selectedMarket, auto: autoMarket))
-                        .font(.system(size: 11))
+                        .font(Theme.Typography.micro())
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                 }
@@ -1060,14 +1264,14 @@ struct LynxMenu: View {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(strategy.rawValue)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(Theme.Typography.body(.semibold))
                             .foregroundStyle(Theme.ink)
                         Text(strategy.title)
-                            .font(.system(size: 11.5))
+                            .font(Theme.Typography.micro())
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 8)
                         Text(MenuBarPresentation.sectionMeta(market: selectedMarket, totalCount: totalCount))
-                            .font(.system(size: 11))
+                            .font(Theme.Typography.micro())
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
@@ -1079,7 +1283,7 @@ struct LynxMenu: View {
 
                     if rows.isEmpty {
                         Text(MenuBarPresentation.emptyStateText)
-                            .font(.system(size: 12.5))
+                            .font(Theme.Typography.secondary())
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 22)
@@ -1108,7 +1312,7 @@ struct LynxMenu: View {
                         .fill(store.connectionFault != nil ? Theme.error : (store.isOpenDConnected ? Theme.success : Color.secondary.opacity(0.6)))
                         .frame(width: 6, height: 6)
                     Text(store.connectionMessage)
-                        .font(.system(size: 11.5))
+                        .font(Theme.Typography.micro())
                         .foregroundStyle(store.connectionFault != nil ? Theme.error : .secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -1118,7 +1322,7 @@ struct LynxMenu: View {
                         let canCheck = store.futuPluginEnabled && !store.isEditingPort && !store.refreshing && store.validPort && !store.preview && !store.installingOpenD
                         Button { store.checkConnection() } label: {
                             Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 10.5))
+                                .font(Theme.Typography.micro())
                                 .foregroundStyle(canCheck ? .secondary : .tertiary)
                                 .frame(width: 18, height: 18)
                                 .contentShape(Rectangle())
@@ -1136,7 +1340,7 @@ struct LynxMenu: View {
                         NSApp.activate(ignoringOtherApps: true)
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(Theme.Typography.secondary(.medium))
                     .foregroundStyle(Theme.accent)
 
                     Theme.divider.frame(width: 1, height: 11)
@@ -1146,7 +1350,7 @@ struct LynxMenu: View {
                         NSApp.terminate(nil)
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(Theme.Typography.secondary())
                     .foregroundStyle(.secondary)
                 }
             }
@@ -1176,7 +1380,7 @@ private struct MenuBarMarketPicker: View {
                     selection = market
                 } label: {
                     Text(market.title)
-                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                        .font(Theme.Typography.secondary(selected ? .semibold : .medium))
                         .foregroundStyle(selected ? Theme.ink : .secondary)
                         .frame(minWidth: 48, minHeight: 23)
                         .background {
@@ -1216,24 +1420,24 @@ private struct MenuBarCandidateRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("#\(rank)")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(Theme.Typography.secondary(.semibold))
                             .foregroundStyle(Theme.accent)
                             .monospacedDigit()
                             .frame(width: 20, alignment: .leading)
                         Text(row.symbol)
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(Theme.Typography.body(.semibold))
                             .foregroundStyle(Theme.ink)
                             .monospacedDigit()
                         if let name = row.name, !name.isEmpty {
                             Text(name)
-                                .font(.system(size: 12))
+                                .font(Theme.Typography.secondary())
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
                     }
                     Text("\(row.expiryLabel) · 行权 \(row.currencySymbol)\(row.strike) · 净权 \(row.currencySymbol)\(row.premium)")
-                        .font(.system(size: 11.5))
+                        .font(Theme.Typography.micro())
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                         .lineLimit(1)
@@ -1243,11 +1447,11 @@ private struct MenuBarCandidateRow: View {
 
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(row.yield)
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(Theme.Typography.metricHero)
                         .foregroundStyle(Theme.ink)
                         .monospacedDigit()
                     Text("年化 \(row.annual)")
-                        .font(.system(size: 11))
+                        .font(Theme.Typography.micro())
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }

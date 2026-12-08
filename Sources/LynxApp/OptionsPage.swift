@@ -50,7 +50,7 @@ struct OptionsPage: View {
                         Circle().fill(badgeColor).frame(width: 6, height: 6)
                     }
                     Text(badge.text)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(Theme.Typography.secondary(.medium))
                         .foregroundStyle(badge.tone == .error || badge.tone == .warning ? badgeColor : .secondary)
                 }
                 .help(store.refreshing ? store.progress : record.message)
@@ -60,14 +60,14 @@ struct OptionsPage: View {
                     Text("·")
                         .foregroundStyle(.quaternary)
                     Text("上次成功 \(result.completedAt.formatted(date: .omitted, time: .shortened))\(showStaleSuffix ? " · 历史参考" : "")")
-                        .font(.system(size: 12))
+                        .font(Theme.Typography.secondary())
                         .foregroundStyle(record.stale ? Theme.warning : .secondary)
                         .monospacedDigit()
                 } else if !record.message.isEmpty && !store.refreshing {
                     Text("·")
                         .foregroundStyle(.quaternary)
                     Text(record.message)
-                        .font(.system(size: 12))
+                        .font(Theme.Typography.secondary())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -75,7 +75,7 @@ struct OptionsPage: View {
                 Text("·")
                     .foregroundStyle(.quaternary)
                 Text(cadenceText)
-                    .font(.system(size: 12))
+                    .font(Theme.Typography.secondary())
                     .foregroundStyle(.secondary)
             }
 
@@ -91,7 +91,7 @@ struct OptionsPage: View {
                 ? "手续费为估算，以实际账户收费为准。已开启实盘资金与持仓覆盖校验（只读查询，自动扣除已有空头期权占用）。"
                 : "手续费为估算，以实际账户收费为准。仅做一手期权行情分析，不验证真实账户资金或持仓。"
         )
-        .font(.system(size: 12))
+        .font(Theme.Typography.secondary())
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -197,6 +197,8 @@ struct OptionsCard: View {
     let strategy: Strategy
     @ViewState<Set<String>> private var expanded = []
     @ViewState<CGFloat?> private var measuredTableHeight = nil
+    @ViewState<String?> private var hoveredRowID = nil
+    @ViewState<Bool> private var reasonsExpanded = false
 
     // Presentation fixtures are isolated behind --preview and never become live results.
     private func fixture(stock: WatchStock, index: Int, child: Bool) -> OptionDisplayRow {
@@ -221,23 +223,44 @@ struct OptionsCard: View {
                 optionsTable(rows)
                 if rows.count > OptionPresentation.maxUnscrolledRows {
                     Text("\(rows.count) 条合约 · 在表格内滚动查看")
-                        .font(.caption).foregroundStyle(.secondary).padding(.horizontal, Theme.inset).padding(.vertical, 8)
+                        .font(Theme.Typography.micro()).foregroundStyle(.secondary).padding(.horizontal, Theme.inset).padding(.vertical, 8)
                 }
             } else {
                 emptyState(stocks: stocks, record: record)
             }
             if !store.preview, let result = record.result {
-                ForEach(result.stocks.filter { $0.strategy == strategy && !$0.reasons.isEmpty }) { stock in
+                let reasonStocks = result.stocks.filter { $0.strategy == strategy && !$0.reasons.isEmpty }
+                if !reasonStocks.isEmpty {
                     Divider()
-                    DisclosureGroup("\(stock.stock.code) · \(stock.incomplete ? "数据不完整" : stock.candidates.isEmpty ? "无合格候选" : "其他合约筛选原因")") {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            ForEach(stock.groupedReasons) { group in
-                                Text(formattedReason(group))
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
+                    DisclosureGroup(isExpanded: $reasonsExpanded) {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(reasonStocks) { stock in
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack(spacing: 6) {
+                                        Text(stock.stock.code)
+                                            .font(Theme.Typography.secondary(.semibold))
+                                            .foregroundStyle(Theme.ink)
+                                        Text(stock.incomplete ? "数据不完整" : stock.candidates.isEmpty ? "无合格候选" : "其他合约筛选原因")
+                                            .font(Theme.Typography.secondary())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    ForEach(stock.groupedReasons) { group in
+                                        Text(formattedReason(group))
+                                            .textSelection(.enabled)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
                             }
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
-                    }.font(.callout).padding(.horizontal, Theme.inset).padding(.vertical, 12)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 10)
+                    } label: {
+                        Text("查看 \(reasonStocks.count) 个标的的筛选与排除原因")
+                            .font(Theme.Typography.secondary())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, Theme.inset)
+                    .padding(.vertical, 12)
                 }
             }
         }
@@ -246,16 +269,16 @@ struct OptionsCard: View {
         var line = AttributedString()
         if let subject = group.subject {
             var code = AttributedString(subject)
-            code.font = .system(size: 12, weight: .medium, design: .monospaced)
+            code.font = Theme.Typography.mono(12, weight: .medium)
             code.foregroundColor = Theme.ink
             line.append(code)
             var sep = AttributedString("：")
-            sep.font = .system(size: 12)
+            sep.font = Theme.Typography.secondary()
             sep.foregroundColor = .secondary
             line.append(sep)
         }
         var detail = AttributedString(group.details.joined(separator: "；"))
-        detail.font = .system(size: 12)
+        detail.font = Theme.Typography.secondary()
         detail.foregroundColor = .secondary
         line.append(detail)
         return line
@@ -268,17 +291,17 @@ struct OptionsCard: View {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             if let rank = row.rank {
                                 Text("#\(rank)")
-                                    .font(.system(size: 11, weight: .semibold))
+                                    .font(Theme.Typography.micro(.semibold))
                                     .monospacedDigit()
                                     .foregroundStyle(Theme.accent)
                                     .accessibilityLabel("推荐第 \(rank) 位")
                             }
                             Text(row.child ? "其他候选 \(row.childIndex)" : row.symbol)
-                                .font(.system(size: row.child ? 12 : (row.rank != nil ? 14 : 13), weight: row.child ? .regular : .semibold))
+                                .font(row.child ? Theme.Typography.secondary() : (row.rank != nil ? Theme.Typography.title() : Theme.Typography.body(.semibold)))
                                 .foregroundStyle(row.child ? .secondary : Theme.ink)
                         }
                         Text(row.child ? "同标的 · \(row.symbol)" : [row.name, row.currencySymbol + row.price].compactMap { $0 }.joined(separator: " · "))
-                            .font(.system(size: 11.5))
+                            .font(Theme.Typography.micro())
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                             .lineLimit(1)
@@ -288,6 +311,7 @@ struct OptionsCard: View {
                 }
                 .background(NativeOptionRowAppearance(
                     child: row.child,
+                    hovered: hoveredRowID == row.id,
                     rowCount: rows.count,
                     scrollable: rows.count > OptionPresentation.maxUnscrolledRows
                 ) { height in
@@ -299,7 +323,7 @@ struct OptionsCard: View {
             TableColumn("到期日") { row in
                 cell(row) {
                     Text(row.expiryLabel)
-                        .font(.system(size: row.child ? 12 : 12.5))
+                        .font(row.child ? Theme.Typography.secondary() : Theme.Typography.body())
                         .foregroundStyle(.secondary)
                         .help(row.expiry)
                         .accessibilityLabel(row.expiry)
@@ -309,10 +333,10 @@ struct OptionsCard: View {
                 cell(row) { secondaryNumber(row.currencySymbol + row.strike, child: row.child) }
             }.width(min: 74, ideal: 84)
             TableColumn("每手净权利金") { row in
-                cell(row) { heroNumber(row.currencySymbol + row.premium, size: row.child ? 12 : (row.rank != nil ? 13.5 : 13), emphasized: !row.child) }
+                cell(row) { heroNumber(row.currencySymbol + row.premium, font: row.child ? Theme.Typography.secondary() : (row.rank != nil ? Theme.Typography.title() : Theme.Typography.body(.semibold)), emphasized: !row.child) }
             }.width(min: 94, ideal: 104)
             TableColumn("持有期收益率") { row in
-                cell(row) { heroNumber(row.yield, size: row.child ? 12.5 : (row.rank != nil ? 15 : 13.5), emphasized: !row.child, accent: row.rank != nil) }
+                cell(row) { heroNumber(row.yield, font: row.child ? Theme.Typography.secondary() : (row.rank != nil ? Theme.Typography.metricHero : Theme.Typography.title()), emphasized: !row.child, accent: row.rank != nil) }
             }.width(min: 86, ideal: 96)
             TableColumn("年化收益率") { row in
                 cell(row) { secondaryNumber(row.annual, child: row.child) }
@@ -327,7 +351,7 @@ struct OptionsCard: View {
                 cell(row) {
                     let highlight = row.change == "新增" || row.change.hasPrefix("上升")
                     Text(row.change)
-                        .font(.system(size: 12, weight: highlight ? .medium : .regular))
+                        .font(Theme.Typography.secondary(highlight ? .medium : .regular))
                         .foregroundStyle(highlight ? Theme.accent : .secondary)
                 }
             }.width(min: 94, ideal: 100)
@@ -338,7 +362,7 @@ struct OptionsCard: View {
                         if expanded.contains(row.stockID) { expanded.remove(row.stockID) } else { expanded.insert(row.stockID) }
                     } label: {
                         Image(systemName: expanded.contains(row.stockID) ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                            .font(Theme.Typography.micro(.semibold)).foregroundStyle(.secondary)
                             .frame(width: 22, height: 28).contentShape(Rectangle())
                     }.buttonStyle(.borderless)
                         .accessibilityLabel("\(expanded.contains(row.stockID) ? "收起" : "展开") \(row.symbol) 的 \(row.otherCount) 个其他候选")
@@ -349,25 +373,45 @@ struct OptionsCard: View {
             }.width(24)
         }.tableStyle(.inset).alternatingRowBackgrounds(.disabled)
             .scrollContentBackground(.hidden).background(Theme.panel)
-            .font(.system(size: 13))
+            .font(Theme.Typography.body())
             .frame(height: measuredTableHeight ?? OptionPresentation.tableHeight(rowCount: rows.count))
             .onChange(of: rows.count) { _, _ in measuredTableHeight = nil }
             .accessibilityLabel("\(store.market.title) \(strategy.rawValue) 合约")
     }
-    private func cell<Content: View>(_ row: OptionDisplayRow, alignment: Alignment = .trailing, @ViewBuilder content: () -> Content) -> some View {
-        content().frame(maxWidth: .infinity, minHeight: 68, alignment: alignment)
-            .foregroundStyle(row.child ? .secondary : Theme.ink)
+    private func toggleExpand(_ stockID: String) {
+        if expanded.contains(stockID) {
+            expanded.remove(stockID)
+        } else {
+            expanded.insert(stockID)
+        }
     }
-    private func heroNumber(_ value: String, size: CGFloat, emphasized: Bool, accent: Bool = false) -> some View {
+    private func cell<Content: View>(_ row: OptionDisplayRow, alignment: Alignment = .trailing, @ViewBuilder content: () -> Content) -> some View {
+        let expandable = !row.child && row.otherCount > 0
+        return content()
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: alignment)
+            .foregroundStyle(row.child ? .secondary : Theme.ink)
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                if hovering {
+                    hoveredRowID = row.id
+                } else if hoveredRowID == row.id {
+                    hoveredRowID = nil
+                }
+            }
+            .onTapGesture {
+                if expandable { toggleExpand(row.stockID) }
+            }
+    }
+    private func heroNumber(_ value: String, font: Font, emphasized: Bool, accent: Bool = false) -> some View {
         Text(value)
-            .font(.system(size: size, weight: emphasized ? .semibold : .regular))
+            .font(font)
             .foregroundStyle(accent ? Theme.ink : (emphasized ? Theme.ink : .secondary))
             .monospacedDigit()
             .frame(maxWidth: .infinity, alignment: .trailing)
     }
     private func secondaryNumber(_ value: String, child: Bool) -> some View {
         Text(value)
-            .font(.system(size: child ? 12 : 12.5))
+            .font(child ? Theme.Typography.secondary() : Theme.Typography.body())
             .foregroundStyle(.secondary)
             .monospacedDigit()
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -381,7 +425,13 @@ struct OptionsCard: View {
             EmptyState(symbol: "arrow.clockwise", title: "正在获取行情", detail: "完成后会在这里显示合格合约。你可以继续浏览其他页面。")
         } else if record.result != nil {
             EmptyState(symbol: "line.3.horizontal.decrease.circle", title: record.stale ? "暂无可用候选" : "本轮没有合格候选",
-                       detail: "展开下方标的查看筛选或数据原因；也可以在监控配置页调整参数。")
+                       detail: "展开下方筛选原因查看详情，或在监控配置页调整参数。")
+            Button("前往监控配置调整参数 →") { store.page = .configuration }
+                .buttonStyle(HoverTextButtonStyle())
+                .font(Theme.Typography.secondary(.medium))
+                .foregroundStyle(Theme.accent)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 16)
         } else {
             EmptyState(symbol: "chart.xyaxis.line", title: "等待首次行情", detail: "登录本机 OpenD 后点击刷新，查看符合条件的合约。")
         }
@@ -391,12 +441,14 @@ struct OptionsCard: View {
 // Color the native row, including intercell gaps, rather than each SwiftUI cell.
 private struct NativeOptionRowAppearance: NSViewRepresentable {
     let child: Bool
+    let hovered: Bool
     let rowCount: Int
     let scrollable: Bool
     let onMeasuredHeight: (CGFloat) -> Void
     func makeNSView(context: Context) -> RowProbe { RowProbe() }
     func updateNSView(_ view: RowProbe, context: Context) {
         view.child = child
+        view.hovered = hovered
         view.rowCount = rowCount
         view.scrollable = scrollable
         view.onMeasuredHeight = onMeasuredHeight
@@ -404,6 +456,7 @@ private struct NativeOptionRowAppearance: NSViewRepresentable {
     }
     final class RowProbe: NSView {
         var child = false
+        var hovered = false
         var rowCount = 0
         var scrollable = false
         var onMeasuredHeight: ((CGFloat) -> Void)?
@@ -422,7 +475,8 @@ private struct NativeOptionRowAppearance: NSViewRepresentable {
             while let current = ancestor {
                 if let currentRow = current as? NSTableRowView { row = currentRow }
                 if let table = current as? NSTableView {
-                    let color = NSColor(child ? Theme.subtle : Theme.panel)
+                    let rowColor: Color = hovered ? Theme.hoverFill : (child ? Theme.subtle : Theme.panel)
+                    let color = NSColor(rowColor)
                     if row?.backgroundColor != color { row?.backgroundColor = color }
                     let spacing = NSSize(width: 8, height: 0)
                     if table.intercellSpacing != spacing { table.intercellSpacing = spacing }
