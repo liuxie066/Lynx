@@ -110,17 +110,6 @@ struct ConfigurationPage: View {
 
     var body: some View {
         let marketDefaults = store.marketDefaults(store.market)
-        HStack(spacing: 16) {
-            MarketPicker()
-            Spacer()
-            Button("添加股票") {
-                presentAddStockSheet()
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(Theme.accentProminent)
-            .controlSize(.regular)
-        }
-
         VStack(alignment: .leading, spacing: 8) {
             Text("通用配置")
                 .font(Theme.Typography.body(.semibold))

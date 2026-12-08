@@ -28,8 +28,8 @@ struct OnboardingView: View {
                 }
                 .frame(maxWidth: store.onboardingStep == .welcome ? 460 : (store.onboardingStep == .openD ? 580 : 720))
                 .padding(.horizontal, 32).padding(.vertical, 56)
-                .frame(maxWidth: .infinity, minHeight: 680)
-            }.padding(.top, 40)
+                .frame(maxWidth: .infinity, minHeight: MainWindowMetrics.minSafeAreaHeight)
+            }.padding(.top, MainWindowMetrics.toolbarHeight)
         }
         .task {
             do {
