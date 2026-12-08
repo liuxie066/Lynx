@@ -37,14 +37,27 @@ if [[ -n "$output_dir" && "$output_dir" != /* ]]; then output_dir="$PWD/$output_
 cd "$(dirname "$0")/.."
 repo_root="$(pwd -P)"
 output_dir="${output_dir:-$repo_root/build}"
+# Both allocation roots must stay outside a supplied bundle. Find the nearest
+# existing ancestor without creating anything, then follow its physical parents.
+# File identity handles symlinks and filesystem case rules without folding names.
+check_outside_input_app() {
+  local probe="$1" option="$2"
+  while [[ ! -d "$probe" ]]; do
+    [[ "$probe" != / ]] || fail "Cannot resolve $option directory."
+    probe="$(dirname "$probe")"
+  done
+  probe="$(cd "$probe" && pwd -P)"
+  while :; do
+    [[ ! "$probe" -ef "$app_path" ]] || fail "$option must be outside --app-path."
+    [[ "$probe" != / ]] || break
+    probe="$(dirname "$probe")"
+  done
+}
+temp_base="${TMPDIR:-/tmp}"
+if [[ "$temp_base" != /* ]]; then temp_base="$PWD/$temp_base"; fi
 if [[ -n "$app_path" ]]; then
-  # realpath resolves existing symlink ancestors even when the final directory
-  # does not exist. Check before mkdir so packaging cannot alter the input app.
-  command -v python3 >/dev/null || fail 'python3 is required to validate --app-path output isolation.'
-  output_dir="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$output_dir")"
-  case "$output_dir" in
-    "$app_path"|"$app_path"/*) fail '--output-dir must be outside --app-path.' ;;
-  esac
+  check_outside_input_app "$output_dir" '--output-dir'
+  check_outside_input_app "$temp_base" 'TMPDIR'
 fi
 sign_identity="${CODESIGN_IDENTITY:--}"
 work_dir=''
@@ -77,7 +90,7 @@ mkdir -p "$output_dir"
 work_dir="$(mktemp -d "$output_dir/.lynx-dmg.XXXXXX")"
 # macOS rejects mountpoints on some external filesystems. Mount only in the
 # local OS scratch directory; deliverable files remain in output_dir.
-mount_dir="$(mktemp -d "${TMPDIR:-/tmp}/lynx-dmg-mounts.XXXXXX")"
+mount_dir="$(mktemp -d "$temp_base/lynx-dmg-mounts.XXXXXX")"
 mount_dir="$(cd "$mount_dir" && pwd -P)"
 rw_mount="$mount_dir/read-write"
 verify_mount="$mount_dir/verify"
