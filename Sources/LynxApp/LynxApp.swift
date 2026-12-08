@@ -770,75 +770,255 @@ struct TahoeInputContainer<Content: View>: View {
     }
 }
 
+enum MenuBarPresentation {
+    enum Tone: Equatable { case success, warning, error, accent, neutral }
+    struct StatusBadge: Equatable {
+        let text: String
+        let tone: Tone
+    }
+
+    static let topLimit = 3
+    static let emptyStateText = "暂无推荐标的"
+
+    static func autoMarket(
+        at date: Date = Date(),
+        stocks: [WatchStock],
+        timeZone: TimeZone = DefaultMarketSelector.defaultTimeZone
+    ) -> Market {
+        DefaultMarketSelector.preferredMarket(at: date, stocks: stocks, timeZone: timeZone)
+    }
+
+    static func topCandidates(record: MarketRecord, strategy: Strategy, limit: Int = topLimit) -> [OptionDisplayRow] {
+        guard let result = record.result else { return [] }
+        return Array(
+            OptionPresentation.rows(result: result, strategy: strategy, expanded: [], changes: record.changes)
+                .prefix(limit)
+        )
+    }
+
+    static func totalCandidateCount(record: MarketRecord, strategy: Strategy) -> Int {
+        guard let result = record.result else { return 0 }
+        return result.representatives(strategy).count
+    }
+
+    static func sectionMeta(market: Market, totalCount: Int, limit: Int = topLimit) -> String {
+        let currency = market == .hk ? "HKD" : "USD"
+        if totalCount >= limit {
+            return "Top \(limit) · \(currency)"
+        }
+        return "\(totalCount) 个推荐 · \(currency)"
+    }
+
+    static func marketSelectionHint(selected: Market, auto: Market) -> String {
+        if selected == auto {
+            return "当前时段自动显示\(selected.title)"
+        }
+        return "已手动切换至\(selected.title)"
+    }
+
+    static func statusBadge(
+        record: MarketRecord,
+        refreshing: Bool,
+        preview: Bool,
+        futuPluginEnabled: Bool,
+        connectionFault: String?,
+        hasHandshake: Bool
+    ) -> StatusBadge {
+        let timeText = record.result.map { $0.completedAt.formatted(date: .omitted, time: .shortened) }
+        if preview {
+            return StatusBadge(text: timeText.map { "离线预览 · \($0)" } ?? "离线预览", tone: .neutral)
+        }
+        if refreshing {
+            return StatusBadge(text: "刷新中", tone: .accent)
+        }
+        if !futuPluginEnabled {
+            return StatusBadge(text: "插件已停用", tone: .neutral)
+        }
+        if connectionFault != nil || record.message.contains("失败") || record.message.contains("异常") || record.message.contains("无法") {
+            return StatusBadge(text: "连接异常", tone: .error)
+        }
+        if record.message.contains("休市") {
+            return StatusBadge(text: timeText.map { "休市 · \($0)" } ?? "休市", tone: .warning)
+        }
+        if record.stale, let timeText {
+            return StatusBadge(text: "历史参考 · \(timeText)", tone: .warning)
+        }
+        if record.result != nil || hasHandshake {
+            return StatusBadge(text: timeText.map { "开市 · \($0)" } ?? "开市", tone: .success)
+        }
+        return StatusBadge(text: "等待行情", tone: .neutral)
+    }
+}
+
 struct LynxMenu: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.openWindow) private var openWindow
+    @ViewState<Market> private var selectedMarket: Market = DefaultMarketSelector.preferredMarket(at: Date())
+    @ViewState<Market> private var autoMarket: Market = DefaultMarketSelector.preferredMarket(at: Date())
+
+    private var activeRecord: MarketRecord {
+        store.record(selectedMarket)
+    }
+
+    private var statusBadge: MenuBarPresentation.StatusBadge {
+        MenuBarPresentation.statusBadge(
+            record: activeRecord,
+            refreshing: store.refreshing,
+            preview: store.preview,
+            futuPluginEnabled: store.futuPluginEnabled,
+            connectionFault: store.connectionFault,
+            hasHandshake: store.lastHandshake != nil
+        )
+    }
+
+    private func color(for tone: MenuBarPresentation.Tone) -> Color {
+        switch tone {
+        case .success: return Theme.success
+        case .warning: return Theme.warning
+        case .error: return Theme.error
+        case .accent: return Theme.accent
+        case .neutral: return Color.secondary.opacity(0.65)
+        }
+    }
+
+    private func openMainOptions(market: Market) {
+        store.page = .options
+        store.market = market
+        openWindow(id: "main")
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            MenuBarActionRow(title: "打开 Lynx") {
-                openWindow(id: "main")
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            Divider().padding(.vertical, 4)
-            MenuBarActionRow(
-                title: store.refreshing ? store.progress : "立即刷新",
-                shortcut: "⌘R",
-                disabled: store.refreshing || store.preview || store.showingOnboarding
-            ) {
-                store.refresh()
-            }
-            HStack(spacing: 8) {
-                Text("自动刷新")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.ink)
-                Spacer(minLength: 8)
-                Picker("自动刷新", selection: store.preference(\.refreshMinutes)) {
-                    Text("关闭").tag(0)
-                    Text("10 分钟").tag(10)
-                    Text("30 分钟").tag(30)
-                    Text("1 小时").tag(60)
+        let badge = statusBadge
+        let badgeColor = color(for: badge.tone)
+
+        VStack(alignment: .leading, spacing: 0) {
+            // Top controls: market switcher + status + refresh now + refresh interval
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    MenuBarMarketPicker(selection: $selectedMarket)
+                    Spacer(minLength: 6)
+                    HStack(spacing: 5) {
+                        if store.refreshing {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Circle().fill(badgeColor).frame(width: 6, height: 6)
+                        }
+                        Text(badge.text)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(badge.tone == .error || badge.tone == .warning ? badgeColor : .secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .help(store.refreshing ? store.progress : activeRecord.message)
+
+                    Button(store.refreshing ? "刷新中…" : "立即刷新") {
+                        store.refresh()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(store.refreshing || store.preview || store.showingOnboarding)
+                    .help("立即刷新行情（⌘R）")
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .controlSize(.small)
-                .fixedSize()
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
 
-            Divider().padding(.vertical, 4)
-
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Market.allCases) { market in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("\(market.title)：\(store.record(market).message)")
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Text("刷新间隔")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        if let date = store.record(market).lastSuccess {
-                            Text("上次成功 \(date.formatted(date: .abbreviated, time: .shortened))")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
+                        Picker("刷新间隔", selection: store.preference(\.refreshMinutes)) {
+                            Text("关闭").tag(0)
+                            Text("每 10 分钟").tag(10)
+                            Text("每 30 分钟").tag(30)
+                            Text("每 1 小时").tag(60)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .controlSize(.small)
+                        .fixedSize()
+                    }
+                    Spacer(minLength: 8)
+                    Text(MenuBarPresentation.marketSelectionHint(selected: selectedMarket, auto: autoMarket))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 13)
+            .padding(.bottom, 11)
+
+            Theme.divider.frame(height: 1)
+
+            // Main body: CSP Top 3 & CC Top 3
+            ForEach(Strategy.allCases) { strategy in
+                let rows = MenuBarPresentation.topCandidates(record: activeRecord, strategy: strategy)
+                let totalCount = MenuBarPresentation.totalCandidateCount(record: activeRecord, strategy: strategy)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(strategy.rawValue)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                        Text(strategy.title)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Text(MenuBarPresentation.sectionMeta(market: selectedMarket, totalCount: totalCount))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
+                    .background(Theme.subtle)
+
+                    Theme.divider.frame(height: 1)
+
+                    if rows.isEmpty {
+                        Text(MenuBarPresentation.emptyStateText)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 22)
+                            .padding(.horizontal, 16)
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                                MenuBarCandidateRow(rank: index + 1, row: row) {
+                                    openMainOptions(market: selectedMarket)
+                                }
+                                if index < rows.count - 1 {
+                                    Theme.divider.frame(height: 1)
+                                }
+                            }
                         }
                     }
+
+                    Theme.divider.frame(height: 1)
                 }
-                HStack(spacing: 8) {
+            }
+
+            // Footer: compact OpenD status + Open Lynx + Quit
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(store.connectionFault != nil ? Theme.error : (store.isOpenDConnected ? Theme.success : Color.secondary.opacity(0.6)))
+                        .frame(width: 6, height: 6)
                     Text(store.connectionMessage)
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(store.connectionFault != nil ? Theme.error : .secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    Spacer(minLength: 8)
                     if store.checking {
                         ProgressView().controlSize(.mini)
                     } else {
                         let canCheck = store.futuPluginEnabled && !store.isEditingPort && !store.refreshing && store.validPort && !store.preview && !store.installingOpenD
                         Button { store.checkConnection() } label: {
                             Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 10.5))
                                 .foregroundStyle(canCheck ? .secondary : .tertiary)
-                                .frame(width: 20, height: 20)
+                                .frame(width: 18, height: 18)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -847,55 +1027,137 @@ struct LynxMenu: View {
                         .accessibilityLabel("刷新 OpenD 连接状态")
                     }
                 }
-                .padding(.top, 2)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 2)
+                Spacer(minLength: 8)
+                HStack(spacing: 10) {
+                    Button("打开 Lynx") {
+                        openWindow(id: "main")
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.accent)
 
-            Divider().padding(.vertical, 4)
+                    Theme.divider.frame(width: 1, height: 11)
 
-            MenuBarActionRow(title: "退出 Lynx", shortcut: "⌘Q") {
-                store.stop()
-                NSApp.terminate(nil)
+                    Button("退出 ⌘Q") {
+                        store.stop()
+                        NSApp.terminate(nil)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(Theme.subtle)
         }
-        .padding(8)
-        .frame(width: 276)
+        .frame(width: 392)
+        .background(Theme.panel)
+        .preferredColorScheme(store.preferences.appearance.colorScheme)
+        .onAppear {
+            let auto = MenuBarPresentation.autoMarket(at: Date(), stocks: store.configuration.stocks)
+            autoMarket = auto
+            selectedMarket = auto
+        }
     }
 }
 
-private struct MenuBarActionRow: View {
-    let title: String
-    var shortcut: String? = nil
-    var disabled = false
+private struct MenuBarMarketPicker: View {
+    @Binding var selection: Market
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Market.allCases) { market in
+                let selected = selection == market
+                Button {
+                    selection = market
+                } label: {
+                    Text(market.title)
+                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Theme.ink : .secondary)
+                        .frame(minWidth: 48, minHeight: 23)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                    .fill(Theme.segmentActive)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                            .strokeBorder(Theme.border, lineWidth: 0.5)
+                                    )
+                            }
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(market.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.divider, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("状态栏市场切换")
+    }
+}
+
+private struct MenuBarCandidateRow: View {
+    let rank: Int
+    let row: OptionDisplayRow
     let action: () -> Void
     @ViewState<Bool> private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                Text(title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(disabled ? Color.secondary.opacity(0.6) : Theme.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                if let shortcut {
-                    Text(shortcut)
-                        .font(.system(size: 12))
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("#\(rank)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.accent)
+                            .monospacedDigit()
+                            .frame(width: 20, alignment: .leading)
+                        Text(row.symbol)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .monospacedDigit()
+                        if let name = row.name, !name.isEmpty {
+                            Text(name)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    Text("\(row.expiryLabel) · 行权 \(row.currencySymbol)\(row.strike) · 净权 \(row.currencySymbol)\(row.premium)")
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .padding(.leading, 26)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(row.yield)
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .monospacedDigit()
+                    Text("年化 \(row.annual)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                .fixedSize()
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(hovered && !disabled ? Color.primary.opacity(0.08) : Color.clear)
-            )
+            .background(hovered ? Theme.selection : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(disabled)
         .onHover { hovered = $0 }
     }
 }
