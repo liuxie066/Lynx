@@ -157,3 +157,65 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(row(stockID: "us.AAPL").currencySymbol == "$")
     #expect(row(stockID: "US.NVDA").currencySymbol == "$")
 }
+
+@Test func menuBarPresentationSelectsMarketByTimeAndExtractsTopThreePerStrategy() throws {
+    let tz = TimeZone(identifier: "Asia/Shanghai")!
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = tz
+    let daytime = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 14, minute: 30))!
+    let nighttime = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 21, minute: 30))!
+
+    let bothStocks = [
+        try WatchStock(market: .us, code: "NVDA"),
+        try WatchStock(market: .hk, code: "00700")
+    ]
+    #expect(MenuBarPresentation.autoMarket(at: daytime, stocks: bothStocks, timeZone: tz) == .hk)
+    #expect(MenuBarPresentation.autoMarket(at: nighttime, stocks: bothStocks, timeZone: tz) == .us)
+    #expect(MenuBarPresentation.autoMarket(at: daytime, stocks: [bothStocks[0]], timeZone: tz) == .us)
+    #expect(MenuBarPresentation.autoMarket(at: nighttime, stocks: [bothStocks[1]], timeZone: tz) == .hk)
+
+    #expect(MenuBarPresentation.marketSelectionHint(selected: .hk, auto: .hk) == "当前时段自动显示港股")
+    #expect(MenuBarPresentation.marketSelectionHint(selected: .us, auto: .hk) == "已手动切换至美股")
+
+    let cspResult = try presentationResult(stocks: 5, contracts: 2, strategy: .csp)
+    var record = MarketRecord()
+    record.result = cspResult
+
+    let topCSP = MenuBarPresentation.topCandidates(record: record, strategy: .csp)
+    let topCC = MenuBarPresentation.topCandidates(record: record, strategy: .cc)
+    #expect(topCSP.count == 3)
+    #expect(topCSP.map(\.rank) == [1, 2, 3])
+    #expect(topCC.isEmpty)
+    #expect(MenuBarPresentation.totalCandidateCount(record: record, strategy: .csp) == 5)
+    #expect(MenuBarPresentation.totalCandidateCount(record: record, strategy: .cc) == 0)
+    #expect(MenuBarPresentation.sectionMeta(market: .us, totalCount: 5) == "Top 3 · USD")
+    #expect(MenuBarPresentation.sectionMeta(market: .hk, totalCount: 2) == "2 个推荐 · HKD")
+    #expect(MenuBarPresentation.sectionMeta(market: .hk, totalCount: 0) == "0 个推荐 · HKD")
+    #expect(MenuBarPresentation.emptyStateText == "暂无推荐标的")
+
+    let emptyRecord = MarketRecord()
+    #expect(MenuBarPresentation.topCandidates(record: emptyRecord, strategy: .csp).isEmpty)
+    #expect(MenuBarPresentation.topCandidates(record: emptyRecord, strategy: .cc).isEmpty)
+}
+
+@Test func menuBarStatusBadgeReflectsMarketAndConnectionState() {
+    var record = MarketRecord()
+    record.message = "休市"
+    let closedBadge = MenuBarPresentation.statusBadge(
+        record: record, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: nil, hasHandshake: true
+    )
+    #expect(closedBadge == .init(text: "休市", tone: .warning))
+
+    let faultBadge = MenuBarPresentation.statusBadge(
+        record: record, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: "连接失败", hasHandshake: false
+    )
+    #expect(faultBadge == .init(text: "连接异常", tone: .error))
+
+    let refreshingBadge = MenuBarPresentation.statusBadge(
+        record: record, refreshing: true, preview: false,
+        futuPluginEnabled: true, connectionFault: nil, hasHandshake: true
+    )
+    #expect(refreshingBadge == .init(text: "刷新中", tone: .accent))
+}
