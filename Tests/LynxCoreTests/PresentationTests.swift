@@ -142,3 +142,18 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(groups[1].formattedLine == "TCH261218P340000：账户可用现金不足覆盖 1 手 CSP；IV/RV 低于 1.0")
     #expect(StockResult.normalizeReasonSubject("us.NVDA261218P100000") == "NVDA261218P100000")
 }
+
+@Test func optionDisplayRowUsesHKDollarForHongKongStocksAndDollarForUSStocks() {
+    func row(stockID: String) -> OptionDisplayRow {
+        OptionDisplayRow(
+            id: stockID + ".opt", symbol: "09992", child: false, spot: 134.4,
+            expiry: "2027-02-25", strikeValue: 130, premiumValue: 1237,
+            holdingYield: 0.05, annualYield: 0.2308, distanceValue: 0.0788,
+            cash: 26000, shares: 200, change: "—", stockID: stockID
+        )
+    }
+    #expect(row(stockID: "hk.09992").currencySymbol == "HK$")
+    #expect(row(stockID: "HK.03690").currencySymbol == "HK$")
+    #expect(row(stockID: "us.AAPL").currencySymbol == "$")
+    #expect(row(stockID: "US.NVDA").currencySymbol == "$")
+}

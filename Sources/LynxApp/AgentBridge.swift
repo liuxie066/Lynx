@@ -110,7 +110,7 @@ extension AppStore {
             if let error = setting.validationMessage(for: strategy) { throw AnalysisError.message(error) }
             settings(stockID: stock.id, strategy: strategy).wrappedValue = setting
         case "settings.set":
-            let allowed = Set(["port", "refreshMinutes", "recommendationNotifications", "connectionNotifications", "launchAtLogin", "appearance", "futuPluginEnabled", "checkAccountCoverage"])
+            let allowed = Set(["port", "refreshMinutes", "recommendationNotifications", "connectionNotifications", "launchAtLogin", "appearance", "futuPluginEnabled", "checkAccountCoverage", "autoInstallUpdatesOnIdle", "autoUpdateWindow"])
             guard Set(args.keys).isSubset(of: allowed) else { throw AnalysisError.message("不支持的设置；费用不可更改") }
             var pref = preferences
             if let text = args["refreshMinutes"] { guard let value = Int(text) else { throw AnalysisError.message("刷新间隔需为整数") }; pref.refreshMinutes = value }
@@ -119,6 +119,11 @@ extension AppStore {
             if let text = args["appearance"] {
                 guard let mode = AppearanceMode(rawValue: text) else { throw AnalysisError.message("appearance 仅支持 light / dark / system") }
                 pref.appearance = mode
+            }
+            if let text = args["autoInstallUpdatesOnIdle"] { pref.autoInstallUpdatesOnIdle = try boolean(text) }
+            if let text = args["autoUpdateWindow"] {
+                guard let window = AutoUpdateWindow(rawValue: text) else { throw AnalysisError.message("autoUpdateWindow 仅支持 anytime 或 00-02 至 22-24") }
+                pref.autoUpdateWindow = window
             }
             try pref.validate()
             if let text = args["port"] { guard let port = UInt16(text), port > 0 else { throw ConfigurationError.invalidPort } }
@@ -189,7 +194,7 @@ enum AgentSkill: String, CaseIterable {
         Call: \(quoted) --agent '{"command":"status","arguments":{}}'
         First call list to discover capabilities. JSON argument values are strings. Market is us/hk; strategy CSP/CC.
         Read: status, recommendations, explain (market; optional strategy/symbol). Results include timestamps, stale/complete and simulation flags; never describe incomplete or historical data as current recommendations.
-        Writes require explicit user intent: watch.add/watch.remove (market,symbol); strategy.set (market,symbol,strategy plus enabled,minStrike,maxStrike,minDTE,maxDTE,maxAbsoluteDelta,minAnnualYield,minNetPremiumCNY,maxSpread,minIVRV,minIVMinusRV); strategy.reset preserves enabled and CSP acceptance ceiling. watch.add resolves names internally; ambiguity returns choices. settings.set accepts port,refreshMinutes (0/10/30/60),recommendationNotifications,connectionNotifications,launchAtLogin,appearance (light/dark/system),futuPluginEnabled,checkAccountCoverage. Boolean strings are true/false. Do not batch unrelated user changes.
+        Writes require explicit user intent: watch.add/watch.remove (market,symbol); strategy.set (market,symbol,strategy plus enabled,minStrike,maxStrike,minDTE,maxDTE,maxAbsoluteDelta,minAnnualYield,minNetPremiumCNY,maxSpread,minIVRV,minIVMinusRV); strategy.reset preserves enabled and CSP acceptance ceiling. watch.add resolves names internally; ambiguity returns choices. settings.set accepts port,refreshMinutes (0/10/30/60),recommendationNotifications,connectionNotifications,launchAtLogin,appearance (light/dark/system),futuPluginEnabled,checkAccountCoverage,autoInstallUpdatesOnIdle,autoUpdateWindow (anytime/00-02..22-24). Boolean strings are true/false. Do not batch unrelated user changes.
         refresh shares the App task; running is not success. Check status afterward. Every write returns effective configuration; verify it. If a write times out, its result is unknown: inspect status before deciding whether to retry. Notification/startup permission remains a macOS prompt, never bypass it.
         No accounts, cash, holdings, ledger, orders, fees editing, temporary option queries or OpenD process management. App must be running. Do not install Python or other runtimes. Restart the Agent session after skill installation/update if it is not discovered.
         """
