@@ -59,6 +59,8 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     let preview: Bool
     let file: ConfigurationFile
     let resultsURL: URL
+    let historyCacheURL: URL
+    let scanLogger: ScanLogger
     private var canSave = true
     private var canSaveResults = true
     private var checkTask: Task<Void, Never>?
@@ -111,7 +113,8 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         configurationURL: URL? = nil,
         autoSelectMarket: Bool = false,
         now: Date = Date(),
-        resetOnboarding: Bool = CommandLine.arguments.contains("--reset-onboarding")
+        resetOnboarding: Bool = CommandLine.arguments.contains("--reset-onboarding"),
+        logPolicy: ScanLogPolicy = ScanLogPolicy()
     ) {
         self.preview = preview
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -119,9 +122,15 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         let overrideIndex = args.firstIndex(of: "--data-directory")
         let override = overrideIndex.flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1], isDirectory: true).appendingPathComponent("configuration.json") : nil }
         file = ConfigurationFile(url: configurationURL ?? override ?? support.appendingPathComponent("Lynx/configuration.json"))
-        resultsURL = file.url.deletingLastPathComponent().appendingPathComponent("results.json")
+        let dataDir = file.url.deletingLastPathComponent()
+        resultsURL = dataDir.appendingPathComponent("results.json")
+        historyCacheURL = dataDir.appendingPathComponent("qfq-history-cache.json")
+        scanLogger = ScanLogger(directory: preview ? nil : dataDir.appendingPathComponent("logs", isDirectory: true), policy: logPolicy)
         let configurationExisted = FileManager.default.fileExists(atPath: file.url.path)
         super.init()
+        if !preview {
+            scanLogger.prune(now: now)
+        }
         if preview {
             let previewPresets: [(Market, String, String, String)] = [
                 (.us, "AAPL", "300", "370"),
@@ -419,6 +428,15 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 if wasFaulted || Self.isUncheckedConnectionMessage(self.connectionMessage) {
                     self.connectionMessage = self.connectedOpenDMessage(serverVersion: report.serverVersion)
                 }
+                if wasFaulted {
+                    self.scanLogger.log(
+                        level: .info,
+                        event: "connection.heartbeat",
+                        message: "OpenD 心跳恢复连接",
+                        details: ["port": String(port), "serverVersion": String(report.serverVersion)],
+                        now: now
+                    )
+                }
             } catch is CancellationError {
             } catch {
                 guard let self, self.futuPluginEnabled, !self.sleeping, self.configuration.port == port else { return }
@@ -429,6 +447,13 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                     self.lastHandshake = nil
                     self.connectionFault = error.localizedDescription
                     self.connectionMessage = error.localizedDescription
+                    self.scanLogger.log(
+                        level: .error,
+                        event: "connection.heartbeat",
+                        message: error.localizedDescription,
+                        details: ["port": String(port)],
+                        now: now
+                    )
                     if self.preferences.connectionNotifications && !self.heartbeatFaultNotified {
                         self.notify("OpenD 连接异常", market: self.market, page: .plugins)
                         self.heartbeatFaultNotified = true
@@ -693,6 +718,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     func removeStock(_ id: String) {
         if let stock = configuration.stocks.first(where: { $0.id == id }) {
             configuration.stocks.removeAll { $0.id == id }; invalidate(stock.market); save()
+            if !preview && canSave {
+                BrokerScanner.pruneHistoryCache(at: historyCacheURL, keeping: Set(configuration.stocks.map(\.id)))
+            }
         }
     }
     func settings(stockID: String, strategy: Strategy) -> Binding<StrategySettings> {
@@ -977,10 +1005,24 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             }
             let config = configuration
             guard config.effectivePlugins.futuOpenD.enabled else { return }
+            let retainedStockIDs = Set(config.stocks.map(\.id))
+            scanLogger.log(
+                level: .info,
+                event: "scan.start",
+                message: "开始刷新行情",
+                details: [
+                    "trigger": manual ? "manual" : "scheduled",
+                    "markets": markets.map(\.rawValue).joined(separator: ","),
+                    "stockCount": String(config.stocks.count),
+                    "port": String(config.port),
+                    "checkAccountCoverage": String(config.effectivePlugins.futuOpenD.checkAccountCoverage)
+                ]
+            )
             for market in markets {
                 if Task.isCancelled { break }
                 records[market.rawValue, default: MarketRecord()].lastAttempt = now
                 progress = "正在刷新\(market.title)…"
+                let marketStartedAt = Date()
                 do {
                     let marketStocks = config.stocks.filter { $0.market == market }
                     let outcome: ScanOutcome
@@ -990,13 +1032,14 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                         let pluginCfg = config.effectivePlugins.futuOpenD
                         outcome = try await BrokerScanner(
                             port: config.port,
-                            historyCacheURL: preview ? nil : file.url.deletingLastPathComponent().appendingPathComponent("qfq-history-cache.json")
+                            historyCacheURL: preview ? nil : historyCacheURL
                         ).scan(
                             market: market,
                             stocks: marketStocks,
                             defaults: config.effectiveMarketDefaults(for: market),
                             checkAccountCoverage: pluginCfg.checkAccountCoverage,
-                            preferredAccID: pluginCfg.coverageAccountID.flatMap(UInt64.init)
+                            preferredAccID: pluginCfg.coverageAccountID.flatMap(UInt64.init),
+                            retainedStockIDs: retainedStockIDs
                         )
                     }
                     try Task.checkCancellation()
@@ -1004,6 +1047,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                           config.effectivePlugins == configuration.effectivePlugins,
                           config.marketDefaults == configuration.marketDefaults,
                           config.stocks == configuration.stocks else { break }
+                    let durationMs = max(0, Int(Date().timeIntervalSince(marketStartedAt) * 1000))
                     switch outcome {
                     case .closed(let message):
                         let wasFaulted = connectionFault != nil
@@ -1018,10 +1062,35 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                         if wasFaulted || Self.isUncheckedConnectionMessage(connectionMessage) {
                             connectionMessage = connectedOpenDMessage(serverVersion: lastHandshakeServerVersion)
                         }
+                        scanLogger.log(
+                            level: .info,
+                            event: "scan.finish",
+                            market: market,
+                            message: message,
+                            details: [
+                                "outcome": "closed",
+                                "durationMs": String(durationMs),
+                                "stockCount": String(marketStocks.count)
+                            ]
+                        )
                     case .result(let result):
                         let changed = records[market.rawValue, default: MarketRecord()].accept(result)
-                        if let failure = result.connectionFailure { connectionFailed(failure, market: market) }
-                        else {
+                        let candidateCount = result.stocks.reduce(0) { $0 + $1.candidates.count }
+                        let incompleteRows = result.stocks.filter(\.incomplete)
+                        if let failure = result.connectionFailure {
+                            connectionFailed(failure, market: market)
+                            scanLogger.log(
+                                level: .error,
+                                event: "scan.finish",
+                                market: market,
+                                message: failure,
+                                details: [
+                                    "outcome": "connection_failure",
+                                    "durationMs": String(durationMs),
+                                    "stockCount": String(marketStocks.count)
+                                ]
+                            )
+                        } else {
                             let wasFaulted = connectionFault != nil
                             records[market.rawValue]?.faultNotified = false
                             liveMarketOpen[market] = (true, Date())
@@ -1032,17 +1101,57 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                             if wasFaulted || Self.isUncheckedConnectionMessage(connectionMessage) {
                                 connectionMessage = connectedOpenDMessage(serverVersion: lastHandshakeServerVersion)
                             }
+                            var details: [String: String] = [
+                                "outcome": result.complete ? "success" : "incomplete",
+                                "durationMs": String(durationMs),
+                                "stockCount": String(marketStocks.count),
+                                "candidateCount": String(candidateCount),
+                                "incompleteCount": String(incompleteRows.count)
+                            ]
+                            if !changed.isEmpty {
+                                details["changedStrategies"] = changed.map(\.rawValue).joined(separator: ",")
+                            }
+                            if !incompleteRows.isEmpty {
+                                let summary = incompleteRows.prefix(6).map { row in
+                                    let reason = row.reasons.prefix(2).joined(separator: "; ")
+                                    return "\(row.stock.id)(\(row.strategy.rawValue)): \(reason.isEmpty ? "数据不完整" : reason)"
+                                }.joined(separator: " | ")
+                                details["incompleteReasons"] = String(summary.prefix(600))
+                            }
+                            scanLogger.log(
+                                level: result.complete ? .info : .warn,
+                                event: "scan.finish",
+                                market: market,
+                                message: result.complete ? "刷新成功" : "数据不完整",
+                                details: details
+                            )
                         }
                         if preferences.recommendationNotifications {
                             for strategy in changed { notify("\(market.title) \(strategy.rawValue) 前三推荐已变化", market: market, page: .options) }
                         }
                     }
                 } catch is CancellationError {
+                    let durationMs = max(0, Int(Date().timeIntervalSince(marketStartedAt) * 1000))
                     records[market.rawValue, default: MarketRecord()].stale = true
                     records[market.rawValue]?.message = "刷新已取消 · 保留历史结果"
+                    scanLogger.log(
+                        level: .warn,
+                        event: "scan.finish",
+                        market: market,
+                        message: "刷新已取消",
+                        details: ["outcome": "cancelled", "durationMs": String(durationMs)]
+                    )
                     break
                 } catch {
+                    let durationMs = max(0, Int(Date().timeIntervalSince(marketStartedAt) * 1000))
                     connectionFailed(error.localizedDescription, market: market)
+                    scanLogger.log(
+                        level: .error,
+                        event: "scan.finish",
+                        market: market,
+                        message: error.localizedDescription,
+                        details: ["outcome": "error", "durationMs": String(durationMs)]
+                    )
                 }
             }
         }
@@ -1076,12 +1185,24 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 connectionFault = nil
                 refreshOpenDInstallation()
                 connectionMessage = connectedOpenDMessage(serverVersion: report.serverVersion)
+                scanLogger.log(
+                    level: .info,
+                    event: "connection.check",
+                    message: "OpenD 握手成功",
+                    details: ["port": String(port), "serverVersion": String(report.serverVersion)]
+                )
             } catch is CancellationError { connectionMessage = "检查已取消" }
             catch {
                 lastHandshake = nil
                 lastHeartbeatAt = Date()
                 connectionFault = error.localizedDescription
                 connectionMessage = error.localizedDescription
+                scanLogger.log(
+                    level: .error,
+                    event: "connection.check",
+                    message: error.localizedDescription,
+                    details: ["port": String(port)]
+                )
             }
         }
     }

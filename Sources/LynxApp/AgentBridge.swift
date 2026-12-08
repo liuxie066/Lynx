@@ -26,7 +26,7 @@ extension AppStore {
     private func object<T: Encodable>(_ value: T) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
     private func agentExecute(_ request: AgentRequest) async throws -> Any {
         let args = request.arguments
-        let known = ["list", "status", "recommendations", "explain", "watch.add", "watch.remove", "strategy.set", "strategy.reset", "settings.set", "refresh"]
+        let known = ["list", "status", "recommendations", "explain", "logs", "watch.add", "watch.remove", "strategy.set", "strategy.reset", "settings.set", "refresh"]
         guard known.contains(request.command) else { throw AnalysisError.message("未知能力；调用 list 查看工具。不支持账户、交易或修改费用。") }
         func required(_ key: String) throws -> String {
             guard let value = args[key], !value.isEmpty else { throw AnalysisError.message("缺少参数 \(key)") }; return value
@@ -56,7 +56,34 @@ extension AppStore {
                 "configuration": try object(configuration),
                 "markets": try object(Dictionary(uniqueKeysWithValues: Market.allCases.map { ($0.rawValue, record($0)) })),
                 "loginAtStartup": launchAtLogin,
-                "notificationStatus": notificationStatus
+                "notificationStatus": notificationStatus,
+                "logDirectory": scanLogger.directory?.path ?? ""
+            ] as [String: Any]
+        case "logs":
+            let allowed = Set(["limit", "market", "level", "event"])
+            guard Set(args.keys).isSubset(of: allowed) else { throw AnalysisError.message("logs 仅支持 limit / market / level / event 参数") }
+            var limit = 50
+            if let text = args["limit"], !text.isEmpty {
+                guard let parsed = Int(text), parsed >= 1, parsed <= 200 else { throw AnalysisError.message("limit 需为 1–200 的整数") }
+                limit = parsed
+            }
+            var marketFilter: Market?
+            if let text = args["market"], !text.isEmpty {
+                guard let parsed = Market(rawValue: text) else { throw AnalysisError.message("market 仅支持 us / hk") }
+                marketFilter = parsed
+            }
+            var levelFilter: ScanLogLevel?
+            if let text = args["level"], !text.isEmpty {
+                guard let parsed = ScanLogLevel(rawValue: text) else { throw AnalysisError.message("level 仅支持 info / warn / error") }
+                levelFilter = parsed
+            }
+            let eventPrefix = args["event"]
+            let entries = scanLogger.recent(limit: limit, market: marketFilter, level: levelFilter, eventPrefix: eventPrefix)
+            return [
+                "stats": try object(scanLogger.stats()),
+                "order": "chronological",
+                "count": entries.count,
+                "entries": try object(entries)
             ] as [String: Any]
         case "recommendations", "explain":
             let market = try targetMarket(), record = record(market)
@@ -195,7 +222,7 @@ enum AgentSkill: String, CaseIterable {
         Executable: \(quoted)
         Call: \(quoted) --agent '{"command":"status","arguments":{}}'
         First call list to discover capabilities. JSON argument values are strings. Market is us/hk; strategy CSP/CC.
-        Read: status, recommendations, explain (market; optional strategy/symbol). Results include timestamps, stale/complete and simulation flags; never describe incomplete or historical data as current recommendations.
+        Read: status, recommendations, explain (market; optional strategy/symbol), logs (optional limit 1-200, market, level info/warn/error, event prefix). Results include timestamps, stale/complete and simulation flags; never describe incomplete or historical data as current recommendations.
         Writes require explicit user intent: watch.add/watch.remove (market,symbol); strategy.set (market,symbol,strategy plus enabled,minStrike,maxStrike,minDTE,maxDTE,maxAbsoluteDelta,minAnnualYield,minNetPremiumCNY,maxSpread,minIVRV,minIVMinusRV); strategy.reset preserves enabled, CSP maxStrike, and CC minStrike. watch.add resolves names internally; ambiguity returns choices. settings.set accepts port,refreshMinutes (0/10/30/60),recommendationNotifications,connectionNotifications,launchAtLogin,appearance (light/dark/system),futuPluginEnabled,checkAccountCoverage,autoInstallUpdatesOnIdle,autoUpdateWindow (anytime/00-02..22-24). Boolean strings are true/false. Do not batch unrelated user changes.
         refresh shares the App task; running is not success. Check status afterward. Every write returns effective configuration; verify it. If a write times out, its result is unknown: inspect status before deciding whether to retry. Notification/startup permission remains a macOS prompt, never bypass it.
         No accounts, cash, holdings, ledger, orders, fees editing, temporary option queries or OpenD process management. App must be running. Do not install Python or other runtimes. Restart the Agent session after skill installation/update if it is not discovered.
