@@ -31,7 +31,7 @@ done
 # Resolve caller-supplied paths before changing to the repository root.
 if [[ -n "$app_path" ]]; then
   [[ -d "$app_path" ]] || fail "Application not found: $app_path"
-  app_path="$(cd "$app_path" && pwd -P)"
+  app_path="$(cd -P -- "$app_path" && pwd -P)"
 fi
 if [[ -n "$output_dir" && "$output_dir" != /* ]]; then output_dir="$PWD/$output_dir"; fi
 cd "$(dirname "$0")/.."
@@ -42,11 +42,12 @@ output_dir="${output_dir:-$repo_root/build}"
 # File identity handles symlinks and filesystem case rules without folding names.
 check_outside_input_app() {
   local probe="$1" option="$2"
+  [[ "/$probe/" != *"/../"* ]] || fail "$option must not contain .. path components."
   while [[ ! -d "$probe" ]]; do
     [[ "$probe" != / ]] || fail "Cannot resolve $option directory."
     probe="$(dirname "$probe")"
   done
-  probe="$(cd "$probe" && pwd -P)"
+  probe="$(cd -P -- "$probe" && pwd -P)"
   while :; do
     [[ ! "$probe" -ef "$app_path" ]] || fail "$option must be outside --app-path."
     [[ "$probe" != / ]] || break
