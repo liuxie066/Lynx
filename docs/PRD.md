@@ -313,7 +313,7 @@ ad-hoc 测试包尚未公证，另一台 Mac 首次打开可能受 Gatekeeper �
 | --- | --- |
 | OpenD 兼容性 | 美股样本与 OpenD 10.11 握手已通过；港股工作日开市完整扫描、真实联网安装及更多地区/版本兼容性待实机验收 |
 | 实盘覆盖校验实机验收 | 覆盖引擎与账户脱敏已通过离线测试；开启开关后的真实实盘账户端到端联调（含多账户切换）待实机验收 |
-| AI 技能端到端发现 | 本地 Unix socket 与技能文件管理已测通；Codex / Claude Code 实际新会话发现与调用待人工验收；另需在生成 `SKILL.md` 的参数说明中补列 `checkAccountCoverage` |
+| AI 技能端到端发现 | 本地 Unix socket 与技能文件管理已测通（生成 `SKILL.md` 已列出 `checkAccountCoverage`）；Codex / Claude Code 实际新会话发现与调用待人工验收 |
 | 系统交互实机验收 | 系统通知权限/送达/点击、登录项系统批准与重启自启、首次关窗提醒、真实睡眠/唤醒补刷待实机验收 |
 | 分发与兼容 | macOS 14 跨版本实机兼容性、正式 Developer ID 签名与 Apple 公证分发（`v0.0.1` 当前为源码 Release） |
 | 费用与规则扩展 | 不同 moomoo 地区费率核验；OM 规则基线固定于 [STRATEGY.md](STRATEGY.md)，后续不自动跟随变动 |
