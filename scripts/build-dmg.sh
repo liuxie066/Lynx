@@ -153,57 +153,97 @@ verify_app() {
 }
 verify_app "$stage_dir/Lynx.app"
 ln -s /Applications "$stage_dir/Applications"
+dmg_bg_src="$repo_root/macOS/dmg-background.tiff"
+has_dmg_bg=false
+if [[ -f "$dmg_bg_src" ]]; then
+  mkdir -p "$stage_dir/.background"
+  ditto "$dmg_bg_src" "$stage_dir/.background/dmg-background.tiff"
+  has_dmg_bg=true
+fi
+if [[ -f "$repo_root/macOS/Lynx.icns" ]]; then
+  ditto "$repo_root/macOS/Lynx.icns" "$stage_dir/.VolumeIcon.icns"
+fi
 # Leave ample room for Finder's metadata on the writable image.
 stage_kb="$(du -sk "$stage_dir" | awk '{print $1}')"
 size_mb=$(( (stage_kb + 1023) / 1024 + 32 ))
 hdiutil create -quiet -size "${size_mb}m" -fs HFS+ -volname Lynx \
   -srcfolder "$stage_dir" -format UDRW "$work_dir/writable.dmg"
-hdiutil attach -nobrowse -mountpoint "$rw_mount" "$work_dir/writable.dmg"
+if [[ "$finder_layout" == true ]]; then
+  rw_mount="$(hdiutil attach -readwrite -noverify -noautoopen "$work_dir/writable.dmg" | awk -F'\t' '$NF ~ /^\/Volumes\// { print $NF; exit }')"
+  [[ -n "$rw_mount" && -d "$rw_mount" ]] || fail 'Failed to mount writable DMG for Finder layout.'
+else
+  hdiutil attach -nobrowse -mountpoint "$rw_mount" "$work_dir/writable.dmg"
+fi
+if [[ -f "$rw_mount/.VolumeIcon.icns" ]]; then
+  chflags hidden "$rw_mount/.VolumeIcon.icns" 2>/dev/null || true
+  if [[ -x /usr/bin/SetFile ]]; then
+    /usr/bin/SetFile -a C "$rw_mount" 2>/dev/null || true
+  fi
+fi
+if [[ -d "$rw_mount/.background" ]]; then
+  chflags hidden "$rw_mount/.background" 2>/dev/null || true
+  if [[ -x /usr/bin/SetFile ]]; then
+    /usr/bin/SetFile -a V "$rw_mount/.background" 2>/dev/null || true
+  fi
+fi
 if [[ "$finder_layout" == true ]]; then
   console_user="$(stat -f '%Su' /dev/console)"
   if [[ "$console_user" == root || "$console_user" == loginwindow ]] || ! pgrep -x Finder >/dev/null; then
     warn 'Finder layout skipped (no active Finder session).'
   else
+    bg_arg=''
+    if [[ "$has_dmg_bg" == true && -f "$rw_mount/.background/dmg-background.tiff" ]]; then
+      bg_arg="$rw_mount/.background/dmg-background.tiff"
+    fi
     # Both the Apple event and its process have bounded lifetimes. Rejected
     # Automation permission or a headless session must not prevent packaging.
-    osascript - "$rw_mount" >"$work_dir/finder.log" 2>&1 <<'APPLESCRIPT' &
+    osascript - "$rw_mount" "$bg_arg" >"$work_dir/finder.log" 2>&1 <<'APPLESCRIPT' &
 on run argv
-  with timeout of 15 seconds
+  with timeout of 20 seconds
     set mountPath to item 1 of argv
+    set bgPath to item 2 of argv
     tell application "Finder"
       set diskFolder to POSIX file mountPath as alias
       open diskFolder
+      delay 0.5
       set diskWindow to container window of diskFolder
       set current view of diskWindow to icon view
       set toolbar visible of diskWindow to false
       set statusbar visible of diskWindow to false
-      set bounds of diskWindow to {200, 120, 800, 500}
+      set sidebar width of diskWindow to 0
+      set bounds of diskWindow to {200, 140, 840, 558}
       set viewOptions to icon view options of diskWindow
       set arrangement of viewOptions to not arranged
-      set icon size of viewOptions to 96
+      set icon size of viewOptions to 112
       set text size of viewOptions to 13
-      set position of item "Lynx.app" of diskFolder to {175, 175}
-      set position of item "Applications" of diskFolder to {425, 175}
+      if bgPath is not "" then
+        set background picture of viewOptions to (POSIX file bgPath as alias)
+      end if
+      set position of item "Lynx.app" of diskFolder to {180, 212}
+      set position of item "Applications" of diskFolder to {460, 212}
       update diskFolder without registering applications
+      delay 1.0
       close diskWindow
     end tell
   end timeout
 end run
 APPLESCRIPT
     layout_pid=$!
-    for ((attempt=0; attempt<20; attempt++)); do
+    for ((attempt=0; attempt<25; attempt++)); do
       kill -0 "$layout_pid" 2>/dev/null || break
       sleep 1
     done
     if kill -0 "$layout_pid" 2>/dev/null; then
       kill "$layout_pid" 2>/dev/null || true
-      warn 'Finder layout skipped (20-second timeout).'
+      warn 'Finder layout skipped (25-second timeout).'
     fi
     if ! wait "$layout_pid"; then
       warn 'Finder layout skipped (headless or Automation permission denied).'
       cat "$work_dir/finder.log" >&2
     fi
     layout_pid=''
+    sync
+    sleep 0.5
   fi
 fi
 hdiutil detach -quiet "$rw_mount"
