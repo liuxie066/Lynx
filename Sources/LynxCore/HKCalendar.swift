@@ -5,7 +5,8 @@ import Foundation
 public enum HKCalendar {
     public static let source = "https://www.hkex.com.hk/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2026/SEHK_CT_077_2026Jun01162846?sc_lang=en"
     public static let dataset = "HKEX_CT07726_2027_v1"
-    public static func schedule2027() -> [String: Int] {
+    public static func schedule2027() -> [String: Int] { schedule2027Table }
+    private static let schedule2027Table: [String: Int] = {
         let holidays = Set(["01-01", "02-08", "02-09", "03-26", "03-29", "04-05", "05-13", "06-09", "07-01", "09-16", "10-01", "10-08", "12-27"])
         let halfDays = Set(["02-05", "12-24", "12-31"])
         let f = MarketDate.formatter(.hk)
@@ -18,7 +19,7 @@ public enum HKCalendar {
             day = MarketDate.adding(1, to: day, market: .hk)!
         }
         return result
-    }
+    }()
     public static func agrees(provider: [String: Int], schedule: [String: Int]) -> Bool {
         provider.allSatisfy { day, type in
             guard let expected = schedule[day] else { return false }

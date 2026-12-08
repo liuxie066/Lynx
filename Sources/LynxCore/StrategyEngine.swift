@@ -474,18 +474,43 @@ public enum StrategyEngine {
         return output
     }
     public static func realizedVolatility(closes: [String: Double], sessions: [String], today: String, expiry: String) -> Double? {
-        let ordered = Array(Set(sessions)).sorted()
-        let remaining = ordered.filter { $0 >= today && $0 <= expiry }.count
-        guard remaining > 0 else { return nil }
-        let count = max(20, remaining)
-        let required = ordered.filter { $0 < today }.suffix(count + 1)
-        guard required.count == count + 1 else { return nil }
-        let values = required.compactMap { closes[$0] }.filter { $0.isFinite && $0 > 0 }
-        guard values.count == required.count else { return nil }
-        let returns = zip(values, values.dropFirst()).map { log($1 / $0) }
-        let mean = returns.reduce(0, +) / Double(count)
-        let variance = returns.reduce(0) { $0 + pow($1 - mean, 2) } / Double(count - 1)
-        let result = rounded(sqrt(variance * 252))
-        return result > 0 ? result : nil
+        var cache = RVWindowCache(closes: closes, sessions: sessions, today: today)
+        return cache.value(expiry: expiry)
+    }
+
+    // One cache belongs to one stock's immutable history and trading calendar in one scan.
+    struct RVWindowCache {
+        let closes: [String: Double]
+        let ordered: [String]
+        let today: String
+        private(set) var windows: [Int: Double?] = [:]
+
+        init(closes: [String: Double], sessions: [String], today: String) {
+            self.closes = closes
+            self.ordered = Array(Set(sessions)).sorted()
+            self.today = today
+        }
+
+        mutating func value(expiry: String) -> Double? {
+            let remaining = ordered.filter { $0 >= today && $0 <= expiry }.count
+            guard remaining > 0 else { return nil }
+            let count = max(20, remaining)
+            if let index = windows.index(forKey: count) { return windows[index].value }
+            let result = calculate(count: count)
+            windows.updateValue(result, forKey: count)
+            return result
+        }
+
+        private func calculate(count: Int) -> Double? {
+            let required = ordered.filter { $0 < today }.suffix(count + 1)
+            guard required.count == count + 1 else { return nil }
+            let values = required.compactMap { closes[$0] }.filter { $0.isFinite && $0 > 0 }
+            guard values.count == required.count else { return nil }
+            let returns = zip(values, values.dropFirst()).map { log($1 / $0) }
+            let mean = returns.reduce(0, +) / Double(count)
+            let variance = returns.reduce(0) { $0 + pow($1 - mean, 2) } / Double(count - 1)
+            let result = StrategyEngine.rounded(sqrt(variance * 252))
+            return result > 0 ? result : nil
+        }
     }
 }

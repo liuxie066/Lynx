@@ -280,11 +280,15 @@ struct ChainReply: Decodable {
 }
 
 final class OpenDSession {
-    let socket: LoopbackSocket
+    private var socket: LoopbackSocket?
     var nextNumber: UInt32 = 1
     init(port: UInt16, timeout: Duration) throws { socket = try LoopbackSocket(port: port, timeout: timeout) }
 
+    func close() { socket = nil }
+    func resetDeadline(timeout: Duration) { socket?.resetDeadline(timeout: timeout) }
+
     func request<Input: Encodable, Output: Decodable>(_ proto: QuoteProtocol, _ input: Input) throws -> Output {
+        guard let socket else { throw OpenDError.closed }
         let number = nextNumber
         nextNumber += 1
         let body = try JSONEncoder().encode(RequestEnvelope(c2s: input))
