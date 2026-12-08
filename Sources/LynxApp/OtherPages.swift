@@ -15,6 +15,7 @@ struct PluginsPage: View {
     @EnvironmentObject private var store: AppStore
     @ViewState<Bool> private var futuExpanded = true
     @ViewState<Bool> private var installLogExpanded = false
+    @ViewState<Int> private var portFocusTrigger = 0
 
     private enum OpenDVisualState {
         case installing, notInstalled, ready, waitingLogin, fault
@@ -24,9 +25,7 @@ struct PluginsPage: View {
         if store.installingOpenD { return .installing }
         if store.openDInstallation == nil { return .notInstalled }
         if store.connectionFault != nil { return .fault }
-        if store.lastHandshake != nil || Market.allCases.contains(where: { store.record($0).lastSuccess != nil }) {
-            return .ready
-        }
+        if store.isOpenDConnected { return .ready }
         return .waitingLogin
     }
 
@@ -69,7 +68,10 @@ struct PluginsPage: View {
                     .tint(Theme.accentProminent)
 
                     Button {
-                        withAnimation(.easeInOut(duration: 0.16)) { futuExpanded.toggle() }
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            futuExpanded.toggle()
+                            if !futuExpanded, store.isEditingPort { store.cancelPortEditing() }
+                        }
                     } label: {
                         Image(systemName: futuExpanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 11, weight: .semibold))
@@ -113,6 +115,9 @@ struct PluginsPage: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             store.refreshOpenDInstallation()
+        }
+        .onDisappear {
+            if store.isEditingPort { store.cancelPortEditing() }
         }
     }
 
@@ -214,7 +219,7 @@ struct PluginsPage: View {
                             Button("检查连接") { store.checkConnection() }
                                 .buttonStyle(.bordered)
                                 .controlSize(.regular)
-                                .disabled(!store.futuPluginEnabled || store.checking || store.refreshing || !store.validPort || store.preview)
+                                .disabled(!store.futuPluginEnabled || store.isEditingPort || store.checking || store.refreshing || !store.validPort || store.preview)
                             Button("打开 Futu OpenD") { store.launchOpenDApp() }
                                 .buttonStyle(.borderedProminent)
                                 .tint(Theme.accentProminent)
@@ -337,7 +342,13 @@ struct PluginsPage: View {
                     .foregroundStyle(portSectionStatusColor)
             }
             HStack(spacing: 10) {
-                TahoeInputContainer(highlighted: !store.validPort, height: 34) {
+                let portEditable = store.isEditingPort && store.futuPluginEnabled && !store.checking && !store.refreshing
+                TahoeInputContainer(
+                    highlighted: portEditable && store.validPort,
+                    disabled: !portEditable,
+                    borderColor: portEditable && !store.validPort ? Theme.warning : nil,
+                    height: 34
+                ) {
                     Text("127.0.0.1 :")
                         .font(.system(size: 12.5, design: .monospaced))
                         .foregroundStyle(.secondary)
@@ -346,29 +357,49 @@ struct PluginsPage: View {
                         placeholder: "11111",
                         text: $store.portText,
                         label: "OpenD 端口",
-                        enabled: store.futuPluginEnabled && !store.checking && !store.refreshing,
+                        enabled: portEditable,
                         alignment: .left,
-                        borderless: true
+                        borderless: true,
+                        focusTrigger: portFocusTrigger,
+                        onSubmit: {
+                            if store.validPort { store.commitPortEditing() }
+                        },
+                        onCancel: {
+                            store.cancelPortEditing()
+                        }
                     )
                     .frame(height: 20)
-                    .onChange(of: store.portText) { _, _ in store.savePort() }
                 }
                 .frame(width: 224)
-                Button("保存") { store.savePort() }
+                if store.isEditingPort {
+                    Button("保存") { store.commitPortEditing() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accentProminent)
+                        .controlSize(.regular)
+                        .disabled(!store.futuPluginEnabled || !store.validPort || store.checking || store.refreshing)
+                    Button("取消") { store.cancelPortEditing() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                } else {
+                    Button("编辑") {
+                        store.beginPortEditing()
+                        if store.isEditingPort { portFocusTrigger += 1 }
+                    }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
-                    .disabled(!store.futuPluginEnabled || !store.validPort || store.checking || store.refreshing)
+                    .disabled(!store.futuPluginEnabled || store.checking || store.refreshing)
+                }
                 Button(store.checking ? "检查中…" : "检查连接") { store.checkConnection() }
                     .buttonStyle(.bordered)
                     .controlSize(.regular)
-                    .disabled(!store.futuPluginEnabled || store.checking || store.refreshing || !store.validPort || store.preview || store.installingOpenD)
+                    .disabled(!store.futuPluginEnabled || store.isEditingPort || store.checking || store.refreshing || !store.validPort || store.preview || store.installingOpenD)
                 if store.checking {
                     ProgressView().controlSize(.small)
                     Button("取消") { store.cancelCheck() }
                         .buttonStyle(.bordered)
                         .controlSize(.regular)
                 }
-                if !store.validPort {
+                if store.isEditingPort && !store.validPort {
                     Text("端口必须为 1–65535。").font(.system(size: 12)).foregroundStyle(Theme.warning)
                 }
                 Spacer()

@@ -47,8 +47,11 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(Set(rows.map(\.id)).count == 6000)
     #expect(rows.filter { !$0.child }.count == 100)
     #expect(rows.filter { $0.rank != nil }.count == 3)
-    #expect(OptionPresentation.tableHeight(rowCount: rows.count) == OptionPresentation.tableHeight(rowCount: 7))
-    #expect(OptionPresentation.tableHeight(rowCount: 1) < OptionPresentation.tableHeight(rowCount: 7))
+    #expect(OptionPresentation.maxUnscrolledRows == 5)
+    #expect(OptionPresentation.tableHeight(rowCount: 1) < OptionPresentation.tableHeight(rowCount: 3))
+    #expect(OptionPresentation.tableHeight(rowCount: 3) < OptionPresentation.tableHeight(rowCount: 5))
+    #expect(OptionPresentation.tableHeight(rowCount: 6) == OptionPresentation.tableHeight(rowCount: 5))
+    #expect(OptionPresentation.tableHeight(rowCount: rows.count) == OptionPresentation.tableHeight(rowCount: 5))
     print("Presentation benchmark: 6,000 contracts, 100 stocks, \(elapsed); viewport \(OptionPresentation.tableHeight(rowCount: rows.count)) pt")
 }
 
@@ -113,4 +116,29 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(icon.isTemplate)
     #expect(icon.size == NSSize(width: 18, height: 18))
     #expect(icon.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil)
+}
+
+@Test func screeningReasonsNormalizeContractNamesAndAggregateDuplicates() {
+    let raw = [
+        "TCH270225P340000：IV/RV 低于 1.0",
+        "TCH270225P340000：IV−RV 低于 0.0",
+        "TCH270225P340000：绝对 Delta 超过 0.35",
+        "TCH270225P340000：IV/RV 低于 1.0",
+        "hk.TCH261218P340000：账户可用现金不足覆盖 1 手 CSP",
+        "TCH261218P340000：IV/RV 低于 1.0",
+        "行权价与期限范围内没有合格合约",
+    ]
+    let groups = StockResult.groupReasons(raw)
+    #expect(groups.count == 3)
+    #expect(groups[0] == ScreeningReasonGroup(subject: nil, details: ["行权价与期限范围内没有合格合约"]))
+    #expect(groups[1] == ScreeningReasonGroup(
+        subject: "TCH261218P340000",
+        details: ["账户可用现金不足覆盖 1 手 CSP", "IV/RV 低于 1.0"]
+    ))
+    #expect(groups[2] == ScreeningReasonGroup(
+        subject: "TCH270225P340000",
+        details: ["IV/RV 低于 1.0", "IV−RV 低于 0.0", "绝对 Delta 超过 0.35"]
+    ))
+    #expect(groups[1].formattedLine == "TCH261218P340000：账户可用现金不足覆盖 1 手 CSP；IV/RV 低于 1.0")
+    #expect(StockResult.normalizeReasonSubject("us.NVDA261218P100000") == "NVDA261218P100000")
 }

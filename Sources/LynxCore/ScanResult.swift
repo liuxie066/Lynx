@@ -1,5 +1,20 @@
 import Foundation
 
+public struct ScreeningReasonGroup: Equatable, Sendable, Identifiable {
+    public let subject: String?
+    public let details: [String]
+    public var id: String { subject ?? ("__general__." + details.joined(separator: "；")) }
+    public var formattedLine: String {
+        let body = details.joined(separator: "；")
+        if let subject { return "\(subject)：\(body)" }
+        return body
+    }
+    public init(subject: String?, details: [String]) {
+        self.subject = subject
+        self.details = details
+    }
+}
+
 public struct StockResult: Codable, Equatable, Sendable, Identifiable {
     public let stock: WatchStock
     public let strategy: Strategy
@@ -8,6 +23,61 @@ public struct StockResult: Codable, Equatable, Sendable, Identifiable {
     public var incomplete = false
     public var id: String { stock.id + "." + strategy.rawValue }
     public init(stock: WatchStock, strategy: Strategy) { self.stock = stock; self.strategy = strategy }
+
+    public var groupedReasons: [ScreeningReasonGroup] {
+        Self.groupReasons(reasons)
+    }
+
+    public static func normalizeReasonSubject(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if (lower.hasPrefix("us.") || lower.hasPrefix("hk.")), trimmed.count > 3 {
+            return String(trimmed.dropFirst(3))
+        }
+        return trimmed
+    }
+
+    public static func groupReasons(_ reasons: [String]) -> [ScreeningReasonGroup] {
+        var general: [String] = []
+        var generalSeen = Set<String>()
+        var grouped: [String: [String]] = [:]
+        var detailSeen: [String: Set<String>] = [:]
+
+        for raw in reasons {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if let colon = trimmed.firstIndex(of: "：") {
+                let rawSubject = String(trimmed[..<colon])
+                let detailText = String(trimmed[trimmed.index(after: colon)...])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let subject = normalizeReasonSubject(rawSubject)
+                guard !subject.isEmpty, !detailText.isEmpty else { continue }
+                let parts = detailText
+                    .split(separator: "；")
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                for part in parts {
+                    if detailSeen[subject, default: []].insert(part).inserted {
+                        grouped[subject, default: []].append(part)
+                    }
+                }
+            } else if generalSeen.insert(trimmed).inserted {
+                general.append(trimmed)
+            }
+        }
+
+        var output: [ScreeningReasonGroup] = general.map { ScreeningReasonGroup(subject: nil, details: [$0]) }
+        for subject in grouped.keys.sorted() {
+            if let details = grouped[subject], !details.isEmpty {
+                output.append(ScreeningReasonGroup(subject: subject, details: details))
+            }
+        }
+        return output
+    }
+
+    public static func consolidateReasons(_ reasons: [String]) -> [String] {
+        groupReasons(reasons).map(\.formattedLine)
+    }
 }
 public struct MarketResult: Codable, Equatable, Sendable {
     public let market: Market
@@ -104,5 +174,84 @@ public enum MarketDate {
         let f = formatter(market); guard let a = f.date(from: start), let b = f.date(from: end) else { return nil }
         var c = Calendar(identifier: .gregorian); c.timeZone = f.timeZone
         return c.dateComponents([.day], from: a, to: b).day
+    }
+}
+
+public enum DefaultMarketSelector {
+    /// Morning switch hour (08:00 -> HK), evening switch hour (20:00 -> US) in local/Beijing time.
+    public static let morningSwitchHour = 8
+    public static let eveningSwitchHour = 20
+    public static var defaultTimeZone: TimeZone { TimeZone(identifier: "Asia/Shanghai") ?? .current }
+
+    public static func isRegularSessionOpen(_ market: Market, at date: Date) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: market == .us ? "America/New_York" : "Asia/Hong_Kong") ?? .current
+        let comps = calendar.dateComponents([.year, .weekday, .hour, .minute], from: date)
+        guard let weekday = comps.weekday, weekday != 1, weekday != 7,
+              let hour = comps.hour, let minute = comps.minute else { return false }
+        let minutes = hour * 60 + minute
+        switch market {
+        case .us:
+            return (9 * 60 + 30 ..< 16 * 60).contains(minutes)
+        case .hk:
+            if comps.year == 2027 {
+                let day = MarketDate.day(date, market: .hk)
+                let schedule = HKCalendar.schedule2027()
+                guard let kind = schedule[day] else { return false }
+                if kind == 1 { return (9 * 60 + 30 ..< 12 * 60).contains(minutes) }
+            }
+            return (9 * 60 + 30 ..< 12 * 60).contains(minutes)
+                || (13 * 60 ..< 16 * 60).contains(minutes)
+        }
+    }
+
+    /// Returns a unique edge-trigger slot for [08:00, 20:00) (morning/HK) and [20:00, next 08:00) (evening/US).
+    /// Crossing midnight stays in the previous evening's slot so it does not trigger a spurious switch at 00:00.
+    public static func scheduleSlot(at date: Date, timeZone: TimeZone = defaultTimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let hour = calendar.component(.hour, from: date)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyy-MM-dd"
+        if (morningSwitchHour ..< eveningSwitchHour).contains(hour) {
+            return "\(formatter.string(from: date))-morning"
+        }
+        let anchorDate: Date
+        if hour < morningSwitchHour, let prev = calendar.date(byAdding: .day, value: -1, to: date) {
+            anchorDate = prev
+        } else {
+            anchorDate = date
+        }
+        return "\(formatter.string(from: anchorDate))-evening"
+    }
+
+    public static func preferredMarket(
+        at date: Date,
+        openMarkets: Set<Market>? = nil,
+        stocks: [WatchStock] = [],
+        timeZone: TimeZone = defaultTimeZone
+    ) -> Market {
+        let hasUS = stocks.contains { $0.market == .us }
+        let hasHK = stocks.contains { $0.market == .hk }
+        if hasUS && !hasHK { return .us }
+        if hasHK && !hasUS { return .hk }
+
+        if let openMarkets {
+            if openMarkets.contains(.hk) && !openMarkets.contains(.us) { return .hk }
+            if openMarkets.contains(.us) && !openMarkets.contains(.hk) { return .us }
+        } else {
+            let hkOpen = isRegularSessionOpen(.hk, at: date)
+            let usOpen = isRegularSessionOpen(.us, at: date)
+            if hkOpen && !usOpen { return .hk }
+            if usOpen && !hkOpen { return .us }
+        }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let hour = calendar.component(.hour, from: date)
+        return (morningSwitchHour ..< eveningSwitchHour).contains(hour) ? .hk : .us
     }
 }

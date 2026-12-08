@@ -125,7 +125,7 @@ extension AppStore {
             let futuEnabled = try args["futuPluginEnabled"].map(boolean)
             let coverageCheck = try args["checkAccountCoverage"].map(boolean)
             let login = try args["launchAtLogin"].map(boolean)
-            if let text = args["port"] { portText = text; savePort() }
+            if let text = args["port"] { portText = text; commitPortEditing() }
             if let futuEnabled { setFutuPluginEnabled(futuEnabled) }
             if let coverageCheck { setCheckAccountCoverage(coverageCheck) }
             setPreferences(pref)
