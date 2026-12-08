@@ -94,6 +94,7 @@ public struct Preferences: Codable, Equatable, Sendable {
     public var refreshMinutes = 0
     public var recommendationNotifications = false
     public var connectionNotifications = false
+    public var onboardingCompleted: Bool? = nil
     public var closeReminderShown = false
     public var appearance: AppearanceMode = .system
     public init() {}
@@ -102,6 +103,7 @@ public struct Preferences: Codable, Equatable, Sendable {
         refreshMinutes = try container.decodeIfPresent(Int.self, forKey: .refreshMinutes) ?? 0
         recommendationNotifications = try container.decodeIfPresent(Bool.self, forKey: .recommendationNotifications) ?? false
         connectionNotifications = try container.decodeIfPresent(Bool.self, forKey: .connectionNotifications) ?? false
+        onboardingCompleted = try container.decodeIfPresent(Bool.self, forKey: .onboardingCompleted)
         closeReminderShown = try container.decodeIfPresent(Bool.self, forKey: .closeReminderShown) ?? false
         appearance = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearance) ?? .system
     }
