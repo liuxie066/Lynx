@@ -12,8 +12,9 @@ import LynxCore
 }
 
 @Test func defaultWatchlistEnablesCSPAndCCWithDefaultStrikes() throws {
-    #expect(DefaultWatchlist.presets.count == 11)
-    #expect(Set(DefaultWatchlist.presets.map(\.id)).count == 11)
+    #expect(DefaultWatchlist.presets.count == 10)
+    #expect(Set(DefaultWatchlist.presets.map(\.id)).count == 10)
+    #expect(!DefaultWatchlist.presets.contains { $0.id == "us.TIGR" })
     let cspOnlyIDs = Set(DefaultWatchlist.presets.filter { $0.defaultCCMinStrike == nil }.map(\.id))
     #expect(cspOnlyIDs == ["us.GOOGL", "us.SPY"])
     for preset in DefaultWatchlist.presets {
