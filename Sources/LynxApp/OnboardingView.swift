@@ -49,8 +49,8 @@ struct OnboardingView: View {
                 .frame(width: 96, height: 96)
                 .accessibilityLabel("Lynx 四面几何徽标")
                 VStack(spacing: 8) {
-                    Text("Lynx").font(.system(size: 28, weight: .semibold)).tracking(-0.5)
-                    Text("港美股期权卖方监控工作台").font(.system(size: 14)).foregroundStyle(.secondary)
+                    Text("Lynx").font(Theme.Typography.brandDisplay).tracking(-0.5)
+                    Text("港美股期权卖方监控工作台").font(Theme.Typography.title(.regular)).foregroundStyle(.secondary)
                 }
                 .opacity(reveal(elapsed, from: 0.72))
                 .offset(y: reduceMotion ? 0 : 8 * (1 - reveal(elapsed, from: 0.72)))
@@ -66,7 +66,7 @@ struct OnboardingView: View {
                         .controlSize(.large).keyboardShortcut(.defaultAction)
                     Button("跳过，直接进入") { store.skipOnboarding() }
                         .buttonStyle(.borderless).foregroundStyle(.secondary)
-                        .font(.system(size: 12.5))
+                        .font(Theme.Typography.secondary())
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, 8).opacity(reveal(elapsed, from: 1.12))
@@ -75,8 +75,8 @@ struct OnboardingView: View {
     }
 
     private func capability(_ symbol: String, _ text: String) -> some View {
-        Label { Text(text).font(.system(size: 13)) } icon: {
-            Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(.secondary).frame(width: 20)
+        Label { Text(text).font(Theme.Typography.body()) } icon: {
+            Image(systemName: symbol).font(Theme.Typography.title(.regular)).foregroundStyle(.secondary).frame(width: 20)
         }
     }
 
@@ -150,7 +150,7 @@ struct OnboardingView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 12) {
                             Toggle("\(market.title) · 全选", isOn: groupSelection(market))
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(Theme.Typography.title())
                             Spacer(minLength: 12)
                             HStack(spacing: StockTableLayout.strikeSpacing) {
                                 Text("CSP · 最高行权价")
@@ -158,7 +158,7 @@ struct OnboardingView: View {
                                 Text("CC · 最低行权价")
                                     .frame(width: StockTableLayout.strikeColumnWidth, alignment: .trailing)
                             }
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(Theme.Typography.micro(.medium))
                             .foregroundStyle(.secondary)
                         }
                         ForEach(DefaultWatchlist.presets.filter { $0.market == market }) { preset in
@@ -172,7 +172,7 @@ struct OnboardingView: View {
                                         Text(preset.name).lineLimit(1)
                                         if existingStock != nil {
                                             Text("已关注")
-                                                .font(.system(size: 11))
+                                                .font(Theme.Typography.micro())
                                                 .foregroundStyle(.secondary)
                                                 .help("已关注标的保留原参数，导入时不会覆盖")
                                         }
@@ -185,7 +185,7 @@ struct OnboardingView: View {
                                     Text(ccStrikeSummary(preset: preset, existing: existingStock))
                                         .frame(width: StockTableLayout.strikeColumnWidth, alignment: .trailing)
                                 }
-                                .font(.system(size: 12))
+                                .font(Theme.Typography.secondary())
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                             }
@@ -203,7 +203,7 @@ struct OnboardingView: View {
             }
             if store.checking {
                 Text("连接检查仍在进行，完成引导后可在期权雷达页手动刷新。")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(Theme.Typography.secondary()).foregroundStyle(.secondary)
             }
         }
     }
@@ -229,9 +229,9 @@ struct OnboardingView: View {
 
     private func stepTitle(_ step: String, _ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(step).font(.system(size: 12)).foregroundStyle(.secondary)
-            Text(title).font(.system(size: 20, weight: .semibold))
-            Text(detail).font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(step).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
+            Text(title).font(Theme.Typography.stepTitle)
+            Text(detail).font(Theme.Typography.secondary()).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
