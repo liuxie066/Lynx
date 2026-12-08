@@ -37,7 +37,7 @@ open build/Lynx.app
 open -n build/Xcode/Build/Products/Debug/Lynx.app --args --preview
 ~~~
 
-功能验收可用 --data-directory 指定独立目录。一次只运行一个提供 Agent 入口的 App，避免将命令发给另一实例；正常启动不预置任何股票。
+功能验收可用 --data-directory 指定独立目录。一次只运行一个提供 Agent 入口的 App，避免将命令发给另一实例；正常新安装先进入引导，只有确认导入后才添加所选默认股票。
 
 ## 保存、刷新和系统功能
 
@@ -111,3 +111,45 @@ PresentationTests 覆盖 100 只股票 / 6,000 条候选的完整性、前三、
 - 原生构建：完整 Xcode Debug 构建成功，`codesign --verify --deep --strict` 通过，包内含 `Assets.car` 与 `AppIcon.icns`。
 - OpenD 10.11 只读验证：本机 11111 端口握手通过，美股 `AAPL` 与港股 `00700` 只读样本快照均正常返回；当日为周日休市，两市场 `--scan true` 均如实返回“休市 · 保留历史结果”（非交易时段完整开市港股扫描仍需在工作日开市时段验证）。
 - Agent 本地 Unix socket 独立目录实测：`list`、`status`、`settings.set`（切换 `appearance` 与 `futuPluginEnabled`）及状态回读全部通过，未触碰用户真实配置、通知权限、登录项或客户端技能目录。
+
+## 新用户引导与隔离复测（2026-12-08）
+
+正常新安装不预置股票，先显示三步引导：欢迎、OpenD（可跳过）、默认标的选择（可跳过）。完成导入才添加所选股票。新安装在内存置 `preferences.onboardingCompleted = false`，不立即写盘；中途关窗提醒、改端口或安装相关保存也保留 false，重启继续引导。旧合法 JSON 缺该键为 nil，升级静默跳过；完成/跳过为 true。手写解码必须显式 `decodeIfPresent`，schema 仍为 1。
+
+```sh
+# 请换成实际构建路径；为每轮使用独立测试目录
+build/Lynx.app/Contents/MacOS/Lynx --data-directory "$HOME/Lynx-QA-fresh"
+build/Lynx.app/Contents/MacOS/Lynx --data-directory "$HOME/Lynx-QA-fresh" --reset-onboarding
+build/Lynx.app/Contents/MacOS/Lynx --preview --reset-onboarding
+```
+
+损坏配置禁止保存时，保护优先于 reset 和设置页重开：不展示引导，保留原文件与顶栏警告。Preview 引导不读写真实数据、不连接 OpenD、不开放 Agent 入口；禁止下载/安装、外部打开和路径变更。普通 `--preview` 直接进入期权页。
+
+引导仅在 UI 禁用刷新/边栏命令；AgentBridge 仍走既有共同校验与单任务刷新。不要为引导在 `AppStore.refresh()` 全局加拦截。激活探测复用 `AppStore.start()` 唯一观察者：引导 OpenD 步骤最短 2 秒，其余 10 秒；后台心跳 60 秒。ChromeProbe 每个窗口首次配置一次，不因状态更新重置输入焦点。
+
+默认导入为美股 AAPL/NVDA/TSLA/MSFT、港股 00700/09988/03690/09992：CC 开、行权价空，CSP 关、不编造接货上限，两方向 DTE 美股 7–60 / 港股 7–90。自动扫描现价至 1.2×现价（含端点），按实时市场状态展示结果、休市、空结果或数据缺口。手工添加 CC 仍要求最低行权价。导入须对最新 stocks 幂等合并，与完成位一次原子配置写入；保存返回值区分配置与 results 写入，配置失败保留引导并提示。
+
+设置页重开后完成/跳过均留原页面、原市场，不首刷；首次引导显式跳过落期权页、不首刷；正常完成仅已连、有启用标的且无 checking/refreshing 时首刷，未连且本次新增标的落配置页，其余落期权页。检查在途不等待或排队刷新。
+
+新增 `.swift` 必须同步 SwiftPM 目录与 Xcode 单 target 的 file reference / group / build file / sources phase。App 文件使用条件 `canImport(LynxCore)` 导入；测试不得加入生产 target。欢迎 Canvas/TimelineView 纯绘制，状态修改只在 `.task` 中进行，1.50 秒停止帧调度，Reduce Motion 为 0.2 秒纯淡入；与菜单栏共用 V3 四面几何。
+
+## Release DMG 构建与验证
+
+```sh
+bash scripts/build-dmg.sh
+bash scripts/build-dmg.sh --swiftpm --no-finder-layout
+bash scripts/build-dmg.sh --app-path /实际路径/Lynx.app --output-dir build/packages --no-finder-layout
+# 可在单次调用前设置，不修改全局 xcode-select
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer bash scripts/build-dmg.sh
+CODESIGN_IDENTITY='-' bash scripts/build-dmg.sh --swiftpm --no-finder-layout
+```
+
+脚本验证 `xcodebuild -version` 实际成功才选完整 Xcode；选中后的编译/签名失败直接非零，不回退掩盖错误。仅无完整 Xcode 或显式 `--swiftpm` 使用 release arm64 备用构建。SwiftPM 不运行 actool，不代替完整 Xcode 的资产目录验收。
+
+默认输出 `build/Lynx-<CFBundleShortVersionString>-arm64.dmg`（当前 `0.0.1`）与 `.dmg.sha256`；哈希文件只含相对文件名，便于跨机 `shasum -a 256 -c`。先 ditto 拷贝 bundle、创建 Applications 软链、生成 UDRW，GUI 下有界尝试 Finder 600×380 对称布局；无头或自动化授权拒绝仅警告降级。转换 UDZO 后强制 verify、只读回挂签名深度严格校验、arm64、软链与哈希自检；退出 trap 卸载清理。所有门禁成功才返回 0。
+
+默认 ad-hoc，不含 Apple 公证。远端测试机先确认来源及哈希，再按 [TEST_CASES.md](TEST_CASES.md) 处理 Gatekeeper；不要为未知包移除隔离属性。构建仅产生本地产物，不上传、发布、升级或替换运行版本。正式 Developer ID 与公证是后续独立阶段。
+
+## 正式验收入口
+
+[TEST_CASES.md](TEST_CASES.md) 统一维护 P0 DMG 远端 MacBook Pro 下载/校验/安装/真正冷启动、引导三态/原子失败/路由/预览隔离、PR #8/#9 与五页核心回归。自动化与 GUI/真实系统验收分别记录；不要把历史验收记录或离线测试视作本次新包远端通过。最新通过数、构建日志、SHA-256 与未验收范围以当前执行回执为准。上文历史记录保留其原日期和范围；当前界面为五页、10pt 卡片圆角、#1/#2/#3 排名、实测最多5行自适应表格，不再采用早期16pt/7行草稿。

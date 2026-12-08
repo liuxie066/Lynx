@@ -29,7 +29,7 @@ struct LynxApp: App {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .newItem) {
                 Button("立即刷新") { store.refresh() }
-                    .keyboardShortcut("r").disabled(store.refreshing || store.preview)
+                    .keyboardShortcut("r").disabled(store.refreshing || store.preview || store.showingOnboarding)
             }
             CommandGroup(replacing: .appSettings) {
                 Button("设置…") {
@@ -42,6 +42,7 @@ struct LynxApp: App {
                     withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible.toggle() }
                 }
                 .keyboardShortcut("s", modifiers: [.command, .option])
+                .disabled(store.showingOnboarding)
             }
         }
     }
@@ -179,57 +180,11 @@ enum MenuBarBrandIcon {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: true) { rect in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            // Exact 4-facet V3 Stealth Lynx silhouette from icons/lynx-app-icon.svg (bounds x: 244..780, y: 218..804).
-            let scale: CGFloat = 15.6 / 586.0
-            let dx = rect.midX - 512.0 * scale
-            let dy = rect.midY - 511.0 * scale
-
-            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-                CGPoint(x: dx + x * scale, y: dy + y * scale)
-            }
-
+            let bounds = CGRect(x: rect.midX - 7.8, y: rect.midY - 7.8, width: 15.6, height: 15.6)
             let path = CGMutablePath()
-
-            // Upper-left ear/brow facet
-            path.move(to: p(244.00, 234.00))
-            path.addQuadCurve(to: p(257.15, 227.12), control: p(244.00, 218.00))
-            path.addLine(to: p(481.85, 382.88))
-            path.addQuadCurve(to: p(495.00, 408.00), control: p(495.00, 392.00))
-            path.addLine(to: p(495.00, 524.00))
-            path.addQuadCurve(to: p(479.33, 536.75), control: p(495.00, 540.00))
-            path.addLine(to: p(259.67, 491.25))
-            path.addQuadCurve(to: p(244.00, 472.00), control: p(244.00, 488.00))
-            path.closeSubpath()
-
-            // Upper-right ear/brow facet
-            path.move(to: p(766.85, 227.12))
-            path.addQuadCurve(to: p(780.00, 234.00), control: p(780.00, 218.00))
-            path.addLine(to: p(780.00, 472.00))
-            path.addQuadCurve(to: p(764.33, 491.25), control: p(780.00, 488.00))
-            path.addLine(to: p(544.67, 536.75))
-            path.addQuadCurve(to: p(529.00, 524.00), control: p(529.00, 540.00))
-            path.addLine(to: p(529.00, 408.00))
-            path.addQuadCurve(to: p(542.15, 382.88), control: p(529.00, 392.00))
-            path.closeSubpath()
-
-            // Lower-left cheek/chin facet
-            path.move(to: p(270.33, 538.22))
-            path.addQuadCurve(to: p(275.68, 529.20), control: p(260.00, 526.00))
-            path.addLine(to: p(479.32, 570.80))
-            path.addQuadCurve(to: p(495.00, 590.00), control: p(495.00, 574.00))
-            path.addLine(to: p(495.00, 788.00))
-            path.addQuadCurve(to: p(484.67, 791.78), control: p(495.00, 804.00))
-            path.closeSubpath()
-
-            // Lower-right cheek/chin facet
-            path.move(to: p(748.32, 529.20))
-            path.addQuadCurve(to: p(753.67, 538.22), control: p(764.00, 526.00))
-            path.addLine(to: p(539.33, 791.78))
-            path.addQuadCurve(to: p(529.00, 788.00), control: p(529.00, 804.00))
-            path.addLine(to: p(529.00, 590.00))
-            path.addQuadCurve(to: p(544.68, 570.80), control: p(529.00, 574.00))
-            path.closeSubpath()
-
+            for facet in LynxBrandGeometry.Facet.allCases {
+                path.addPath(LynxBrandGeometry.path(for: facet, in: bounds).cgPath)
+            }
             ctx.setFillColor(NSColor.black.cgColor)
             ctx.addPath(path)
             ctx.fillPath()
@@ -327,12 +282,14 @@ private struct WindowChromeConfigurator: NSViewRepresentable {
     func updateNSView(_ view: ChromeProbe, context: Context) { view.configureWindow() }
 
     final class ChromeProbe: NSView {
+        private static let configuredWindows = NSHashTable<NSWindow>.weakObjects()
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             configureWindow()
         }
         func configureWindow() {
-            guard let window else { return }
+            guard let window, !Self.configuredWindows.contains(window) else { return }
+            Self.configuredWindows.add(window)
             if window.toolbar == nil {
                 window.toolbar = NSToolbar(identifier: "LynxChromeToolbar")
             }
@@ -353,6 +310,7 @@ struct RootView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var focusedPage: Page?
 
@@ -501,6 +459,7 @@ struct RootView: View {
             }
 
             // Pinned sidebar toggle right beside the green traffic light (40pt compact titlebar, aligned on y = 20pt).
+            if !store.showingOnboarding {
             SidebarToggleNSButton(
                 helpText: store.sidebarVisible ? "隐藏边栏（⌥⌘S）" : "显示边栏（⌥⌘S）",
                 accessibilityTitle: store.sidebarVisible ? "隐藏边栏" : "显示边栏"
@@ -510,7 +469,15 @@ struct RootView: View {
             .frame(width: 26, height: 26)
             .frame(height: 40, alignment: .center)
             .padding(.leading, 82)
+            }
+
+            if store.showingOnboarding {
+                OnboardingView()
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985)))
+                    .zIndex(10)
+            }
         }
+        .animation(.easeOut(duration: 0.24), value: store.showingOnboarding)
         .background(WindowChromeConfigurator())
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(store.preferences.appearance.colorScheme)
@@ -705,7 +672,7 @@ struct LynxMenu: View {
     var body: some View {
         Button("打开 Lynx") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
         Divider()
-        Button(store.refreshing ? store.progress : "立即刷新") { store.refresh() }.disabled(store.refreshing)
+        Button(store.refreshing ? store.progress : "立即刷新") { store.refresh() }.disabled(store.refreshing || store.preview || store.showingOnboarding)
         Picker("自动刷新", selection: store.preference(\.refreshMinutes)) {
             Text("关闭").tag(0); Text("10 分钟").tag(10); Text("30 分钟").tag(30); Text("1 小时").tag(60)
         }

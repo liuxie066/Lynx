@@ -6,7 +6,13 @@ import ServiceManagement
 import LynxCore
 #endif
 
+enum OnboardingStep { case welcome, openD, defaultStocks }
+
 @MainActor final class AppStore: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+    @Published var showingOnboarding = false
+    @Published var onboardingStep: OnboardingStep = .welcome
+    @Published var onboardingReopenedFromSettings = false
+    @Published var onboardingError: String?
     @Published var configuration = AppConfiguration()
     @Published var market: Market = .us
     @Published var page: Page? = .options {
@@ -82,7 +88,8 @@ import LynxCore
         preview: Bool = CommandLine.arguments.contains("--preview"),
         configurationURL: URL? = nil,
         autoSelectMarket: Bool = false,
-        now: Date = Date()
+        now: Date = Date(),
+        resetOnboarding: Bool = CommandLine.arguments.contains("--reset-onboarding")
     ) {
         self.preview = preview
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -91,6 +98,7 @@ import LynxCore
         let override = overrideIndex.flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1], isDirectory: true).appendingPathComponent("configuration.json") : nil }
         file = ConfigurationFile(url: configurationURL ?? override ?? support.appendingPathComponent("Lynx/configuration.json"))
         resultsURL = file.url.deletingLastPathComponent().appendingPathComponent("results.json")
+        let configurationExisted = FileManager.default.fileExists(atPath: file.url.path)
         super.init()
         if preview {
             for (market, codes) in [(Market.us, ["AAPL", "NVDA", "TSLA"]), (.hk, ["00700", "09988", "00981"])] {
@@ -122,6 +130,12 @@ import LynxCore
                 } catch { canSaveResults = false; historyError = "历史结果无法读取：\(error.localizedDescription)；已保留原文件" }
             }
         }
+        if !preview && !configurationExisted && canSave {
+            var pref = preferences
+            pref.onboardingCompleted = false
+            configuration.preferences = pref
+        }
+        showingOnboarding = canSave && (resetOnboarding || (!preview && preferences.onboardingCompleted == false))
         if let configuredPort = configuration.plugins?.futuOpenD.port, configuredPort > 0 {
             configuration.port = configuredPort
         }
@@ -133,6 +147,51 @@ import LynxCore
         if autoSelectMarket {
             market = DefaultMarketSelector.preferredMarket(at: now, stocks: configuration.stocks)
             lastAutoMarketSlot = DefaultMarketSelector.scheduleSlot(at: now)
+        }
+    }
+    func reopenOnboarding() {
+        guard canSave else { return }
+        onboardingReopenedFromSettings = true
+        onboardingError = nil
+        onboardingStep = .welcome
+        showingOnboarding = true
+    }
+    func enterOnboardingOpenD() {
+        onboardingStep = .openD
+        guard !preview else { return }
+        refreshOpenDInstallation()
+        guard futuPluginEnabled else { return }
+        if openDLatestRelease == nil { checkLatestOpenDRelease() }
+        probeConnectionInBackground(minInterval: 0)
+    }
+    func skipOnboarding() { finishOnboarding(selectedIDs: [], skipped: true) }
+    func completeOnboarding(selectedIDs: Set<String>) { finishOnboarding(selectedIDs: selectedIDs, skipped: false) }
+    private func finishOnboarding(selectedIDs: Set<String>, skipped: Bool) {
+        guard canSave else { return }
+        let original = configuration
+        let existingIDs = Set(configuration.stocks.map(\.id))
+        let additions = skipped ? [] : DefaultWatchlist.presets.filter { selectedIDs.contains($0.id) && !existingIDs.contains($0.id) }.map { $0.makeStock() }
+        configuration.stocks.append(contentsOf: additions)
+        var pref = preferences
+        pref.onboardingCompleted = true
+        configuration.preferences = pref
+        guard save() else {
+            configuration = original
+            onboardingError = storageError ?? "配置保存失败，请重试。"
+            return
+        }
+        onboardingError = nil
+        showingOnboarding = false
+        if onboardingReopenedFromSettings {
+            onboardingReopenedFromSettings = false
+            return
+        }
+        let enabled = configuration.stocks.contains { $0.csp.enabled || $0.cc.enabled }
+        if !skipped && isOpenDConnected && enabled {
+            page = .options
+            if !checking && !refreshing { refresh() }
+        } else {
+            page = !skipped && !additions.isEmpty ? .configuration : .options
         }
     }
     var preferences: Preferences { configuration.preferences ?? Preferences() }
@@ -202,7 +261,7 @@ import LynxCore
             Task { @MainActor in
                 self?.refreshOpenDInstallation()
                 self?.applyScheduledMarketSwitchIfNeeded()
-                self?.probeConnectionInBackground(minInterval: Self.foregroundProbeMinInterval)
+                self?.probeConnectionInBackground(minInterval: self?.showingOnboarding == true && self?.onboardingStep == .openD ? 2 : Self.foregroundProbeMinInterval)
             }
         })
         do { agentBridge = try AgentBridge(store: self, directory: file.url.deletingLastPathComponent()) }
@@ -237,7 +296,7 @@ import LynxCore
         return nil
     }
     func applyScheduledMarketSwitchIfNeeded(now: Date = Date(), timeZone: TimeZone = DefaultMarketSelector.defaultTimeZone) {
-        guard !preview else { return }
+        guard !preview, !(showingOnboarding && onboardingReopenedFromSettings) else { return }
         let slot = DefaultMarketSelector.scheduleSlot(at: now, timeZone: timeZone)
         guard slot != lastAutoMarketSlot else { return }
         if page == .configuration { return }
@@ -391,6 +450,7 @@ import LynxCore
         openDRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "cn.futu.FutuOpenDGUI").isEmpty
     }
     func setCustomOpenDAppPath(_ path: String) {
+        guard !preview else { return }
         var plugins = configuration.effectivePlugins
         plugins.futuOpenD.customAppPath = path
         configuration.plugins = plugins
@@ -461,6 +521,7 @@ import LynxCore
     }
     func cancelOpenDInstall() { openDInstallTask?.cancel() }
     func launchOpenDApp() {
+        guard !preview else { return }
         guard let path = openDInstallation?.path else { return }
         let url = URL(fileURLWithPath: path)
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, _ in
@@ -594,17 +655,21 @@ import LynxCore
         let trimmed = portText.trimmingCharacters(in: .whitespacesAndNewlines)
         return UInt16(trimmed).map { $0 > 0 } ?? false
     }
-    func save() {
-        guard !preview, canSave else { return }
-        do { try file.save(configuration); storageError = nil; saveResults() }
-        catch { storageError = "配置尚未保存：\(error.localizedDescription)" }
+    /// Reports configuration persistence only; result-history failures are separate.
+    @discardableResult func save() -> Bool {
+        guard !preview else { return true }
+        guard canSave else { return false }
+        do { try file.save(configuration); storageError = nil }
+        catch { storageError = "配置尚未保存：\(error.localizedDescription)"; return false }
+        saveResults()
+        return true
     }
     func saveResults() {
         guard !preview, canSave, canSaveResults else { return }
         do {
             try FileManager.default.createDirectory(at: resultsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(SavedResults(configuration: configuration, markets: records)).write(to: resultsURL, options: .atomic)
-        } catch { storageError = "结果尚未保存：\(error.localizedDescription)" }
+        } catch { historyError = "结果尚未保存：\(error.localizedDescription)" }
     }
     func setPreferences(_ value: Preferences) {
         guard (try? value.validate()) != nil else { return }

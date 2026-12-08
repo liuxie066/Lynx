@@ -12,6 +12,7 @@ private func pageSectionTitle(_ title: String) -> some View {
 }
 
 struct PluginsPage: View {
+    var onboarding = false
     @EnvironmentObject private var store: AppStore
     @ViewState<Bool> private var futuExpanded = true
     @ViewState<Bool> private var installLogExpanded = false
@@ -30,6 +31,8 @@ struct PluginsPage: View {
     }
 
     var body: some View {
+        Group {
+        if onboarding { onboardingContent } else {
         VStack(alignment: .leading, spacing: 10) {
             pageSectionTitle("券商插件")
 
@@ -108,16 +111,36 @@ struct PluginsPage: View {
                 }
             }
         }
+        }
+        }
         .onAppear {
+            guard !onboarding else { return }
             store.refreshOpenDInstallation()
             if store.openDLatestRelease == nil { store.checkLatestOpenDRelease() }
             if store.checkAccountCoverage && store.coverageAccounts.isEmpty { store.checkCoverageAccounts() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            store.refreshOpenDInstallation()
-        }
         .onDisappear {
             if store.isEditingPort { store.cancelPortEditing() }
+        }
+    }
+
+    private var onboardingContent: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 16) {
+                if store.preview {
+                    Label("离线预览 · 不连接或修改本机 OpenD", systemImage: "eye")
+                        .foregroundStyle(.secondary)
+                } else if !store.futuPluginEnabled {
+                    Text("富途 / moomoo 插件已停用").font(.headline)
+                    Button("启用插件") { store.setFutuPluginEnabled(true) }
+                        .buttonStyle(.borderedProminent)
+                    Text("也可以跳过此步，稍后在插件页配置。").foregroundStyle(.secondary)
+                } else {
+                    openDInstallSection
+                    Divider()
+                    openDPortSection
+                }
+            }.padding(Theme.inset)
         }
     }
 
@@ -699,6 +722,10 @@ struct SettingsPage: View {
             Card {
                 settingRow("登录时启动 Lynx", detail: "默认关闭，使用 macOS 登录项。") {
                     Toggle("登录时启动", isOn: Binding(get: { store.launchAtLogin }, set: store.setLogin)).labelsHidden().toggleStyle(.switch).tint(Theme.accentProminent)
+                }
+                Divider()
+                settingRow("新手引导", detail: "重新查看配置与默认标的；保留已有参数。") {
+                    Button("重新打开") { store.reopenOnboarding() }
                 }
                 Divider()
                 settingRow("关闭窗口后留在菜单栏", detail: "继续按设置刷新；退出 Lynx 不停止 OpenD。") {
