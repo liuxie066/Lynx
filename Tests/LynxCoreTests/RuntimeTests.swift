@@ -104,6 +104,7 @@ actor ScanCounter {
         try agent.install(executable: executable, targetFolder: target)
         let original = try String(contentsOf: target.appendingPathComponent("SKILL.md"), encoding: .utf8)
         #expect(original.contains("--agent") && original.contains("managed-by-lynx-v1"))
+        #expect(original.contains("checkAccountCoverage"))
         try agent.install(executable: executable, targetFolder: target)
         try Data("keep".utf8).write(to: target.appendingPathComponent("user-note.txt"))
         try agent.uninstall(targetFolder: target)
