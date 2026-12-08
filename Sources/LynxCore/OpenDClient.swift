@@ -59,6 +59,12 @@ public struct ProbeReport: Sendable {
     public let serverVersion: Int
     public let snapshots: [Snapshot]
     public let notes: [String]
+    public init(checkedAt: Date, serverVersion: Int, snapshots: [Snapshot] = [], notes: [String] = []) {
+        self.checkedAt = checkedAt
+        self.serverVersion = serverVersion
+        self.snapshots = snapshots
+        self.notes = notes
+    }
 }
 
 public enum ProbeMode: Sendable {

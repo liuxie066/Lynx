@@ -10,7 +10,7 @@ typealias ViewState<Value> = SwiftUI.State<Value>
 
 struct LynxApp: App {
     @NSApplicationDelegateAdaptor(LynxDelegate.self) private var delegate
-    @StateObject private var store = AppStore()
+    @StateObject private var store = AppStore(autoSelectMarket: true)
     var body: some Scene {
         Window("Lynx", id: "main") {
             RootView().environmentObject(store)
@@ -359,12 +359,10 @@ struct RootView: View {
     private var sidebarStatusColor: Color {
         if store.preview { return .secondary }
         if !store.futuPluginEnabled { return .secondary }
-        if store.installingOpenD { return Theme.accent }
+        if store.installingOpenD || store.checking || store.refreshing { return Theme.accent }
         if store.openDInstallation == nil { return .secondary }
         if store.connectionFault != nil { return Theme.error }
-        if store.lastHandshake != nil || Market.allCases.contains(where: { store.record($0).lastSuccess != nil }) {
-            return Theme.success
-        }
+        if store.isOpenDConnected { return Theme.success }
         return Theme.warning
     }
 
@@ -374,6 +372,10 @@ struct RootView: View {
         if !store.futuPluginEnabled { return "OpenD 插件已停用" }
         if store.openDInstallation == nil { return "OpenD 未安装" }
         if store.refreshing { return store.progress.isEmpty ? "正在刷新…" : store.progress }
+        if store.checking { return "正在检查本机 OpenD…" }
+        if store.isOpenDConnected, AppStore.isUncheckedConnectionMessage(store.connectionMessage) {
+            return "OpenD 已连接"
+        }
         return store.connectionMessage
     }
 
@@ -599,6 +601,9 @@ struct RoundedInput: NSViewRepresentable {
     var enabled = true
     var alignment: NSTextAlignment = .right
     var borderless = false
+    var focusTrigger = 0
+    var onSubmit: (() -> Void)? = nil
+    var onCancel: (() -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField()
@@ -626,32 +631,61 @@ struct RoundedInput: NSViewRepresentable {
         field.alignment = alignment
         field.setAccessibilityLabel(label)
         if field.stringValue != text { field.stringValue = text }
+        if !enabled, field.currentEditor() != nil {
+            field.window?.makeFirstResponder(nil)
+        }
+        if enabled, focusTrigger != context.coordinator.lastFocusTrigger {
+            context.coordinator.lastFocusTrigger = focusTrigger
+            DispatchQueue.main.async {
+                guard field.isEnabled, let window = field.window else { return }
+                window.makeFirstResponder(field)
+                field.selectText(nil)
+            }
+        }
     }
     @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: RoundedInput
-        init(_ parent: RoundedInput) { self.parent = parent }
+        var lastFocusTrigger = 0
+        init(_ parent: RoundedInput) {
+            self.parent = parent
+            self.lastFocusTrigger = parent.focusTrigger
+        }
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
             parent.text = field.stringValue
+        }
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)), let onSubmit = parent.onSubmit {
+                onSubmit()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)), let onCancel = parent.onCancel {
+                onCancel()
+                return true
+            }
+            return false
         }
     }
 }
 
 struct TahoeInputContainer<Content: View>: View {
     var highlighted = false
+    var disabled = false
+    var borderColor: Color? = nil
     var height: CGFloat = 32
     @ViewBuilder var content: Content
 
     var body: some View {
+        let strokeColor: Color = borderColor ?? (disabled ? Theme.divider : (highlighted ? Theme.accent : Theme.controlBorder))
         HStack(spacing: 6) {
             content
         }
         .padding(.horizontal, 9)
         .frame(height: height)
-        .background(Theme.inputBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(disabled ? Theme.subtle : Theme.inputBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(highlighted ? Theme.accent : Theme.controlBorder, lineWidth: highlighted ? 1.25 : 1)
+                .strokeBorder(strokeColor, lineWidth: (highlighted || borderColor != nil) && !disabled ? 1.25 : 1)
         )
     }
 }

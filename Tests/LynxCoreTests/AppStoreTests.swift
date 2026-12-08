@@ -54,3 +54,218 @@ import LynxCore
     #expect(try Data(contentsOf: results) == original)
     #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("configuration.json").path))
 }
+
+@Test @MainActor func portEditStateMachineLifecycle() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("configuration.json")
+    let store = AppStore(preview: false, configurationURL: url)
+
+    #expect(!store.isEditingPort)
+    #expect(store.portText == "11111")
+
+    store.beginPortEditing()
+    #expect(store.isEditingPort)
+    store.portText = "22222"
+    #expect(store.configuration.port == 11111)
+
+    store.cancelPortEditing()
+    #expect(!store.isEditingPort)
+    #expect(store.portText == "11111")
+    #expect(store.configuration.port == 11111)
+
+    store.beginPortEditing()
+    store.portText = "0"
+    #expect(!store.validPort)
+    store.commitPortEditing()
+    #expect(store.isEditingPort)
+    #expect(store.configuration.port == 11111)
+
+    store.portText = " 22222 "
+    #expect(store.validPort)
+    store.commitPortEditing()
+    #expect(!store.isEditingPort)
+    #expect(store.portText == "22222")
+    #expect(store.configuration.port == 22222)
+
+    store.beginPortEditing()
+    store.portText = "33333"
+    store.setFutuPluginEnabled(false)
+    #expect(!store.isEditingPort)
+    #expect(store.portText == "22222")
+    store.beginPortEditing()
+    #expect(!store.isEditingPort)
+}
+
+@Test @MainActor func openDConnectionStatusDoesNotTreatLoadedHistoryAsConnected() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let configURL = folder.appendingPathComponent("configuration.json")
+    let resultsURL = folder.appendingPathComponent("results.json")
+
+    let config = AppConfiguration()
+    try ConfigurationFile(url: configURL).save(config)
+    var historic = MarketRecord()
+    historic.lastSuccess = Date(timeIntervalSinceNow: -3600)
+    historic.message = "刷新成功"
+    let saved = SavedResults(configuration: config, markets: [Market.us.rawValue: historic])
+    try JSONEncoder().encode(saved).write(to: resultsURL, options: .atomic)
+
+    let reopened = AppStore(preview: false, configurationURL: configURL)
+    #expect(reopened.record(.us).lastSuccess != nil)
+    #expect(!reopened.isOpenDConnected)
+    #expect(reopened.connectionMessage == "尚未检查 OpenD")
+
+    reopened.lastHandshake = Date()
+    #expect(reopened.isOpenDConnected)
+
+    reopened.connectionFailed("连接超时", market: .us)
+    #expect(!reopened.isOpenDConnected)
+    #expect(reopened.connectionFault == "连接超时")
+}
+
+private actor HeartbeatProbeStub {
+    var calls = 0
+    var failMessage: String?
+    var currentDate: Date
+    init(date: Date) { self.currentDate = date }
+    func setState(date: Date, failure: String?) {
+        currentDate = date
+        failMessage = failure
+    }
+    func run() throws -> ProbeReport {
+        calls += 1
+        if let failMessage { throw AnalysisError.message(failMessage) }
+        return ProbeReport(checkedAt: currentDate, serverVersion: 1012)
+    }
+}
+
+@Test @MainActor func backgroundHeartbeatConnectsThrottlesDetectsDropAndRecovers() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = AppStore(preview: false, configurationURL: folder.appendingPathComponent("configuration.json"))
+    store.openDInstallation = OpenDInstallation(path: "/Applications/Futu_OpenD.app", version: "10.12", bundleIdentifier: "cn.futu.FutuOpenDGUI")
+
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    let stub = HeartbeatProbeStub(date: t0)
+    store.probeOpenD = { _ in try await stub.run() }
+
+    // 1. 启动立即探测成功 -> 已连接
+    store.probeConnectionInBackground(minInterval: 0, now: t0)
+    while store.isProbingInBackground { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await stub.calls == 1)
+    #expect(store.isOpenDConnected)
+    #expect(store.connectionMessage == "已连接 · OpenD 1012")
+
+    // 2. 30 秒后 60 秒心跳节流跳过
+    let t30 = t0.addingTimeInterval(30)
+    await stub.setState(date: t30, failure: nil)
+    store.probeConnectionInBackground(minInterval: AppStore.heartbeatInterval, now: t30)
+    #expect(!store.isProbingInBackground)
+    #expect(await stub.calls == 1)
+
+    // 3. 61 秒后 OpenD 断线 -> 心跳捕获掉线变红
+    let t61 = t0.addingTimeInterval(61)
+    await stub.setState(date: t61, failure: "无法连接本机 OpenD")
+    store.probeConnectionInBackground(minInterval: AppStore.heartbeatInterval, now: t61)
+    while store.isProbingInBackground { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await stub.calls == 2)
+    #expect(!store.isOpenDConnected)
+    #expect(store.connectionFault == "无法连接本机 OpenD")
+
+    // 4. 10 秒后回前台且 OpenD 恢复 -> 自动重连变绿
+    let t71 = t61.addingTimeInterval(10)
+    await stub.setState(date: t71, failure: nil)
+    store.probeConnectionInBackground(minInterval: AppStore.foregroundProbeMinInterval, now: t71)
+    while store.isProbingInBackground { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await stub.calls == 3)
+    #expect(store.isOpenDConnected)
+    #expect(store.connectionFault == nil)
+    #expect(store.connectionMessage == "已连接 · OpenD 1012")
+
+    // 5. 编辑端口或睡眠时不发心跳
+    let t140 = t71.addingTimeInterval(69)
+    store.beginPortEditing()
+    store.probeConnectionInBackground(minInterval: 0, now: t140)
+    #expect(!store.isProbingInBackground)
+    store.cancelPortEditing()
+    store.systemWillSleep()
+    store.probeConnectionInBackground(minInterval: 0, now: t140)
+    #expect(!store.isProbingInBackground)
+    #expect(await stub.calls == 3)
+}
+
+private func beijingDate(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Date {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+    return cal.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+}
+
+@Test func defaultMarketSelectorRespectsOpenSessionsAndEightToTwentySchedule() throws {
+    let tz = TimeZone(identifier: "Asia/Shanghai")!
+    let bothStocks = [try WatchStock(market: .us, code: "AAPL"), try WatchStock(market: .hk, code: "00700")]
+
+    // 2026-12-08 is a Tuesday (US winter time: 22:30-05:00 Beijing; HK: 09:30-12:00, 13:00-16:00)
+    #expect(DefaultMarketSelector.preferredMarket(at: beijingDate(2026, 12, 8, 7, 59), stocks: bothStocks, timeZone: tz) == .us)
+    #expect(DefaultMarketSelector.preferredMarket(at: beijingDate(2026, 12, 8, 8, 0), stocks: bothStocks, timeZone: tz) == .hk)
+    #expect(DefaultMarketSelector.preferredMarket(at: beijingDate(2026, 12, 8, 10, 30), stocks: bothStocks, timeZone: tz) == .hk)
+    #expect(DefaultMarketSelector.preferredMarket(at: beijingDate(2026, 12, 8, 19, 59), stocks: bothStocks, timeZone: tz) == .hk)
+    #expect(DefaultMarketSelector.preferredMarket(at: beijingDate(2026, 12, 8, 20, 0), stocks: bothStocks, timeZone: tz) == .us)
+    #expect(DefaultMarketSelector.preferredMarket(at: beijingDate(2026, 12, 8, 23, 30), stocks: bothStocks, timeZone: tz) == .us)
+    #expect(DefaultMarketSelector.preferredMarket(at: beijingDate(2026, 12, 9, 2, 0), stocks: bothStocks, timeZone: tz) == .us)
+
+    // Midnight stays inside the previous evening slot so 00:00 never triggers an unwanted switch.
+    #expect(DefaultMarketSelector.scheduleSlot(at: beijingDate(2026, 12, 8, 23, 55), timeZone: tz) == "2026-12-08-evening")
+    #expect(DefaultMarketSelector.scheduleSlot(at: beijingDate(2026, 12, 9, 0, 5), timeZone: tz) == "2026-12-08-evening")
+    #expect(DefaultMarketSelector.scheduleSlot(at: beijingDate(2026, 12, 9, 8, 0), timeZone: tz) == "2026-12-09-morning")
+
+    // Empty-market protection: never switch away from the only configured market.
+    let usOnly = [try WatchStock(market: .us, code: "NVDA")]
+    let hkOnly = [try WatchStock(market: .hk, code: "00700")]
+    #expect(DefaultMarketSelector.preferredMarket(at: beijingDate(2026, 12, 8, 10, 30), stocks: usOnly, timeZone: tz) == .us)
+    #expect(DefaultMarketSelector.preferredMarket(at: beijingDate(2026, 12, 8, 21, 0), stocks: hkOnly, timeZone: tz) == .hk)
+
+    // Explicit live open market takes precedence over schedule window.
+    #expect(DefaultMarketSelector.preferredMarket(at: beijingDate(2026, 12, 8, 19, 0), openMarkets: [.us], stocks: bothStocks, timeZone: tz) == .us)
+}
+
+@Test @MainActor func scheduledMarketSwitchRespectsManualOverrideAndDefersOnConfigurationPage() throws {
+    let tz = TimeZone(identifier: "Asia/Shanghai")!
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("configuration.json")
+    var config = AppConfiguration()
+    config.stocks = [try WatchStock(market: .us, code: "AAPL"), try WatchStock(market: .hk, code: "00700")]
+    try ConfigurationFile(url: url).save(config)
+
+    // Morning launch defaults to HK.
+    let store = AppStore(preview: false, configurationURL: url, autoSelectMarket: true, now: beijingDate(2026, 12, 8, 9, 0))
+    #expect(store.market == .hk)
+
+    // User manually switches to US during the morning window; timer ticks in the same slot must not override.
+    store.market = .us
+    store.applyScheduledMarketSwitchIfNeeded(now: beijingDate(2026, 12, 8, 11, 0), timeZone: tz)
+    #expect(store.market == .us)
+
+    // Crossing 20:00 while editing Configuration defers the auto-switch.
+    store.market = .hk
+    store.page = .configuration
+    store.applyScheduledMarketSwitchIfNeeded(now: beijingDate(2026, 12, 8, 20, 0), timeZone: tz)
+    #expect(store.market == .hk)
+
+    // Returning to Options applies the deferred evening switch to US.
+    store.page = .options
+    store.applyScheduledMarketSwitchIfNeeded(now: beijingDate(2026, 12, 8, 20, 5), timeZone: tz)
+    #expect(store.market == .us)
+
+    // User switches to HK at 23:30; crossing midnight stays in the same evening slot and does not switch back.
+    store.market = .hk
+    store.applyScheduledMarketSwitchIfNeeded(now: beijingDate(2026, 12, 9, 0, 5), timeZone: tz)
+    #expect(store.market == .hk)
+
+    // Next morning at 08:00 switches to HK if user was on US.
+    store.market = .us
+    store.applyScheduledMarketSwitchIfNeeded(now: beijingDate(2026, 12, 9, 8, 0), timeZone: tz)
+    #expect(store.market == .hk)
+}

@@ -147,13 +147,21 @@ enum OptionPresentation {
             }
         }
     }
-    static func tableHeight(rowCount: Int) -> CGFloat { CGFloat(min(max(0, rowCount), 7) * 70 + 36) }
+    static let maxUnscrolledRows = 5
+    static let headerHeight: CGFloat = 36
+    static let defaultRowHeight: CGFloat = 76
+    static func tableHeight(rowCount: Int, rowHeight: CGFloat = defaultRowHeight) -> CGFloat {
+        let visible = min(max(0, rowCount), maxUnscrolledRows)
+        guard visible > 0 else { return headerHeight }
+        return CGFloat(visible) * rowHeight + headerHeight + 8
+    }
 }
 
 struct OptionsCard: View {
     @EnvironmentObject private var store: AppStore
     let strategy: Strategy
     @ViewState<Set<String>> private var expanded = []
+    @ViewState<CGFloat?> private var measuredTableHeight = nil
 
     // Presentation fixtures are isolated behind --preview and never become live results.
     private func fixture(stock: WatchStock, index: Int, child: Bool) -> OptionDisplayRow {
@@ -176,7 +184,7 @@ struct OptionsCard: View {
             Divider()
             if !rows.isEmpty {
                 optionsTable(rows)
-                if rows.count > 7 {
+                if rows.count > OptionPresentation.maxUnscrolledRows {
                     Text("\(rows.count) 条合约 · 在表格内滚动查看")
                         .font(.caption).foregroundStyle(.secondary).padding(.horizontal, Theme.inset).padding(.vertical, 8)
                 }
@@ -187,13 +195,35 @@ struct OptionsCard: View {
                 ForEach(result.stocks.filter { $0.strategy == strategy && !$0.reasons.isEmpty }) { stock in
                     Divider()
                     DisclosureGroup("\(stock.stock.code) · \(stock.incomplete ? "数据不完整" : stock.candidates.isEmpty ? "无合格候选" : "其他合约筛选原因")") {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(stock.reasons.enumerated()), id: \.offset) { _, reason in Text(reason).textSelection(.enabled) }
-                        }.font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                        LazyVStack(alignment: .leading, spacing: 6) {
+                            ForEach(stock.groupedReasons) { group in
+                                Text(formattedReason(group))
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                     }.font(.callout).padding(.horizontal, Theme.inset).padding(.vertical, 12)
                 }
             }
         }
+    }
+    private func formattedReason(_ group: ScreeningReasonGroup) -> AttributedString {
+        var line = AttributedString()
+        if let subject = group.subject {
+            var code = AttributedString(subject)
+            code.font = .system(size: 12, weight: .medium, design: .monospaced)
+            code.foregroundColor = Theme.ink
+            line.append(code)
+            var sep = AttributedString("：")
+            sep.font = .system(size: 12)
+            sep.foregroundColor = .secondary
+            line.append(sep)
+        }
+        var detail = AttributedString(group.details.joined(separator: "；"))
+        detail.font = .system(size: 12)
+        detail.foregroundColor = .secondary
+        line.append(detail)
+        return line
     }
     private func optionsTable(_ rows: [OptionDisplayRow]) -> some View {
         Table(rows) {
@@ -221,7 +251,15 @@ struct OptionsCard: View {
                     .help(row.explanation)
                     .padding(.leading, row.child ? 24 : 16)
                 }
-                .background(NativeOptionRowAppearance(child: row.child))
+                .background(NativeOptionRowAppearance(
+                    child: row.child,
+                    rowCount: rows.count,
+                    scrollable: rows.count > OptionPresentation.maxUnscrolledRows
+                ) { height in
+                    if measuredTableHeight.map({ abs($0 - height) > 0.5 }) ?? true {
+                        measuredTableHeight = height
+                    }
+                })
             }.width(min: 140, ideal: 168)
             TableColumn("到期日") { row in
                 cell(row) {
@@ -276,7 +314,9 @@ struct OptionsCard: View {
             }.width(24)
         }.tableStyle(.inset).alternatingRowBackgrounds(.disabled)
             .scrollContentBackground(.hidden).background(Theme.panel)
-            .font(.system(size: 13)).frame(height: OptionPresentation.tableHeight(rowCount: rows.count))
+            .font(.system(size: 13))
+            .frame(height: measuredTableHeight ?? OptionPresentation.tableHeight(rowCount: rows.count))
+            .onChange(of: rows.count) { _, _ in measuredTableHeight = nil }
             .accessibilityLabel("\(store.market.title) \(strategy.rawValue) 合约")
     }
     private func cell<Content: View>(_ row: OptionDisplayRow, alignment: Alignment = .trailing, @ViewBuilder content: () -> Content) -> some View {
@@ -316,13 +356,23 @@ struct OptionsCard: View {
 // Color the native row, including intercell gaps, rather than each SwiftUI cell.
 private struct NativeOptionRowAppearance: NSViewRepresentable {
     let child: Bool
+    let rowCount: Int
+    let scrollable: Bool
+    let onMeasuredHeight: (CGFloat) -> Void
     func makeNSView(context: Context) -> RowProbe { RowProbe() }
     func updateNSView(_ view: RowProbe, context: Context) {
         view.child = child
+        view.rowCount = rowCount
+        view.scrollable = scrollable
+        view.onMeasuredHeight = onMeasuredHeight
         view.applyAppearance()
     }
     final class RowProbe: NSView {
         var child = false
+        var rowCount = 0
+        var scrollable = false
+        var onMeasuredHeight: ((CGFloat) -> Void)?
+        private var lastReportedHeight: CGFloat = 0
         override func viewDidMoveToSuperview() {
             super.viewDidMoveToSuperview()
             applyAppearance()
@@ -348,6 +398,13 @@ private struct NativeOptionRowAppearance: NSViewRepresentable {
                     if let scrollView = table.enclosingScrollView {
                         if scrollView.borderType != .noBorder { scrollView.borderType = .noBorder }
                         if scrollView.drawsBackground { scrollView.drawsBackground = false }
+                        if scrollView.hasVerticalScroller != scrollable {
+                            scrollView.hasVerticalScroller = scrollable
+                        }
+                        let elasticity: NSScrollView.Elasticity = scrollable ? .automatic : .none
+                        if scrollView.verticalScrollElasticity != elasticity {
+                            scrollView.verticalScrollElasticity = elasticity
+                        }
                     }
                     for (index, column) in table.tableColumns.enumerated() {
                         if !(column.headerCell is ReferenceHeaderCell) {
@@ -358,10 +415,23 @@ private struct NativeOptionRowAppearance: NSViewRepresentable {
                             header.numeric = index != 0
                         }
                     }
-                    if let header = table.headerView, header.frame.height != 36 {
+                    if let header = table.headerView, header.frame.height != OptionPresentation.headerHeight {
                         var frame = header.frame
-                        frame.size.height = 36
+                        frame.size.height = OptionPresentation.headerHeight
                         header.frame = frame
+                    }
+                    let visibleRows = min(table.numberOfRows, OptionPresentation.maxUnscrolledRows)
+                    if visibleRows > 0 {
+                        let bottomY = table.rect(ofRow: visibleRows - 1).maxY
+                        if bottomY > 0 {
+                            let headerH = table.headerView?.frame.height ?? OptionPresentation.headerHeight
+                            let target = ceil(bottomY + headerH + (scrollable ? 0 : 2))
+                            if abs(target - lastReportedHeight) > 0.5 {
+                                lastReportedHeight = target
+                                let callback = onMeasuredHeight
+                                DispatchQueue.main.async { callback?(target) }
+                            }
+                        }
                     }
                     return
                 }

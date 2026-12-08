@@ -9,7 +9,13 @@ import LynxCore
 @MainActor final class AppStore: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     @Published var configuration = AppConfiguration()
     @Published var market: Market = .us
-    @Published var page: Page? = .options
+    @Published var page: Page? = .options {
+        didSet {
+            if page == .options && started {
+                applyScheduledMarketSwitchIfNeeded()
+            }
+        }
+    }
     @Published var sidebarVisible = true
     @Published var storageError: String?
     @Published var historyError: String?
@@ -18,7 +24,10 @@ import LynxCore
     @Published var checking = false
     @Published var lastHandshake: Date?
     @Published var lastHandshakeServerVersion: Int?
+    var isOpenDConnected: Bool { lastHandshake != nil && connectionFault == nil }
+    var isProbingInBackground: Bool { heartbeatTask != nil }
     @Published var portText = "11111"
+    @Published var isEditingPort = false
     @Published var openDInstallation: OpenDInstallation?
     @Published var openDRunning = false
     @Published var openDLatestRelease: OpenDReleaseInfo?
@@ -45,22 +54,36 @@ import LynxCore
     private var canSaveResults = true
     private var checkTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
+    private var heartbeatTask: Task<Void, Never>?
     private var timerTask: Task<Void, Never>?
     private var openDReleaseTask: Task<Void, Never>?
     private var openDInstallTask: Task<Void, Never>?
     private var coverageAccountsTask: Task<Void, Never>?
+    private var lastHeartbeatAt: Date?
+    private var heartbeatFaultNotified = false
+    private var lastAutoMarketSlot: String?
+    private var liveMarketOpen: [Market: (isOpen: Bool, at: Date)] = [:]
     private var observers: [NSObjectProtocol] = []
     private var sleeping = false
     private var started = false
     var openMainWindow: (() -> Void)?
     var agentBridge: AgentBridge?
     var scan: (@Sendable (UInt16, Market, [WatchStock]) async throws -> ScanOutcome)?
+    var probeOpenD: (@Sendable (UInt16) async throws -> ProbeReport)?
+
+    static let heartbeatInterval: TimeInterval = 60
+    static let foregroundProbeMinInterval: TimeInterval = 10
 
     var resolve: @Sendable (UInt16, Market, String) async throws -> WatchStock = { port, market, query in
         try await BrokerScanner(port: port).resolve(market: market, query: query)
     }
 
-    init(preview: Bool = CommandLine.arguments.contains("--preview"), configurationURL: URL? = nil) {
+    init(
+        preview: Bool = CommandLine.arguments.contains("--preview"),
+        configurationURL: URL? = nil,
+        autoSelectMarket: Bool = false,
+        now: Date = Date()
+    ) {
         self.preview = preview
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let args = CommandLine.arguments
@@ -107,6 +130,10 @@ import LynxCore
             connectionMessage = "富途 / moomoo 插件已停用"
         }
         refreshOpenDInstallation()
+        if autoSelectMarket {
+            market = DefaultMarketSelector.preferredMarket(at: now, stocks: configuration.stocks)
+            lastAutoMarketSlot = DefaultMarketSelector.scheduleSlot(at: now)
+        }
     }
     var preferences: Preferences { configuration.preferences ?? Preferences() }
     var futuPlugin: FutuOpenDPluginConfig { configuration.effectivePlugins.futuOpenD }
@@ -171,22 +198,126 @@ import LynxCore
             guard let window = notification.object as? NSWindow else { return }
             Task { @MainActor in if window.title == "Lynx" { self?.showCloseReminder() } }
         })
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshOpenDInstallation()
+                self?.applyScheduledMarketSwitchIfNeeded()
+                self?.probeConnectionInBackground(minInterval: Self.foregroundProbeMinInterval)
+            }
+        })
         do { agentBridge = try AgentBridge(store: self, directory: file.url.deletingLastPathComponent()) }
         catch { integrationMessage = "本地 Agent 入口无法启动：\(error.localizedDescription)" }
+        refreshOpenDInstallation()
+        applyScheduledMarketSwitchIfNeeded()
         timerTask = Task { [weak self] in
+            var firstTick = true
             while !Task.isCancelled {
                 self?.objectWillChange.send()
+                self?.applyScheduledMarketSwitchIfNeeded()
                 self?.refresh(manual: false)
+                self?.probeConnectionInBackground(minInterval: firstTick ? 0 : Self.heartbeatInterval)
+                firstTick = false
                 do { try await Task.sleep(for: .seconds(30)) } catch { break }
             }
         }
     }
-    func systemWillSleep() { sleeping = true; refreshTask?.cancel(); checkTask?.cancel() }
-    func systemDidWake() { sleeping = false; refresh(manual: false) }
+    func systemWillSleep() { sleeping = true; refreshTask?.cancel(); checkTask?.cancel(); cancelHeartbeat() }
+    func systemDidWake() {
+        sleeping = false
+        refreshOpenDInstallation()
+        if started { applyScheduledMarketSwitchIfNeeded() }
+        refresh(manual: false)
+        if started { probeConnectionInBackground(minInterval: Self.foregroundProbeMinInterval) }
+    }
+    private func currentLiveOpenMarkets(at now: Date) -> Set<Market>? {
+        let fresh = liveMarketOpen.filter { abs(now.timeIntervalSince($0.value.at)) <= 900 }
+        let open = Set(fresh.compactMap { $0.value.isOpen ? $0.key : nil })
+        if !open.isEmpty { return open }
+        if fresh.count == Market.allCases.count { return [] }
+        return nil
+    }
+    func applyScheduledMarketSwitchIfNeeded(now: Date = Date(), timeZone: TimeZone = DefaultMarketSelector.defaultTimeZone) {
+        guard !preview else { return }
+        let slot = DefaultMarketSelector.scheduleSlot(at: now, timeZone: timeZone)
+        guard slot != lastAutoMarketSlot else { return }
+        if page == .configuration { return }
+        lastAutoMarketSlot = slot
+        market = DefaultMarketSelector.preferredMarket(
+            at: now,
+            openMarkets: currentLiveOpenMarkets(at: now),
+            stocks: configuration.stocks,
+            timeZone: timeZone
+        )
+    }
     func stop() {
-        refreshTask?.cancel(); checkTask?.cancel(); timerTask?.cancel()
+        refreshTask?.cancel(); checkTask?.cancel(); cancelHeartbeat(); timerTask?.cancel()
         openDReleaseTask?.cancel(); openDInstallTask?.cancel(); coverageAccountsTask?.cancel()
         agentBridge?.stop()
+    }
+    private func cancelHeartbeat() {
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+    }
+    static func isUncheckedConnectionMessage(_ text: String) -> Bool {
+        text == "尚未检查 OpenD"
+            || text == "插件已启用，尚未检查 OpenD"
+            || text == "端口已更改，尚未检查"
+            || text == "安装完成 · 请打开官方 OpenD 登录"
+            || text == "检查已取消"
+            || text == "OpenD 未运行 · 请打开并登录"
+    }
+    func probeConnectionInBackground(minInterval: TimeInterval, now: Date = Date()) {
+        guard !preview, !sleeping, futuPluginEnabled, openDInstallation != nil,
+              !installingOpenD, !isEditingPort, !checking, !refreshing,
+              validPort, heartbeatTask == nil else { return }
+        if minInterval > 0, let last = [lastHeartbeatAt, lastHandshake].compactMap({ $0 }).max(),
+           now.timeIntervalSince(last) < minInterval {
+            return
+        }
+        let port = configuration.port
+        let probeClosure = probeOpenD
+        heartbeatTask = Task { [weak self] in
+            defer { self?.heartbeatTask = nil }
+            do {
+                let report: ProbeReport
+                if let probeClosure {
+                    report = try await probeClosure(port)
+                } else {
+                    report = try await OpenDClient(port: port).probe(timeout: .seconds(4))
+                }
+                try Task.checkCancellation()
+                guard let self, self.futuPluginEnabled, !self.sleeping, self.configuration.port == port else { return }
+                let wasFaulted = self.connectionFault != nil
+                self.lastHandshake = report.checkedAt
+                self.lastHandshakeServerVersion = report.serverVersion
+                self.lastHeartbeatAt = now
+                self.connectionFault = nil
+                self.heartbeatFaultNotified = false
+                self.refreshOpenDInstallation()
+                if wasFaulted || Self.isUncheckedConnectionMessage(self.connectionMessage) {
+                    self.connectionMessage = "已连接 · OpenD \(report.serverVersion)"
+                }
+            } catch is CancellationError {
+            } catch {
+                guard let self, self.futuPluginEnabled, !self.sleeping, self.configuration.port == port else { return }
+                let wasConnected = self.lastHandshake != nil
+                self.lastHeartbeatAt = now
+                self.refreshOpenDInstallation()
+                if wasConnected || self.openDRunning {
+                    self.lastHandshake = nil
+                    self.connectionFault = error.localizedDescription
+                    self.connectionMessage = error.localizedDescription
+                    if self.preferences.connectionNotifications && !self.heartbeatFaultNotified {
+                        self.notify("OpenD 连接异常", market: self.market, page: .plugins)
+                        self.heartbeatFaultNotified = true
+                    }
+                } else {
+                    self.lastHandshake = nil
+                    self.connectionFault = nil
+                    self.connectionMessage = "OpenD 未运行 · 请打开并登录"
+                }
+            }
+        }
     }
     func setCheckAccountCoverage(_ enabled: Bool) {
         var plugins = configuration.effectivePlugins
@@ -231,6 +362,13 @@ import LynxCore
                 guard let self else { return }
                 self.coverageAccounts = accounts
                 self.coverageAccountError = nil
+                self.lastHandshake = Date()
+                self.lastHeartbeatAt = Date()
+                self.connectionFault = nil
+                self.heartbeatFaultNotified = false
+                if Self.isUncheckedConnectionMessage(self.connectionMessage) {
+                    self.connectionMessage = "OpenD 已连接"
+                }
                 let currentValid = self.coverageAccountID.map { id in accounts.contains(where: { $0.id == id }) } ?? false
                 if !currentValid {
                     let funded = accounts.filter { $0.hasAssets == true }
@@ -401,6 +539,9 @@ import LynxCore
         configuration.plugins = plugins
         connectionFault = nil
         if !enabled {
+            cancelPortEditing()
+            cancelHeartbeat()
+            heartbeatFaultNotified = false
             refreshTask?.cancel()
             checkTask?.cancel()
             lastHandshake = nil
@@ -410,19 +551,49 @@ import LynxCore
         }
         Market.allCases.forEach(invalidate)
         save()
+        if enabled && started {
+            probeConnectionInBackground(minInterval: 0)
+        }
+    }
+    func beginPortEditing() {
+        guard futuPluginEnabled, !checking, !refreshing else { return }
+        portText = String(configuration.port)
+        isEditingPort = true
+    }
+    func cancelPortEditing() {
+        portText = String(configuration.port)
+        isEditingPort = false
+    }
+    func commitPortEditing() {
+        let trimmed = portText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let port = UInt16(trimmed), port > 0 else { return }
+        let changed = configuration.port != port
+        portText = String(port)
+        savePort()
+        isEditingPort = false
+        if changed && started {
+            probeConnectionInBackground(minInterval: 0)
+        }
     }
     func savePort() {
-        guard let port = UInt16(portText), port > 0, configuration.port != port else { return }
+        let trimmed = portText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let port = UInt16(trimmed), port > 0, configuration.port != port else { return }
+        portText = String(port)
         configuration.port = port
         var plugins = configuration.effectivePlugins
         plugins.futuOpenD.port = port
         configuration.plugins = plugins
         lastHandshake = nil
+        lastHeartbeatAt = nil
+        heartbeatFaultNotified = false
         connectionFault = nil
         connectionMessage = "端口已更改，尚未检查"
-        cancelCheck(); Market.allCases.forEach(invalidate); save()
+        cancelHeartbeat(); cancelCheck(); Market.allCases.forEach(invalidate); save()
     }
-    var validPort: Bool { UInt16(portText).map { $0 > 0 } ?? false }
+    var validPort: Bool {
+        let trimmed = portText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return UInt16(trimmed).map { $0 > 0 } ?? false
+    }
     func save() {
         guard !preview, canSave else { return }
         do { try file.save(configuration); storageError = nil; saveResults() }
@@ -496,6 +667,8 @@ import LynxCore
             return manual || record(market).lastAttempt.map { now.timeIntervalSince($0) >= Double(interval * 60) } ?? true
         }
         guard !markets.isEmpty else { progress = "在配置页启用 CSP 或 CC 后刷新"; return }
+        if isEditingPort { cancelPortEditing() }
+        cancelHeartbeat()
         refreshing = true
         let config = configuration
         refreshTask = Task {
@@ -529,12 +702,20 @@ import LynxCore
                         records[market.rawValue, default: MarketRecord()].message = message
                         records[market.rawValue]?.stale = true
                         records[market.rawValue]?.faultNotified = false
+                        liveMarketOpen[market] = (false, Date())
+                        lastHandshake = Date()
+                        lastHeartbeatAt = Date()
+                        heartbeatFaultNotified = false
                         connectionFault = nil
                     case .result(let result):
                         let changed = records[market.rawValue, default: MarketRecord()].accept(result)
                         if let failure = result.connectionFailure { connectionFailed(failure, market: market) }
                         else {
                             records[market.rawValue]?.faultNotified = false
+                            liveMarketOpen[market] = (true, Date())
+                            lastHandshake = Date()
+                            lastHeartbeatAt = Date()
+                            heartbeatFaultNotified = false
                             connectionFault = nil
                         }
                         if preferences.recommendationNotifications {
@@ -558,28 +739,33 @@ import LynxCore
             notify("\(market.title)行情连接异常", market: market, page: .plugins); value.faultNotified = true
         }
         records[market.rawValue] = value
+        lastHandshake = nil
         connectionFault = message
         connectionMessage = message
     }
     func checkConnection() {
-        guard !checking, !refreshing, validPort, !preview else { return }
+        guard !isEditingPort, !checking, !refreshing, validPort, !preview else { return }
         guard futuPluginEnabled else {
             connectionFault = nil
             connectionMessage = "富途 / moomoo 插件已停用"
             return
         }
-        savePort(); let port = configuration.port; checking = true; connectionFault = nil; connectionMessage = "正在检查本机 OpenD…"
+        cancelHeartbeat(); savePort(); let port = configuration.port; checking = true; connectionFault = nil; connectionMessage = "正在检查本机 OpenD…"
         checkTask = Task {
             defer { checking = false; checkTask = nil }
             do {
                 let report = try await OpenDClient(port: port).probe(timeout: .seconds(8)); try Task.checkCancellation()
                 lastHandshake = report.checkedAt
                 lastHandshakeServerVersion = report.serverVersion
+                lastHeartbeatAt = Date()
+                heartbeatFaultNotified = false
                 connectionFault = nil
                 refreshOpenDInstallation()
                 connectionMessage = "握手成功 · OpenD \(report.serverVersion)；刷新将检查行情权限"
             } catch is CancellationError { connectionMessage = "检查已取消" }
             catch {
+                lastHandshake = nil
+                lastHeartbeatAt = Date()
                 connectionFault = error.localizedDescription
                 connectionMessage = error.localizedDescription
             }

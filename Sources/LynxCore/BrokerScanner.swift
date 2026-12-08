@@ -170,9 +170,10 @@ private final class BrokerSession {
             var kept: [Candidate] = []
             var rejectedReasons: [String] = []
             for candidate in stockResults[index].candidates {
+                let contractCode = StockResult.normalizeReasonSubject(candidate.id)
                 guard let multiplier = candidate.evidence.multiplier, multiplier > 0 else {
                     stockResults[index].incomplete = true
-                    rejectedReasons.append("\(candidate.id)：合约乘数未知，无法校验账户覆盖")
+                    rejectedReasons.append("\(contractCode)：合约乘数未知，无法校验账户覆盖")
                     continue
                 }
                 let eval: CoverageEvaluation
@@ -197,12 +198,13 @@ private final class BrokerSession {
                     if coverage == nil || coverage?.unavailableReason != nil {
                         stockResults[index].incomplete = true
                     }
-                    rejectedReasons.append("\(candidate.id)：\(eval.reason)")
+                    rejectedReasons.append("\(contractCode)：\(eval.reason)")
                 }
             }
             stockResults[index].candidates = kept
             if !rejectedReasons.isEmpty {
                 stockResults[index].reasons.append(contentsOf: rejectedReasons.prefix(5))
+                stockResults[index].reasons = StockResult.consolidateReasons(stockResults[index].reasons)
             }
         }
     }
@@ -488,7 +490,7 @@ private final class BrokerSession {
         }
         for i in results.indices {
             results[i].candidates = StrategyEngine.rank(results[i].candidates)
-            results[i].reasons = Array(Set(results[i].reasons)).sorted()
+            results[i].reasons = StockResult.consolidateReasons(results[i].reasons)
             if results[i].candidates.isEmpty && results[i].reasons.isEmpty { results[i].reasons = ["行权价与期限范围内没有合格合约"] }
         }
         return results
