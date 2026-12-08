@@ -16,6 +16,8 @@ private final class FakeOpenD: @unchecked Sendable {
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         let result = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
         guard result == 0, listen(listener, 1) == 0 else { close(listener); throw OpenDError.transport(errno) }
+        var noSignal: Int32 = 1
+        _ = setsockopt(listener, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let named = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) } }
         guard named == 0 else { close(listener); throw OpenDError.transport(errno) }
@@ -23,20 +25,29 @@ private final class FakeOpenD: @unchecked Sendable {
     }
     deinit { close(listener) }
 
+    // Socket responders run on GCD, independently of cooperative Swift executor capacity.
     func serve(_ handler: @escaping @Sendable (Int32) throws -> Void) -> Task<Void, Error> {
         let listener = listener
-        return Task.detached {
-            var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-            guard poll(&ready, 1, 4000) == 1 else { throw OpenDError.timeout }
-            let client = accept(listener, nil, nil)
-            guard client >= 0 else { throw OpenDError.transport(errno) }
-            defer { close(client) }
-            var timeout = timeval(tv_sec: 4, tv_usec: 0)
-            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-            var noSignal: Int32 = 1
-            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
-            try handler(client)
+        let finished = AsyncThrowingStream<Void, Error> { continuation in
+            DispatchQueue.global().async {
+                do {
+                    var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+                    guard poll(&ready, 1, 4000) == 1 else { throw OpenDError.timeout }
+                    let client = accept(listener, nil, nil)
+                    guard client >= 0 else { throw OpenDError.transport(errno) }
+                    defer { close(client) }
+                    var timeout = timeval(tv_sec: 4, tv_usec: 0)
+                    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+                    var noSignal: Int32 = 1
+                    setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+                    try handler(client)
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
         }
+        return Task { for try await _ in finished { } }
     }
 }
 

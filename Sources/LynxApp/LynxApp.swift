@@ -591,6 +591,7 @@ struct WindowChromeConfigurator: NSViewRepresentable {
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.isMovableByWindowBackground = true
+        window.contentMinSize = MainWindowMetrics.minOuterSize
     }
 
     final class ChromeProbe: NSView {

@@ -171,7 +171,17 @@ private actor HeartbeatProbeStub {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let store = AppStore(preview: false, configurationURL: folder.appendingPathComponent("configuration.json"))
-    store.openDInstallation = OpenDInstallation(path: "/Applications/Futu_OpenD.app", version: "10.12", bundleIdentifier: "cn.futu.FutuOpenDGUI")
+    let mockOpenD = folder.appendingPathComponent("Futu_OpenD.app", isDirectory: true)
+    let mockContents = mockOpenD.appendingPathComponent("Contents", isDirectory: true)
+    try FileManager.default.createDirectory(at: mockContents, withIntermediateDirectories: true)
+    let mockPlist: [String: Any] = [
+        "CFBundleIdentifier": "cn.futu.FutuOpenDGUI",
+        "CFBundleShortVersionString": "10.12"
+    ]
+    let mockPlistData = try PropertyListSerialization.data(fromPropertyList: mockPlist, format: .xml, options: 0)
+    try mockPlistData.write(to: mockContents.appendingPathComponent("Info.plist"))
+    store.setCustomOpenDAppPath(mockOpenD.path)
+    #expect(store.openDInstallation != nil)
 
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     let stub = HeartbeatProbeStub(date: t0)
@@ -352,6 +362,8 @@ private final class ClosedCacheAppOpenD: @unchecked Sendable {
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
         guard bound == 0, listen(listener, 1) == 0 else { close(listener); throw OpenDError.transport(errno) }
+        var noSignal: Int32 = 1
+        _ = setsockopt(listener, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
         var size = socklen_t(MemoryLayout<sockaddr_in>.size)
         let named = withUnsafeMutablePointer(to: &address) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &size) }
@@ -360,36 +372,45 @@ private final class ClosedCacheAppOpenD: @unchecked Sendable {
         port = UInt16(bigEndian: address.sin_port)
     }
     deinit { close(listener) }
+    // Socket responders run on GCD, independently of cooperative Swift executor capacity.
     func serveClosedMarket(state: Int = 1) -> Task<Void, Error> {
-        Task.detached { [self] in
-            var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-            guard poll(&ready, 1, 4000) == 1 else { throw OpenDError.timeout }
-            let client = accept(listener, nil, nil)
-            guard client >= 0 else { throw OpenDError.transport(errno) }
-            defer { close(client) }
-            var timeout = timeval(tv_sec: 4, tv_usec: 0)
-            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-            var noSignal: Int32 = 1
-            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
-            for (proto, json) in [
-                (UInt32(1001), #"{"retType":0,"s2c":{"serverVer":1011}}"#),
-                (UInt32(3223), "{\"retType\":0,\"s2c\":{\"marketInfoList\":[{\"security\":{\"market\":11,\"code\":\"AAPL\"},\"marketState\":\(state)}]}}" )
-            ] {
-                let header = try Self.read(client, count: OpenDFrame.headerSize)
-                let body = try Self.read(client, count: OpenDFrame.bodyLength(header: header))
-                let request = try OpenDFrame.decode(header: header, body: body)
-                #expect(request.protocolID == proto)
-                let response = try OpenDFrame(protocolID: proto, sequenceNumber: request.sequenceNumber, body: Data(json.utf8)).encoded()
-                var offset = 0
-                while offset < response.count {
-                    let count = response.withUnsafeBytes { send(client, $0.baseAddress!.advanced(by: offset), response.count - offset, 0) }
-                    guard count > 0 else { throw OpenDError.closed }
-                    offset += count
+        let finished = AsyncThrowingStream<Void, Error> { continuation in
+            DispatchQueue.global().async { [self] in
+                do {
+                    var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+                    guard poll(&ready, 1, 4000) == 1 else { throw OpenDError.timeout }
+                    let client = accept(listener, nil, nil)
+                    guard client >= 0 else { throw OpenDError.transport(errno) }
+                    defer { close(client) }
+                    var timeout = timeval(tv_sec: 4, tv_usec: 0)
+                    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+                    var noSignal: Int32 = 1
+                    setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+                    for (proto, json) in [
+                        (UInt32(1001), #"{"retType":0,"s2c":{"serverVer":1011}}"#),
+                        (UInt32(3223), "{\"retType\":0,\"s2c\":{\"marketInfoList\":[{\"security\":{\"market\":11,\"code\":\"AAPL\"},\"marketState\":\(state)}]}}" )
+                    ] {
+                        let header = try Self.read(client, count: OpenDFrame.headerSize)
+                        let body = try Self.read(client, count: OpenDFrame.bodyLength(header: header))
+                        let request = try OpenDFrame.decode(header: header, body: body)
+                        #expect(request.protocolID == proto)
+                        let response = try OpenDFrame(protocolID: proto, sequenceNumber: request.sequenceNumber, body: Data(json.utf8)).encoded()
+                        var offset = 0
+                        while offset < response.count {
+                            let count = response.withUnsafeBytes { send(client, $0.baseAddress!.advanced(by: offset), response.count - offset, 0) }
+                            guard count > 0 else { throw OpenDError.closed }
+                            offset += count
+                        }
+                    }
+                    var byte: UInt8 = 0
+                    #expect(recv(client, &byte, 1, 0) == 0)
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
                 }
             }
-            var byte: UInt8 = 0
-            #expect(recv(client, &byte, 1, 0) == 0)
         }
+        return Task { for try await _ in finished { } }
     }
     private static func read(_ client: Int32, count: Int) throws -> Data {
         var output = Data()
