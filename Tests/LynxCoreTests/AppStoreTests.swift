@@ -142,6 +142,31 @@ private actor HeartbeatProbeStub {
     }
 }
 
+@Test @MainActor func openDVersionFormattingPrefersMatchingFullInstalledVersion() {
+    #expect(AppStore.formatOpenDVersion(installedVersion: "10.12.7208", serverVersion: 1012) == "v10.12.7208")
+    #expect(AppStore.formatOpenDVersion(installedVersion: "v10.12.7208", serverVersion: 1012) == "v10.12.7208")
+    #expect(AppStore.formatOpenDVersion(installedVersion: nil, serverVersion: 1012) == "v10.12")
+    #expect(AppStore.formatOpenDVersion(installedVersion: "10.10.5000", serverVersion: 1012) == "v10.12")
+    #expect(AppStore.formatOpenDVersion(installedVersion: nil, serverVersion: nil) == nil)
+}
+
+@Test @MainActor func marketRefreshKeepsOpenDConnectionStatusUnchanged() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = AppStore(preview: false, configurationURL: folder.appendingPathComponent("configuration.json"))
+    store.completeOnboarding(selectedIDs: ["hk.00700"])
+    store.lastHandshake = Date()
+    store.connectionFault = nil
+    store.connectionMessage = "已连接 · OpenD v10.12.7208"
+    store.scan = { _, _, _ in .closed("休市 · 保留历史结果") }
+
+    store.refresh()
+    while store.refreshing { try await Task.sleep(for: .milliseconds(5)) }
+
+    #expect(store.connectionMessage == "已连接 · OpenD v10.12.7208")
+    #expect(store.record(.hk).message == "休市 · 保留历史结果")
+}
+
 @Test @MainActor func backgroundHeartbeatConnectsThrottlesDetectsDropAndRecovers() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
@@ -157,7 +182,7 @@ private actor HeartbeatProbeStub {
     while store.isProbingInBackground { try await Task.sleep(for: .milliseconds(5)) }
     #expect(await stub.calls == 1)
     #expect(store.isOpenDConnected)
-    #expect(store.connectionMessage == "已连接 · OpenD 1012")
+    #expect(store.connectionMessage.hasPrefix("已连接 · OpenD v10.12"))
 
     // 2. 30 秒后 60 秒心跳节流跳过
     let t30 = t0.addingTimeInterval(30)
@@ -183,7 +208,7 @@ private actor HeartbeatProbeStub {
     #expect(await stub.calls == 3)
     #expect(store.isOpenDConnected)
     #expect(store.connectionFault == nil)
-    #expect(store.connectionMessage == "已连接 · OpenD 1012")
+    #expect(store.connectionMessage.hasPrefix("已连接 · OpenD v10.12"))
 
     // 5. 编辑端口或睡眠时不发心跳
     let t140 = t71.addingTimeInterval(69)

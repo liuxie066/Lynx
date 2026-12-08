@@ -248,6 +248,8 @@ struct TrdGetPositionListReply: Decodable {
         let canSellQty: Double?
         let secMarket: Int?
         let currency: Int?
+        // OM defines avg_cost strictly as OpenD averageCostPrice, never diluted/economic costPrice.
+        let averageCostPrice: Double?
     }
     let positionList: [Position]?
 }

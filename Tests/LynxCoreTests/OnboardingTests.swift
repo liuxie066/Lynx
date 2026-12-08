@@ -11,20 +11,26 @@ import LynxCore
     #expect(try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8)).onboardingCompleted == nil)
 }
 
-@Test func defaultWatchlistHasValidAutomaticCCAndNoInventedCSPCap() throws {
+@Test func defaultWatchlistEnablesCSPAndCCWithDefaultStrikes() throws {
     #expect(DefaultWatchlist.presets.count == 8)
     #expect(Set(DefaultWatchlist.presets.map(\.id)).count == 8)
     for preset in DefaultWatchlist.presets {
         let stock = preset.makeStock()
-        #expect(stock.cc.enabled && !stock.csp.enabled)
-        #expect(stock.cc.minStrike.isEmpty && stock.cc.maxStrike.isEmpty && stock.csp.maxStrike.isEmpty)
+        #expect(stock.csp.enabled && stock.cc.enabled)
+        let cspMax = try #require(Double(stock.csp.maxStrike))
+        let ccMin = try #require(Double(stock.cc.minStrike))
+        #expect(cspMax > 0 && ccMin > cspMax)
+        #expect(stock.csp.minStrike.isEmpty && stock.cc.maxStrike.isEmpty)
         for strategy in Strategy.allCases {
             #expect(stock[strategy].validationMessage(for: strategy) == nil)
             #expect(stock[strategy].minDTE == "7")
             #expect(stock[strategy].maxDTE == String(stock.market.defaultMaxDTE))
         }
-        let policy = try EffectivePolicy(settings: stock.cc, strategy: .cc, market: stock.market, spot: 100)
-        #expect(policy.minStrike == 100 && policy.maxStrike == 120)
+        let midpoint = (cspMax + ccMin) / 2
+        let cspPolicy = try EffectivePolicy(settings: stock.csp, strategy: .csp, market: stock.market, spot: midpoint)
+        #expect(cspPolicy.maxStrike == cspMax && cspPolicy.minStrike == cspMax * 0.80)
+        let ccPolicy = try EffectivePolicy(settings: stock.cc, strategy: .cc, market: stock.market, spot: midpoint)
+        #expect(ccPolicy.minStrike == ccMin && abs(ccPolicy.maxStrike - ccMin * 1.20) < 1e-9)
     }
 }
 

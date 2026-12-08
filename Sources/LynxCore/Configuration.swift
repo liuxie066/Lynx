@@ -54,6 +54,7 @@ public struct StrategySettings: Codable, Equatable, Sendable {
         if let error = advanced?.validationMessage { return error }
         if let error = overrides?.validationMessage { return error }
         if enabled && strategy == .csp && maxStrike.isEmpty { return "待设置：填写最高行权价作为接货上限" }
+        if enabled && strategy == .cc && minStrike.isEmpty { return "待设置：填写最低行权价作为卖出下限" }
         return nil
     }
 }

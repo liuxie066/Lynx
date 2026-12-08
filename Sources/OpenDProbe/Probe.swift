@@ -31,7 +31,7 @@ import LynxCore
             if fullScan {
                 guard let market, let symbol else { throw UsageError() }
                 var stock = try WatchStock(market: market, code: symbol)
-                stock.cc.enabled = true; stock.cc.minDTE = "7"; stock.cc.maxDTE = "14"
+                stock.cc.enabled = true; stock.cc.minStrike = "1"; stock.cc.minDTE = "7"; stock.cc.maxDTE = "14"
                 let outcome = try await BrokerScanner(port: port).scan(market: market, stocks: [stock])
                 switch outcome {
                 case .closed(let reason): print(reason)

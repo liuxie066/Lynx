@@ -4,7 +4,7 @@
 
 OM 本地 main：7386ff8bb94ce14a3f5955f8c5a429d6c8f58261，只读参照。核心来源：domain/domain/engine/candidate_engine.py、domain/domain/fee_calc.py、src/application/short_vol_metrics.py、src/application/opening_quote_evidence.py、src/application/config_defaults.py、domain/domain/fx_quote_policy.py。Lynx 使用 Swift 实现，不导入 OM 的运行配置、账户或 Python 环境。
 
-明确差异：不读取真实资产、不做容量资格与集中度排序，CC 无成本门槛；CSP 最高行权价是接货上限。人工刷新在休市时只核验连接 / 市场状态并保留历史，不计算新的休市参考推荐。OI 保留未知语义并用于排序；不把旧模板中未进入当前正式候选规则的 OI / 成交量字段另加为资格门槛。
+明确差异：默认模式不读取真实资产、不做容量资格与集中度排序；可选在插件页开启实盘账户覆盖校验后，校验 CSP 可用现金覆盖与 CC 正股持仓覆盖，并对 CC 叠加与 OM 一致的持仓平均成本底线（OpenD `averageCostPrice × 1.02`，绝不回退摊薄成本 `costPrice`/`dilutedCostPrice`，平均成本缺失则 fail-closed）。CSP 最高行权价是接货上限。人工刷新在休市时只核验连接 / 市场状态并保留历史，不计算新的休市参考推荐。OI 保留未知语义并用于排序；不把旧模板中未进入当前正式候选规则的 OI / 成交量字段另加为资格门槛。
 
 ## 默认参数
 
@@ -18,7 +18,7 @@ OM 本地 main：7386ff8bb94ce14a3f5955f8c5a429d6c8f58261，只读参照。核�
 | 最低 IV/RV | 1.10 |
 | 最低 IV−RV | 0.05 |
 
-空白参数使用默认值。恢复默认保留方向开关和 CSP 接货最高价。CSP 有效最大 strike = min(配置上限, spot)，最小 = max(配置下限, 有效上限 × 0.8)；CC 有效最小 = max(配置下限, spot)，最大 = min(配置上限, 有效下限 × 1.2)。
+空白参数使用默认值；开启 CSP 时 `maxStrike`（接货上限）为必填项，开启 CC 时 `minStrike`（卖出下限）为必填项。恢复默认保留方向开关、CSP 最高行权价和 CC 最低行权价。CSP 有效最大 strike = min(配置上限, spot)，最小 = max(配置下限, 有效上限 × 0.8)；CC 在未开启实盘持仓校验时有效最小 = max(配置下限, spot)，开启实盘持仓校验时有效最小 = max(配置下限, 持仓平均成本 × 1.02, spot)，最大 = min(配置上限, 有效下限 × 1.2)。
 
 ## 价格、费用和收益
 
