@@ -12,25 +12,35 @@ import LynxCore
 }
 
 @Test func defaultWatchlistEnablesCSPAndCCWithDefaultStrikes() throws {
-    #expect(DefaultWatchlist.presets.count == 8)
-    #expect(Set(DefaultWatchlist.presets.map(\.id)).count == 8)
+    #expect(DefaultWatchlist.presets.count == 11)
+    #expect(Set(DefaultWatchlist.presets.map(\.id)).count == 11)
+    let cspOnlyIDs = Set(DefaultWatchlist.presets.filter { $0.defaultCCMinStrike == nil }.map(\.id))
+    #expect(cspOnlyIDs == ["us.GOOGL", "us.SPY"])
     for preset in DefaultWatchlist.presets {
         let stock = preset.makeStock()
-        #expect(stock.csp.enabled && stock.cc.enabled)
+        #expect(stock.csp.enabled)
         let cspMax = try #require(Double(stock.csp.maxStrike))
-        let ccMin = try #require(Double(stock.cc.minStrike))
-        #expect(cspMax > 0 && ccMin > cspMax)
+        #expect(cspMax > 0)
         #expect(stock.csp.minStrike.isEmpty && stock.cc.maxStrike.isEmpty)
         for strategy in Strategy.allCases {
             #expect(stock[strategy].validationMessage(for: strategy) == nil)
             #expect(stock[strategy].minDTE == "7")
             #expect(stock[strategy].maxDTE == String(stock.market.defaultMaxDTE))
         }
-        let midpoint = (cspMax + ccMin) / 2
-        let cspPolicy = try EffectivePolicy(settings: stock.csp, strategy: .csp, market: stock.market, spot: midpoint)
-        #expect(cspPolicy.maxStrike == cspMax && cspPolicy.minStrike == cspMax * 0.80)
-        let ccPolicy = try EffectivePolicy(settings: stock.cc, strategy: .cc, market: stock.market, spot: midpoint)
-        #expect(ccPolicy.minStrike == ccMin && abs(ccPolicy.maxStrike - ccMin * 1.20) < 1e-9)
+        if let expectedCCMin = preset.defaultCCMinStrike {
+            #expect(stock.cc.enabled && stock.cc.minStrike == expectedCCMin)
+            let ccMin = try #require(Double(stock.cc.minStrike))
+            #expect(ccMin >= cspMax)
+            let midpoint = (cspMax + ccMin) / 2
+            let cspPolicy = try EffectivePolicy(settings: stock.csp, strategy: .csp, market: stock.market, spot: midpoint)
+            #expect(cspPolicy.maxStrike == cspMax && cspPolicy.minStrike == cspMax * 0.80)
+            let ccPolicy = try EffectivePolicy(settings: stock.cc, strategy: .cc, market: stock.market, spot: midpoint)
+            #expect(ccPolicy.minStrike == ccMin && abs(ccPolicy.maxStrike - ccMin * 1.20) < 1e-9)
+        } else {
+            #expect(!stock.cc.enabled && stock.cc.minStrike.isEmpty)
+            let cspPolicy = try EffectivePolicy(settings: stock.csp, strategy: .csp, market: stock.market, spot: cspMax)
+            #expect(cspPolicy.maxStrike == cspMax && cspPolicy.minStrike == cspMax * 0.80)
+        }
     }
 }
 
@@ -71,11 +81,11 @@ import LynxCore
     try withOnboardingStore { store, url in
         // A directory in place of the JSON makes atomic file replacement fail.
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        store.completeOnboarding(selectedIDs: ["us.AAPL"])
+        store.completeOnboarding(selectedIDs: ["us.NVDA"])
         #expect(store.showingOnboarding && store.onboardingError != nil)
         #expect(store.configuration.stocks.isEmpty && store.preferences.onboardingCompleted == false)
         try FileManager.default.removeItem(at: url)
-        store.completeOnboarding(selectedIDs: ["us.AAPL"])
+        store.completeOnboarding(selectedIDs: ["us.NVDA"])
         #expect(!store.showingOnboarding && store.onboardingError == nil)
         let saved = try ConfigurationFile(url: url).load()
         #expect(saved.stocks.count == 1 && saved.preferences?.onboardingCompleted == true)
@@ -85,7 +95,7 @@ import LynxCore
 
 @Test @MainActor func importIsIdempotentAndSettingsReopenPreservesPageAndMarket() throws {
     try withOnboardingStore { store, _ in
-        var stock = try WatchStock(market: .us, code: "AAPL")
+        var stock = try WatchStock(market: .us, code: "NVDA")
         stock.cc.minStrike = "987"; stock.csp.maxStrike = "42"
         try store.insertStock(stock)
         store.page = .settings; store.market = .hk
@@ -93,7 +103,7 @@ import LynxCore
         store.applyScheduledMarketSwitchIfNeeded(now: Date(timeIntervalSince1970: 1_800_000_000))
         #expect(store.market == .hk)
         store.lastHandshake = Date()
-        store.completeOnboarding(selectedIDs: ["us.AAPL", "us.NVDA"])
+        store.completeOnboarding(selectedIDs: ["us.NVDA", "us.PDD"])
         #expect(store.configuration.stocks.first == stock)
         #expect(store.configuration.stocks.count == 2)
         #expect(store.page == .settings && store.market == .hk && !store.refreshing)
@@ -111,7 +121,7 @@ import LynxCore
     }
     try withOnboardingStore { store, _ in
         store.lastHandshake = Date(); store.checking = true
-        store.completeOnboarding(selectedIDs: ["us.AAPL"])
+        store.completeOnboarding(selectedIDs: ["us.NVDA"])
         #expect(store.page == .options && !store.refreshing && !store.showingOnboarding)
     }
 }
@@ -120,7 +130,7 @@ import LynxCore
     try withOnboardingStore { store, _ in
         store.lastHandshake = Date()
         store.scan = { _, _, _ in .closed("休市") }
-        store.completeOnboarding(selectedIDs: ["us.AAPL"])
+        store.completeOnboarding(selectedIDs: ["us.NVDA"])
         #expect(store.page == .options && store.refreshing)
         store.stop()
     }
@@ -151,7 +161,7 @@ import LynxCore
 @Test @MainActor func resultWriteFailureDoesNotUndoSuccessfulConfigurationCommit() throws {
     try withOnboardingStore { store, url in
         try FileManager.default.createDirectory(at: store.resultsURL, withIntermediateDirectories: true)
-        store.completeOnboarding(selectedIDs: ["us.AAPL"])
+        store.completeOnboarding(selectedIDs: ["us.NVDA"])
         #expect(!store.showingOnboarding && store.storageError == nil && store.historyError != nil)
         #expect(try ConfigurationFile(url: url).load().preferences?.onboardingCompleted == true)
     }
@@ -181,7 +191,7 @@ private func onboardingBaseline(_ market: Market, contract: String) throws -> Ma
     store.scan = { _, _, _ in try await Task.sleep(for: .seconds(30)); return .closed("unexpected") }
     store.refresh()
     #expect(store.refreshing)
-    store.completeOnboarding(selectedIDs: ["us.NVDA"])
+    store.completeOnboarding(selectedIDs: ["us.PDD"])
     #expect(store.record(.us).stale && store.record(.us).baseline.isEmpty)
     #expect(store.records["hk"] == hk)
     while store.refreshing { try await Task.sleep(for: .milliseconds(5)) }
@@ -210,7 +220,7 @@ private func onboardingBaseline(_ market: Market, contract: String) throws -> Ma
         store.records["us"] = try onboardingBaseline(.us, contract: "old")
         let original = store.records
         store.reopenOnboarding()
-        store.completeOnboarding(selectedIDs: ["us.AAPL"])
+        store.completeOnboarding(selectedIDs: ["us.NVDA"])
         #expect(store.records == original)
         store.reopenOnboarding(); store.skipOnboarding()
         #expect(store.records == original)
@@ -218,7 +228,7 @@ private func onboardingBaseline(_ market: Market, contract: String) throws -> Ma
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         let configuration = store.configuration
         store.reopenOnboarding()
-        store.completeOnboarding(selectedIDs: ["us.NVDA"])
+        store.completeOnboarding(selectedIDs: ["us.PDD"])
         #expect(store.records == original && store.configuration == configuration)
         #expect(store.showingOnboarding && store.onboardingError != nil)
     }
@@ -230,10 +240,10 @@ private func onboardingBaseline(_ market: Market, contract: String) throws -> Ma
     try withOnboardingStore { _, url in
         let store = AppStore(preview: false, configurationURL: url, autoSelectMarket: true, now: noon)
         #expect(store.market == .hk)
-        store.completeOnboarding(selectedIDs: ["us.AAPL"], now: noon)
+        store.completeOnboarding(selectedIDs: ["us.NVDA"], now: noon)
         #expect(store.market == .us && store.page == .configuration)
         store.market = .hk; store.reopenOnboarding()
-        store.completeOnboarding(selectedIDs: ["us.NVDA"], now: noon)
+        store.completeOnboarding(selectedIDs: ["us.PDD"], now: noon)
         #expect(store.market == .hk)
     }
     try withOnboardingStore { store, _ in
