@@ -154,11 +154,11 @@ struct ScannerCacheTests {
     try await Task.detached { () throws -> Void in
         let session = BrokerSession(port: server.port)
         do {
-            _ = try session.calendarDays(market: 1, begin: "2027-01-01", end: "2027-01-04", verifiedHK2027: true)
+            _ = try session.calendarDays(market: 1, begin: "2027-01-01", end: "2027-01-04", verified2027: true)
             Issue.record("Expected calendar conflict")
         } catch { }
-        #expect(try session.calendarDays(market: 1, begin: "2027-01-01", end: "2027-01-04", verifiedHK2027: true).count == 1)
-        #expect(try session.calendarDays(market: 1, begin: "2027-01-01", end: "2027-01-04", verifiedHK2027: true).count == 1)
+        #expect(try session.calendarDays(market: 1, begin: "2027-01-01", end: "2027-01-04", verified2027: true).count == 1)
+        #expect(try session.calendarDays(market: 1, begin: "2027-01-01", end: "2027-01-04", verified2027: true).count == 1)
     }.value
     try await serving.value
 }
@@ -201,11 +201,130 @@ struct ScannerCacheTests {
     }
     try await Task.detached { () throws -> Void in
         let session = BrokerSession(port: server.port)
-        #expect(try session.calendarDays(market: 1, begin: "2027-01-01", end: "2027-01-04", verifiedHK2027: true).isEmpty)
-        #expect(try session.calendarDays(market: 1, begin: "2027-01-01", end: "2027-01-04", verifiedHK2027: true).isEmpty)
-        #expect(try session.calendarDays(market: 1, begin: "2027-01-01", end: "2027-01-04", verifiedHK2027: true).count == 1)
+        for _ in 0..<2 {
+            do {
+                _ = try session.calendarDays(market: 1, begin: "2027-01-01", end: "2027-01-04", verified2027: true)
+                Issue.record("Missing and empty HK calendar must fail closed")
+            } catch { }
+        }
+        #expect(try session.calendarDays(market: 1, begin: "2027-01-01", end: "2027-01-04", verified2027: true).count == 1)
     }.value
     try await serving.value
 }
 
+@Test func us2027RVCalendarMergesVerifiedScheduleAcrossExpiriesAndCapsCoverage() async throws {
+    let today = "2026-12-08"
+    let formatter = MarketDate.formatter(.us)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = formatter.timeZone
+    let baseDays = (-200...23).map { MarketDate.adding($0, to: today, market: .us)! }.filter {
+        let weekday = calendar.component(.weekday, from: formatter.date(from: $0)!)
+        return weekday != 1 && weekday != 7
+    }.sorted()
+    let calendarJSON = try cacheCalendarJSON(baseDays)
+    let server = try CacheOpenD()
+    let serving = server.serve { client in
+        try respond(client, request: request(client), json: #"{"retType":0,"s2c":{"serverVer":1011}}"#)
+        let base = try request(client)
+        try expectCalendarRequest(base, market: 2, begin: MarketDate.adding(-400, to: today, market: .us)!, end: "2026-12-31")
+        try respond(client, request: base, json: calendarJSON)
+        for end in ["2027-01-15", "2027-02-19", "2027-12-31"] {
+            let future = try request(client)
+            try expectCalendarRequest(future, market: 2, begin: "2027-01-01", end: end)
+            // One verified observation is enough to cross-check the supplied fixed table.
+            try respond(client, request: future, json: #"{"retType":0,"s2c":{"tradeDateList":[{"time":"2027-01-04","tradeDateType":0}]}}"#)
+        }
+    }
+    try await Task.detached { () throws -> Void in
+        let session = BrokerSession(port: server.port)
+        let closes = Dictionary(uniqueKeysWithValues: baseDays.filter { $0 < today }.enumerated().map { index, day in
+            (day, 100.0 + Double(index) * (index.isMultiple(of: 2) ? 0.4 : 0.1))
+        })
+        let january = try session.rvCalendar(market: .us, today: today, last: "2027-01-15")
+        #expect(january.end == "2027-01-15")
+        #expect(january.sessions.contains("2027-01-05"))
+        #expect(!january.sessions.contains("2027-01-01"))
+        var janRV = StrategyEngine.RVWindowCache(closes: closes, sessions: january.sessions, today: today)
+        let expectedJanSessions = baseDays + USCalendar.schedule2027().keys.filter { $0 <= "2027-01-15" }
+        let expectedJanRV = try #require(expectedCalendarRV(closes: closes, sessions: expectedJanSessions, today: today, expiry: "2027-01-15"))
+        #expect(janRV.value(expiry: "2027-01-15") == expectedJanRV)
+        let february = try session.rvCalendar(market: .us, today: today, last: "2027-02-19")
+        #expect(february.end == "2027-02-19")
+        #expect(!february.sessions.contains("2027-01-18"))
+        var febRV = StrategyEngine.RVWindowCache(closes: closes, sessions: february.sessions, today: today)
+        let expectedFebSessions = baseDays + USCalendar.schedule2027().keys.filter { $0 <= "2027-02-19" }
+        let expectedFebRV = try #require(expectedCalendarRV(closes: closes, sessions: expectedFebSessions, today: today, expiry: "2027-02-19"))
+        #expect(febRV.value(expiry: "2027-02-19") == expectedFebRV)
+        let capped = try session.rvCalendar(market: .us, today: today, last: "2028-01-21")
+        #expect(capped.end == "2027-12-31")
+        #expect(capped.sessions.allSatisfy { $0 <= capped.end })
+        #expect("2028-01-21" > capped.end)
+    }.value
+    try await serving.value
+}
+
+@Test func us2027RVCalendarConflictEmptyAndMissingFailClosedWithoutCaching() async throws {
+    let today = "2026-12-08"
+    for invalid in [
+        #"{"retType":0,"s2c":{"tradeDateList":[{"time":"2027-01-04","tradeDateType":1}]}}"#,
+        #"{"retType":0,"s2c":{"tradeDateList":[]}}"#,
+        #"{"retType":0,"s2c":{}}"#
+    ] {
+        let server = try CacheOpenD()
+        let serving = server.serve { client in
+            try respond(client, request: request(client), json: #"{"retType":0,"s2c":{"serverVer":1011}}"#)
+            try respond(client, request: request(client), json: #"{"retType":0,"s2c":{"tradeDateList":[{"time":"2026-12-08","tradeDateType":0}]}}"#)
+            let bad = try request(client)
+            try expectCalendarRequest(bad, market: 2, begin: "2027-01-01", end: "2027-01-15")
+            try respond(client, request: bad, json: invalid)
+            // The failed future range must be fetched again; the valid base stays cached.
+            let good = try request(client)
+            try expectCalendarRequest(good, market: 2, begin: "2027-01-01", end: "2027-01-15")
+            try respond(client, request: good, json: #"{"retType":0,"s2c":{"tradeDateList":[{"time":"2027-01-04","tradeDateType":0}]}}"#)
+        }
+        try await Task.detached { () throws -> Void in
+            let session = BrokerSession(port: server.port)
+            do {
+                _ = try session.rvCalendar(market: .us, today: today, last: "2027-01-15")
+                Issue.record("US future calendar with missing, empty or conflicting evidence must fail closed")
+            } catch { }
+            let recovered = try session.rvCalendar(market: .us, today: today, last: "2027-01-15")
+            #expect(recovered.end == "2027-01-15")
+            #expect(recovered.sessions.contains("2027-01-05"))
+            let cached = try session.rvCalendar(market: .us, today: today, last: "2027-01-15")
+            #expect(cached.sessions == recovered.sessions)
+        }.value
+        try await serving.value
+    }
+}
+
+}
+
+private func cacheCalendarJSON(_ dates: [String]) throws -> String {
+    let value: [String: Any] = ["retType": 0, "s2c": ["tradeDateList": dates.map { ["time": $0, "tradeDateType": 0] as [String: Any] }]]
+    return String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
+}
+
+private func expectCalendarRequest(_ frame: OpenDFrame, market: Int, begin: String, end: String) throws {
+    #expect(frame.protocolID == QuoteProtocol.calendar.rawValue)
+    let envelope = try #require(try JSONSerialization.jsonObject(with: frame.body) as? [String: [String: Any]])
+    #expect(envelope["c2s"]?["market"] as? Int == market)
+    #expect(envelope["c2s"]?["beginTime"] as? String == begin)
+    #expect(envelope["c2s"]?["endTime"] as? String == end)
+}
+
+// Reference formula uses the expected merged dates, independent of the scanner's RV cache.
+private func expectedCalendarRV(closes: [String: Double], sessions: [String], today: String, expiry: String) -> Double? {
+    let ordered = Array(Set(sessions)).sorted()
+    let futureCount = ordered.filter { $0 >= today && $0 <= expiry }.count
+    guard futureCount > 0 else { return nil }
+    let count = max(20, futureCount)
+    let dates = ordered.filter { $0 < today }.suffix(count + 1)
+    let values = dates.compactMap { closes[$0] }
+    guard dates.count == count + 1, values.count == count + 1 else { return nil }
+    let changes = zip(values, values.dropFirst()).map { log($1 / $0) }
+    let mean = changes.reduce(0, +) / Double(count)
+    let variance = changes.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(count - 1)
+    let annualized = sqrt(252 * variance)
+    return (annualized * 1_000_000).rounded() / 1_000_000
 }

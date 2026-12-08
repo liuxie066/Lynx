@@ -164,29 +164,48 @@ final class BrokerSession {
         if let items = reply.itemList { earningsCache[key] = items }
         return reply.itemList
     }
-    func calendarDays(market: Int, begin: String, end: String, verifiedHK2027: Bool = false) throws -> [CalendarReply.Day] {
+    func calendarDays(market: Int, begin: String, end: String, verified2027: Bool = false) throws -> [CalendarReply.Day] {
         let key = RangeKey(market: market, begin: begin, end: end)
         if let cached = calendarCache[key] { return cached }
         let reply: CalendarReply = try request(.calendar, CalendarRequest(market: market, beginTime: begin, endTime: end))
         let days = reply.tradeDateList ?? []
-        guard verifiedHK2027 || !days.isEmpty else { throw AnalysisError.message("交易日历缺失或类型未知") }
+        guard !days.isEmpty else { throw AnalysisError.message("交易日历缺失或类型未知") }
         var observed: [String: Int] = [:]
         var shareable = !days.isEmpty
         for day in days {
             let date = String(day.time.prefix(10))
             guard let type = day.tradeDateType, [0,1,2].contains(type) else { throw AnalysisError.message("交易日历缺失或类型未知") }
             if date < begin || date > end || observed[date] != nil || MarketDate.distance(from: date, to: date, market: market == 2 ? .us : .hk) == nil {
-                if verifiedHK2027 { throw AnalysisError.message("未来交易日历格式冲突") }
+                if verified2027 { throw AnalysisError.message("未来交易日历格式冲突") }
                 shareable = false
             }
             observed[date] = type
         }
-        let overlapsHK2027 = market == 1 && begin <= "2027-12-31" && end >= "2027-01-01"
-        let agrees = !overlapsHK2027 || HKCalendar.agrees(provider: observed.filter { $0.key.hasPrefix("2027-") }, schedule: HKCalendar.schedule2027())
-        if verifiedHK2027 && !agrees { throw AnalysisError.message("OpenD 与已核验的 HKEX 日历冲突") }
+        let overlaps2027 = begin <= "2027-12-31" && end >= "2027-01-01"
+        let schedule = market == 2 ? USCalendar.schedule2027() : HKCalendar.schedule2027()
+        let observed2027 = observed.filter { $0.key.hasPrefix("2027-") }
+        let agrees = !overlaps2027 || (market == 2
+            ? USCalendar.agrees(provider: observed2027, schedule: schedule)
+            : HKCalendar.agrees(provider: observed2027, schedule: schedule))
+        if verified2027 && !agrees { throw AnalysisError.message("OpenD 与已核验的证券交易日历冲突") }
         // Only share validated range replies; keep the original consumption of other replies.
         if shareable && agrees { calendarCache[key] = days }
         return days
+    }
+    // Static schedules extend only the reviewed 2026→2027 RV window, never market state or FX.
+    func rvCalendar(market: Market, today: String, last: String) throws -> (sessions: [String], end: String) {
+        let first = MarketDate.adding(-400, to: today, market: market)!
+        var end = min(last, String(today.prefix(4)) + "-12-31")
+        let marketCode = market == .us ? 2 : 1
+        var sessions = try calendarDays(market: marketCode, begin: first, end: end).map { String($0.time.prefix(10)) }
+        if today.hasPrefix("2026-"), last > "2026-12-31" {
+            let futureEnd = min(last, "2027-12-31")
+            _ = try calendarDays(market: marketCode, begin: "2027-01-01", end: futureEnd, verified2027: true)
+            let official = market == .us ? USCalendar.schedule2027() : HKCalendar.schedule2027()
+            sessions += official.keys.filter { $0 <= futureEnd }
+            end = futureEnd
+        }
+        return (sessions, end)
     }
     func marketOpen(_ market: Market) throws -> Bool {
         let security = QuoteSecurity(market: market.openDCode, code: market == .us ? "AAPL" : "00700")
@@ -492,13 +511,8 @@ final class BrokerSession {
         var calendarEnd = min(last, String(today.prefix(4)) + "-12-31")
         var sessions: [String] = [], closes: [String: Double] = [:], historyError: String?
         do {
-            let days = try calendarDays(market: stock.market == .us ? 2 : 1, begin: firstHistory, end: calendarEnd)
-            sessions = days.map { String($0.time.prefix(10)) }
-            if stock.market == .hk, today.hasPrefix("2026-"), last > "2026-12-31" {
-                let end = min(last, "2027-12-31")
-                _ = try calendarDays(market: 1, begin: "2027-01-01", end: end, verifiedHK2027: true)
-                sessions += HKCalendar.schedule2027().keys.filter { $0 <= end }; calendarEnd = end
-            }
+            let calendar = try rvCalendar(market: stock.market, today: today, last: last)
+            sessions = calendar.sessions; calendarEnd = calendar.end
             var key: String?, seenKeys = Set<String>()
             repeat {
                 let reply: HistoryReply = try request(.history, HistoryRequest(security: owner, beginTime: firstHistory, endTime: today, nextReqKey: key))
