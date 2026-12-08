@@ -135,15 +135,31 @@ public struct EffectivePolicy: Codable, Equatable, Sendable {
     public let maxDTE: Int
     public let maxDelta: Double
     public let advanced: AdvancedSettings
-    public init(settings: StrategySettings, strategy: Strategy, market: Market, spot: Double, defaults: MarketFilterDefaults = MarketFilterDefaults()) throws {
+    public init(
+        settings: StrategySettings,
+        strategy: Strategy,
+        market: Market,
+        spot: Double,
+        defaults: MarketFilterDefaults = MarketFilterDefaults(),
+        averageCost: Double? = nil,
+        minStrikeCostMultiplier: Double = 1.02
+    ) throws {
         if let error = defaults.validationMessage { throw AnalysisError.message(error) }
         if let error = settings.validationMessage(for: strategy) { throw AnalysisError.message(error) }
         guard spot.isFinite, spot > 0 else { throw AnalysisError.message("标的现价不可用") }
+        guard minStrikeCostMultiplier.isFinite, minStrikeCostMultiplier > 0 else {
+            throw AnalysisError.message("成本底线倍数无效")
+        }
         if strategy == .csp {
             maxStrike = min(Double(settings.maxStrike) ?? spot, spot)
             minStrike = max(Double(settings.minStrike) ?? 0, maxStrike * 0.80)
         } else {
-            minStrike = max(Double(settings.minStrike) ?? spot, spot)
+            let configuredMin = Double(settings.minStrike)
+            let costFloor: Double? = averageCost.flatMap { value in
+                value.isFinite && value > 0 ? value * minStrikeCostMultiplier : nil
+            }
+            let saleFloor = [configuredMin, costFloor].compactMap { $0 }.max()
+            minStrike = max(saleFloor ?? spot, spot)
             maxStrike = min(Double(settings.maxStrike) ?? .greatestFiniteMagnitude, minStrike * 1.20)
         }
         minDTE = Int(settings.minDTE) ?? market.defaultMinDTE
@@ -225,11 +241,19 @@ public struct AccountStockPosition: Codable, Equatable, Sendable {
     public var sharesTotal: Int
     public var sharesCanSell: Int?
     public var shortCallLockedShares: Int
-    public init(stockID: String, sharesTotal: Int, sharesCanSell: Int?, shortCallLockedShares: Int = 0) {
+    public var averageCost: Double?
+    public init(
+        stockID: String,
+        sharesTotal: Int,
+        sharesCanSell: Int?,
+        shortCallLockedShares: Int = 0,
+        averageCost: Double? = nil
+    ) {
         self.stockID = stockID
         self.sharesTotal = sharesTotal
         self.sharesCanSell = sharesCanSell
         self.shortCallLockedShares = shortCallLockedShares
+        self.averageCost = averageCost
     }
 }
 
@@ -261,10 +285,12 @@ public struct CoverageEvaluation: Equatable, Sendable {
     public let accepted: Bool
     public let reason: String
     public let maxNewContracts: Int
-    public init(accepted: Bool, reason: String, maxNewContracts: Int) {
+    public let isDataUnavailable: Bool
+    public init(accepted: Bool, reason: String, maxNewContracts: Int, isDataUnavailable: Bool = false) {
         self.accepted = accepted
         self.reason = reason
         self.maxNewContracts = maxNewContracts
+        self.isDataUnavailable = isDataUnavailable
     }
 }
 
@@ -373,24 +399,27 @@ public enum AccountCoverageEngine {
         snapshot: AccountCoverageSnapshot?
     ) -> CoverageEvaluation {
         guard multiplier > 0 else {
-            return CoverageEvaluation(accepted: false, reason: "合约乘数无效，无法校验持仓覆盖", maxNewContracts: 0)
+            return CoverageEvaluation(accepted: false, reason: "合约乘数无效，无法校验持仓覆盖", maxNewContracts: 0, isDataUnavailable: true)
         }
         guard let snapshot else {
-            return CoverageEvaluation(accepted: false, reason: "账户持仓数据不可用，无法校验 CC 持仓覆盖", maxNewContracts: 0)
+            return CoverageEvaluation(accepted: false, reason: "账户持仓数据不可用，无法校验 CC 持仓覆盖", maxNewContracts: 0, isDataUnavailable: true)
         }
         if let reason = snapshot.unavailableReason, !reason.isEmpty {
-            return CoverageEvaluation(accepted: false, reason: "账户持仓数据不可用：\(reason)", maxNewContracts: 0)
+            return CoverageEvaluation(accepted: false, reason: "账户持仓数据不可用：\(reason)", maxNewContracts: 0, isDataUnavailable: true)
         }
         guard let pos = snapshot.stockPositions[stockID], pos.sharesTotal > 0 else {
             return CoverageEvaluation(accepted: false, reason: "未持有该标的正股，无法覆盖 CC", maxNewContracts: 0)
         }
         guard let canSell = pos.sharesCanSell, canSell >= 0 else {
-            return CoverageEvaluation(accepted: false, reason: "正股可卖股数缺失，无法确认 CC 持仓覆盖", maxNewContracts: 0)
+            return CoverageEvaluation(accepted: false, reason: "正股可卖股数缺失，无法确认 CC 持仓覆盖", maxNewContracts: 0, isDataUnavailable: true)
+        }
+        guard let avgCost = pos.averageCost, avgCost.isFinite, avgCost > 0 else {
+            return CoverageEvaluation(accepted: false, reason: "正股平均成本价缺失，无法确认 CC 成本底线", maxNewContracts: 0, isDataUnavailable: true)
         }
         let eligible = min(pos.sharesTotal, canSell)
         let locked = max(0, pos.shortCallLockedShares)
         if locked > eligible {
-            return CoverageEvaluation(accepted: false, reason: "已有 Short Call 占用股数（\(locked)）超过可用正股（\(eligible)）", maxNewContracts: 0)
+            return CoverageEvaluation(accepted: false, reason: "已有 Short Call 占用股数（\(locked)）超过可用正股（\(eligible)）", maxNewContracts: 0, isDataUnavailable: true)
         }
         let available = eligible - locked
         let contracts = available / multiplier

@@ -25,6 +25,7 @@ struct LynxApp: App {
             Image(nsImage: MenuBarBrandIcon.templateImage)
                 .accessibilityLabel("Lynx")
         }
+        .menuBarExtraStyle(.window)
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .newItem) {
@@ -317,7 +318,7 @@ struct RootView: View {
     private var sidebarStatusColor: Color {
         if store.preview { return .secondary }
         if !store.futuPluginEnabled { return .secondary }
-        if store.installingOpenD || store.checking || store.refreshing { return Theme.accent }
+        if store.installingOpenD || store.checking { return Theme.accent }
         if store.openDInstallation == nil { return .secondary }
         if store.connectionFault != nil { return Theme.error }
         if store.isOpenDConnected { return Theme.success }
@@ -329,7 +330,6 @@ struct RootView: View {
         if store.installingOpenD { return "正在安装 OpenD…" }
         if !store.futuPluginEnabled { return "OpenD 插件已停用" }
         if store.openDInstallation == nil { return "OpenD 未安装" }
-        if store.refreshing { return store.progress.isEmpty ? "正在刷新…" : store.progress }
         if store.checking { return "正在检查本机 OpenD…" }
         if store.isOpenDConnected, AppStore.isUncheckedConnectionMessage(store.connectionMessage) {
             return "OpenD 已连接"
@@ -585,6 +585,79 @@ struct MarketPicker: View {
     }
 }
 
+@MainActor private final class FocusAwareTextField: NSTextField {
+    var inactivePlaceholder: String = "" {
+        didSet { updatePlaceholderVisibility() }
+    }
+    private var isFocused = false
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            isFocused = true
+            updatePlaceholderVisibility()
+        }
+        return accepted
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        isFocused = false
+        updatePlaceholderVisibility()
+    }
+
+    func updatePlaceholderVisibility() {
+        let active = isFocused || currentEditor() != nil
+        let desired: String? = active ? nil : inactivePlaceholder
+        if placeholderString != desired {
+            placeholderString = desired
+        }
+    }
+}
+
+struct FocusHidingTextField: View {
+    let placeholder: String
+    @Binding var text: String
+    var alignment: TextAlignment = .trailing
+    var weight: Font.Weight = .regular
+    var monospacedDigits = true
+    var disabled = false
+    var accessibilityLabel: String? = nil
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        let field = TextField(isFocused ? "" : placeholder, text: $text)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13, weight: weight))
+            .multilineTextAlignment(alignment)
+            .focused($isFocused)
+            .disabled(disabled)
+            .accessibilityLabel(accessibilityLabel ?? placeholder)
+        if monospacedDigits {
+            field.monospacedDigit()
+        } else {
+            field
+        }
+    }
+}
+
+struct FocusHidingNumberField: View {
+    let placeholder: String
+    @Binding var value: Double
+    var accessibilityLabel: String
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField(isFocused ? "" : placeholder, value: $value, format: .number)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13))
+            .monospacedDigit()
+            .multilineTextAlignment(.trailing)
+            .focused($isFocused)
+            .accessibilityLabel(accessibilityLabel)
+    }
+}
+
 struct RoundedInput: NSViewRepresentable {
     let placeholder: String
     @Binding var text: String
@@ -597,7 +670,7 @@ struct RoundedInput: NSViewRepresentable {
     var onCancel: (() -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+        let field = FocusAwareTextField()
         field.isBezeled = !borderless
         field.isBordered = false
         field.drawsBackground = !borderless
@@ -613,17 +686,23 @@ struct RoundedInput: NSViewRepresentable {
         field.delegate = context.coordinator
         field.cell?.usesSingleLineMode = true
         field.cell?.isScrollable = true
+        field.inactivePlaceholder = placeholder
         return field
     }
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
-        field.placeholderString = placeholder
+        if let focusAware = field as? FocusAwareTextField {
+            focusAware.inactivePlaceholder = placeholder
+        } else {
+            field.placeholderString = placeholder
+        }
         field.isEnabled = enabled
         field.alignment = alignment
         field.setAccessibilityLabel(label)
         if field.stringValue != text { field.stringValue = text }
         if !enabled, field.currentEditor() != nil {
             field.window?.makeFirstResponder(nil)
+            (field as? FocusAwareTextField)?.updatePlaceholderVisibility()
         }
         if enabled, focusTrigger != context.coordinator.lastFocusTrigger {
             context.coordinator.lastFocusTrigger = focusTrigger
@@ -631,6 +710,7 @@ struct RoundedInput: NSViewRepresentable {
                 guard field.isEnabled, let window = field.window else { return }
                 window.makeFirstResponder(field)
                 field.selectText(nil)
+                (field as? FocusAwareTextField)?.updatePlaceholderVisibility()
             }
         }
     }
@@ -694,19 +774,129 @@ struct LynxMenu: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Button("打开 Lynx") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
-        Divider()
-        Button(store.refreshing ? store.progress : "立即刷新") { store.refresh() }.disabled(store.refreshing || store.preview || store.showingOnboarding)
-        Picker("自动刷新", selection: store.preference(\.refreshMinutes)) {
-            Text("关闭").tag(0); Text("10 分钟").tag(10); Text("30 分钟").tag(30); Text("1 小时").tag(60)
+        VStack(alignment: .leading, spacing: 2) {
+            MenuBarActionRow(title: "打开 Lynx") {
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            Divider().padding(.vertical, 4)
+            MenuBarActionRow(
+                title: store.refreshing ? store.progress : "立即刷新",
+                shortcut: "⌘R",
+                disabled: store.refreshing || store.preview || store.showingOnboarding
+            ) {
+                store.refresh()
+            }
+            HStack(spacing: 8) {
+                Text("自动刷新")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.ink)
+                Spacer(minLength: 8)
+                Picker("自动刷新", selection: store.preference(\.refreshMinutes)) {
+                    Text("关闭").tag(0)
+                    Text("10 分钟").tag(10)
+                    Text("30 分钟").tag(30)
+                    Text("1 小时").tag(60)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                .fixedSize()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+
+            Divider().padding(.vertical, 4)
+
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Market.allCases) { market in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(market.title)：\(store.record(market).message)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if let date = store.record(market).lastSuccess {
+                            Text("上次成功 \(date.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                HStack(spacing: 8) {
+                    Text(store.connectionMessage)
+                        .font(.system(size: 12))
+                        .foregroundStyle(store.connectionFault != nil ? Theme.error : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    if store.checking {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        let canCheck = store.futuPluginEnabled && !store.isEditingPort && !store.refreshing && store.validPort && !store.preview && !store.installingOpenD
+                        Button { store.checkConnection() } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(canCheck ? .secondary : .tertiary)
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canCheck)
+                        .help("刷新 OpenD 连接状态")
+                        .accessibilityLabel("刷新 OpenD 连接状态")
+                    }
+                }
+                .padding(.top, 2)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 2)
+
+            Divider().padding(.vertical, 4)
+
+            MenuBarActionRow(title: "退出 Lynx", shortcut: "⌘Q") {
+                store.stop()
+                NSApp.terminate(nil)
+            }
         }
-        ForEach(Market.allCases) { market in
-            Text("\(market.title)：\(store.record(market).message)")
-            if let date = store.record(market).lastSuccess { Text("上次成功 \(date.formatted(date: .abbreviated, time: .shortened))") }
+        .padding(8)
+        .frame(width: 276)
+    }
+}
+
+private struct MenuBarActionRow: View {
+    let title: String
+    var shortcut: String? = nil
+    var disabled = false
+    let action: () -> Void
+    @ViewState<Bool> private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(disabled ? Color.secondary.opacity(0.6) : Theme.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if let shortcut {
+                    Text(shortcut)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(hovered && !disabled ? Color.primary.opacity(0.08) : Color.clear)
+            )
+            .contentShape(Rectangle())
         }
-        Text(store.connectionMessage)
-        Divider()
-        Button("退出 Lynx") { store.stop(); NSApp.terminate(nil) }.keyboardShortcut("q")
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { hovered = $0 }
     }
 }
 

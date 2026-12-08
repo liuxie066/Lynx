@@ -132,12 +132,19 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             scanLogger.prune(now: now)
         }
         if preview {
-            for (market, codes) in [(Market.us, ["AAPL", "NVDA", "TSLA"]), (.hk, ["00700", "09988", "00981"])] {
-                for code in codes {
-                    if var stock = try? WatchStock(market: market, code: code) {
-                        stock.csp.enabled = true; stock.cc.enabled = true
-                        configuration.stocks.append(stock)
-                    }
+            let previewPresets: [(Market, String, String, String)] = [
+                (.us, "AAPL", "300", "370"),
+                (.us, "NVDA", "120", "160"),
+                (.us, "TSLA", "350", "440"),
+                (.hk, "00700", "320", "380"),
+                (.hk, "09988", "75", "95"),
+                (.hk, "00981", "22", "30")
+            ]
+            for (market, code, cspMax, ccMin) in previewPresets {
+                if var stock = try? WatchStock(market: market, code: code) {
+                    stock.csp.enabled = true; stock.csp.maxStrike = cspMax
+                    stock.cc.enabled = true; stock.cc.minStrike = ccMin
+                    configuration.stocks.append(stock)
                 }
             }
         } else {
@@ -357,6 +364,31 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         heartbeatTask?.cancel()
         heartbeatTask = nil
     }
+    static func formatOpenDVersion(installedVersion: String?, serverVersion: Int?) -> String? {
+        let serverPrefix: String? = serverVersion.flatMap { ver in
+            guard ver > 0 else { return nil }
+            return ver >= 100 ? "\(ver / 100).\(ver % 100)" : "\(ver)"
+        }
+        if let raw = installedVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let normalized = (raw.hasPrefix("v") || raw.hasPrefix("V")) ? String(raw.dropFirst()) : raw
+            if let serverPrefix {
+                if normalized == serverPrefix || normalized.hasPrefix("\(serverPrefix).") {
+                    return "v\(normalized)"
+                }
+                return "v\(serverPrefix)"
+            }
+            return "v\(normalized)"
+        }
+        return serverPrefix.map { "v\($0)" }
+    }
+
+    private func connectedOpenDMessage(serverVersion: Int?) -> String {
+        if let version = Self.formatOpenDVersion(installedVersion: openDInstallation?.version, serverVersion: serverVersion) {
+            return "已连接 · OpenD \(version)"
+        }
+        return "已连接 · OpenD"
+    }
+
     static func isUncheckedConnectionMessage(_ text: String) -> Bool {
         text == "尚未检查 OpenD"
             || text == "插件已启用，尚未检查 OpenD"
@@ -394,7 +426,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 self.heartbeatFaultNotified = false
                 self.refreshOpenDInstallation()
                 if wasFaulted || Self.isUncheckedConnectionMessage(self.connectionMessage) {
-                    self.connectionMessage = "已连接 · OpenD \(report.serverVersion)"
+                    self.connectionMessage = self.connectedOpenDMessage(serverVersion: report.serverVersion)
                 }
                 if wasFaulted {
                     self.scanLogger.log(
@@ -1018,6 +1050,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                     let durationMs = max(0, Int(Date().timeIntervalSince(marketStartedAt) * 1000))
                     switch outcome {
                     case .closed(let message):
+                        let wasFaulted = connectionFault != nil
                         records[market.rawValue, default: MarketRecord()].message = message
                         records[market.rawValue]?.stale = true
                         records[market.rawValue]?.faultNotified = false
@@ -1026,6 +1059,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                         lastHeartbeatAt = Date()
                         heartbeatFaultNotified = false
                         connectionFault = nil
+                        if wasFaulted || Self.isUncheckedConnectionMessage(connectionMessage) {
+                            connectionMessage = connectedOpenDMessage(serverVersion: lastHandshakeServerVersion)
+                        }
                         scanLogger.log(
                             level: .info,
                             event: "scan.finish",
@@ -1055,12 +1091,16 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                                 ]
                             )
                         } else {
+                            let wasFaulted = connectionFault != nil
                             records[market.rawValue]?.faultNotified = false
                             liveMarketOpen[market] = (true, Date())
                             lastHandshake = Date()
                             lastHeartbeatAt = Date()
                             heartbeatFaultNotified = false
                             connectionFault = nil
+                            if wasFaulted || Self.isUncheckedConnectionMessage(connectionMessage) {
+                                connectionMessage = connectedOpenDMessage(serverVersion: lastHandshakeServerVersion)
+                            }
                             var details: [String: String] = [
                                 "outcome": result.complete ? "success" : "incomplete",
                                 "durationMs": String(durationMs),
@@ -1090,7 +1130,6 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                             for strategy in changed { notify("\(market.title) \(strategy.rawValue) 前三推荐已变化", market: market, page: .options) }
                         }
                     }
-                    connectionMessage = "\(market.title)：\(record(market).message)"
                 } catch is CancellationError {
                     let durationMs = max(0, Int(Date().timeIntervalSince(marketStartedAt) * 1000))
                     records[market.rawValue, default: MarketRecord()].stale = true
@@ -1145,7 +1184,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 heartbeatFaultNotified = false
                 connectionFault = nil
                 refreshOpenDInstallation()
-                connectionMessage = "握手成功 · OpenD \(report.serverVersion)；刷新将检查行情权限"
+                connectionMessage = connectedOpenDMessage(serverVersion: report.serverVersion)
                 scanLogger.log(
                     level: .info,
                     event: "connection.check",

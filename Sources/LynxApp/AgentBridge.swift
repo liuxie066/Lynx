@@ -112,8 +112,10 @@ extension AppStore {
             guard let index = configuration.stocks.firstIndex(where: { $0.id == stock.id }), let strategy = Strategy(rawValue: try required("strategy")) else { throw AnalysisError.message("关注股票或策略不存在") }
             var setting = configuration.stocks[index][strategy]
             if request.command == "strategy.reset" {
-                let enabled = setting.enabled, max = setting.maxStrike
-                setting = StrategySettings(); setting.enabled = enabled; if strategy == .csp { setting.maxStrike = max }
+                let enabled = setting.enabled, max = setting.maxStrike, min = setting.minStrike
+                setting = StrategySettings(); setting.enabled = enabled
+                if strategy == .csp { setting.maxStrike = max }
+                if strategy == .cc { setting.minStrike = min }
             } else {
                 let allowed = Set(["market", "symbol", "strategy", "enabled", "minStrike", "maxStrike", "minDTE", "maxDTE", "maxAbsoluteDelta", "minAnnualYield", "minNetPremiumCNY", "maxSpread", "minIVRV", "minIVMinusRV"])
                 guard Set(args.keys).isSubset(of: allowed) else { throw AnalysisError.message("不支持的策略参数") }
@@ -221,7 +223,7 @@ enum AgentSkill: String, CaseIterable {
         Call: \(quoted) --agent '{"command":"status","arguments":{}}'
         First call list to discover capabilities. JSON argument values are strings. Market is us/hk; strategy CSP/CC.
         Read: status, recommendations, explain (market; optional strategy/symbol), logs (optional limit 1-200, market, level info/warn/error, event prefix). Results include timestamps, stale/complete and simulation flags; never describe incomplete or historical data as current recommendations.
-        Writes require explicit user intent: watch.add/watch.remove (market,symbol); strategy.set (market,symbol,strategy plus enabled,minStrike,maxStrike,minDTE,maxDTE,maxAbsoluteDelta,minAnnualYield,minNetPremiumCNY,maxSpread,minIVRV,minIVMinusRV); strategy.reset preserves enabled and CSP acceptance ceiling. watch.add resolves names internally; ambiguity returns choices. settings.set accepts port,refreshMinutes (0/10/30/60),recommendationNotifications,connectionNotifications,launchAtLogin,appearance (light/dark/system),futuPluginEnabled,checkAccountCoverage,autoInstallUpdatesOnIdle,autoUpdateWindow (anytime/00-02..22-24). Boolean strings are true/false. Do not batch unrelated user changes.
+        Writes require explicit user intent: watch.add/watch.remove (market,symbol); strategy.set (market,symbol,strategy plus enabled,minStrike,maxStrike,minDTE,maxDTE,maxAbsoluteDelta,minAnnualYield,minNetPremiumCNY,maxSpread,minIVRV,minIVMinusRV); strategy.reset preserves enabled, CSP maxStrike, and CC minStrike. watch.add resolves names internally; ambiguity returns choices. settings.set accepts port,refreshMinutes (0/10/30/60),recommendationNotifications,connectionNotifications,launchAtLogin,appearance (light/dark/system),futuPluginEnabled,checkAccountCoverage,autoInstallUpdatesOnIdle,autoUpdateWindow (anytime/00-02..22-24). Boolean strings are true/false. Do not batch unrelated user changes.
         refresh shares the App task; running is not success. Check status afterward. Every write returns effective configuration; verify it. If a write times out, its result is unknown: inspect status before deciding whether to retry. Notification/startup permission remains a macOS prompt, never bypass it.
         No accounts, cash, holdings, ledger, orders, fees editing, temporary option queries or OpenD process management. App must be running. Do not install Python or other runtimes. Restart the Agent session after skill installation/update if it is not discovered.
         """

@@ -160,7 +160,7 @@ struct ConfigurationPage: View {
                     .padding(.horizontal, Theme.inset)
                     .frame(minHeight: 52)
                     Divider()
-                    ConfigurationHeader()
+                    ConfigurationHeader(strategy: strategy)
                     if store.stocks.isEmpty {
                         EmptyState(symbol: "plus.circle", title: "还没有关注股票", detail: "添加股票并设定行权价，DTE 自动按市场默认填入。")
                     }
@@ -178,8 +178,8 @@ struct ConfigurationPage: View {
                         Divider()
                     }
                     Text(strategy == .csp
-                         ? "最高行权价作为接货上限；空白 DTE 默认美股 7–60 天、港股 7–90 天。"
-                         : "不填写持仓成本；收益率基数采用当前股价 × 一手期权对应的真实股数。")
+                         ? "最高行权价为必填项（接货上限）；空白 DTE 默认美股 7–60 天、港股 7–90 天。"
+                         : "最低行权价为必填项（卖出下限）；未开启持仓校验时不低于现价，开启实盘持仓校验时同时不低于持仓平均成本 × 1.02。")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -207,11 +207,14 @@ struct ConfigurationPage: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("股票名称或代码").font(.system(size: 12.5, weight: .medium))
                 TahoeInputContainer(height: 36) {
-                    TextField(store.market == .us ? "例如：NVDA、英伟达" : "例如：00700、腾讯", text: $symbol)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13))
-                        .accessibilityLabel("股票名称或代码")
-                        .disabled(resolving)
+                    FocusHidingTextField(
+                        placeholder: store.market == .us ? "例如：NVDA、英伟达" : "例如：00700、腾讯",
+                        text: $symbol,
+                        alignment: .leading,
+                        monospacedDigits: false,
+                        disabled: resolving,
+                        accessibilityLabel: "股票名称或代码"
+                    )
                 }
             }
             .padding(.bottom, 16)
@@ -310,12 +313,12 @@ struct ConfigurationPage: View {
                 }
             }
             TahoeInputContainer(height: 34) {
-                TextField(placeholder, text: text)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .disabled(resolving)
+                FocusHidingTextField(
+                    placeholder: placeholder,
+                    text: text,
+                    disabled: resolving,
+                    accessibilityLabel: label
+                )
                 Text(store.market.currency)
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
@@ -449,12 +452,11 @@ private struct UniversalFilterCard: View {
             }
             Spacer(minLength: 10)
             TahoeInputContainer(height: 32) {
-                TextField(meta.title, value: value, format: .number)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .accessibilityLabel("通用 \(meta.title)")
+                FocusHidingNumberField(
+                    placeholder: meta.title,
+                    value: value,
+                    accessibilityLabel: "通用 \(meta.title)"
+                )
                 if !meta.unit.isEmpty {
                     Text(meta.unit)
                         .font(.system(size: 11.5))
@@ -498,13 +500,21 @@ private enum ConfigTableLayout {
 }
 
 private struct ConfigurationHeader: View {
+    let strategy: Strategy
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: ConfigTableLayout.spacing) {
                 Text("标的").frame(width: ConfigTableLayout.symbolWidth, alignment: .leading)
                 Text("启用").frame(width: ConfigTableLayout.enabledWidth, alignment: .leading)
-                ForEach(["最低行权价", "最高行权价", "最短 DTE", "最长 DTE"], id: \.self) {
-                    Text($0).frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(["最低行权价", "最高行权价", "最短 DTE", "最长 DTE"], id: \.self) { column in
+                    let required = (strategy == .csp && column == "最高行权价") || (strategy == .cc && column == "最低行权价")
+                    HStack(spacing: 2) {
+                        Text(column)
+                        if required {
+                            Text("*").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Color.clear.frame(width: ConfigTableLayout.actionWidth, height: 1)
             }
@@ -636,12 +646,12 @@ private struct ConfigurationRow: View {
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
             TahoeInputContainer(highlighted: isOverridden, height: 32) {
-                TextField("跟随 \(formatDecimal(defaults.maxAbsoluteDelta))", text: $settings.maxAbsoluteDelta)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13, weight: isOverridden ? .medium : .regular))
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
+                FocusHidingTextField(
+                    placeholder: "跟随 \(formatDecimal(defaults.maxAbsoluteDelta))",
+                    text: $settings.maxAbsoluteDelta,
+                    weight: isOverridden ? .medium : .regular,
+                    accessibilityLabel: "\(code) \(strategy.rawValue) \(meta.title)"
+                )
             }
         }
     }
@@ -672,12 +682,12 @@ private struct ConfigurationRow: View {
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
             TahoeInputContainer(highlighted: current != nil, height: 32) {
-                TextField("跟随 \(formatDecimal(fallback))", text: textBinding)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13, weight: current != nil ? .medium : .regular))
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
+                FocusHidingTextField(
+                    placeholder: "跟随 \(formatDecimal(fallback))",
+                    text: textBinding,
+                    weight: current != nil ? .medium : .regular,
+                    accessibilityLabel: "\(code) \(strategy.rawValue) \(meta.title)"
+                )
                 if !meta.unit.isEmpty {
                     Text(meta.unit).font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }
@@ -711,21 +721,31 @@ private struct ConfigurationRow: View {
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
             TahoeInputContainer(highlighted: current != nil, height: 32) {
-                TextField("跟随 \(formatDecimal(fallback * 100))", text: textBinding)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13, weight: current != nil ? .medium : .regular))
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .accessibilityLabel("\(code) \(strategy.rawValue) \(meta.title)")
+                FocusHidingTextField(
+                    placeholder: "跟随 \(formatDecimal(fallback * 100))",
+                    text: textBinding,
+                    weight: current != nil ? .medium : .regular,
+                    accessibilityLabel: "\(code) \(strategy.rawValue) \(meta.title)"
+                )
                 Text("%").font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
         }
     }
 
     private func parameter(_ label: String, text: Binding<String>) -> some View {
-        TahoeInputContainer(height: 32) {
+        let placeholder: String
+        if label == "最短 DTE" {
+            placeholder = "\(market.defaultMinDTE)"
+        } else if label == "最长 DTE" {
+            placeholder = "\(market.defaultMaxDTE)"
+        } else if (strategy == .csp && label == "最高行权价") || (strategy == .cc && label == "最低行权价") {
+            placeholder = "必填"
+        } else {
+            placeholder = "自动"
+        }
+        return TahoeInputContainer(height: 32) {
             RoundedInput(
-                placeholder: label == "最短 DTE" ? "\(market.defaultMinDTE)" : label == "最长 DTE" ? "\(market.defaultMaxDTE)" : "自动",
+                placeholder: placeholder,
                 text: text,
                 label: "\(code) \(strategy.rawValue) \(label)",
                 borderless: true

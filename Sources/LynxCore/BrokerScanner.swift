@@ -497,7 +497,7 @@ final class BrokerSession {
                 continue
             }
             do {
-                var stockResults = try scanStock(stock, enabled: enabled, today: today, fx: fxToCNY[market], defaults: defaults)
+                var stockResults = try scanStock(stock, enabled: enabled, today: today, fx: fxToCNY[market], defaults: defaults, coverage: coverage)
                 if checkAccountCoverage {
                     applyAccountCoverage(to: &stockResults, market: market, coverage: coverage, fxToCNY: fxToCNY)
                 }
@@ -553,7 +553,7 @@ final class BrokerSession {
                 if eval.accepted {
                     kept.append(candidate)
                 } else {
-                    if coverage == nil || coverage?.unavailableReason != nil {
+                    if eval.isDataUnavailable || coverage == nil || coverage?.unavailableReason != nil {
                         stockResults[index].incomplete = true
                     }
                     rejectedReasons.append("\(contractCode)：\(eval.reason)")
@@ -624,11 +624,13 @@ final class BrokerSession {
                     }
                 } else if qty > 0, let stock = try? WatchStock(market: posMarket, code: pos.code) {
                     let canSell = pos.canSellQty.map { Int($0.rounded(.towardZero)) }
+                    let averageCost = pos.averageCostPrice.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
                     stockPositions[stock.id] = AccountStockPosition(
                         stockID: stock.id,
                         sharesTotal: Int(qty.rounded(.towardZero)),
                         sharesCanSell: canSell,
-                        shortCallLockedShares: 0
+                        shortCallLockedShares: 0,
+                        averageCost: averageCost
                     )
                 }
             }
@@ -748,7 +750,14 @@ final class BrokerSession {
         }
     }
 
-    func scanStock(_ stock: WatchStock, enabled: [Strategy], today: String, fx: Double?, defaults: MarketFilterDefaults) throws -> [StockResult] {
+    func scanStock(
+        _ stock: WatchStock,
+        enabled: [Strategy],
+        today: String,
+        fx: Double?,
+        defaults: MarketFilterDefaults,
+        coverage: AccountCoverageSnapshot? = nil
+    ) throws -> [StockResult] {
         let owner = QuoteSecurity(market: stock.market.openDCode, code: stock.code)
         var results = enabled.map { StockResult(stock: stock, strategy: $0) }
         for i in results.indices {
@@ -764,9 +773,30 @@ final class BrokerSession {
         let dates = Array(Set((expiries.dateList ?? []).compactMap(\.strikeTime))).sorted()
         var policies: [Strategy: EffectivePolicy] = [:]
         for i in results.indices where results[i].reasons.isEmpty {
-            do { policies[results[i].strategy] = try EffectivePolicy(settings: stock[results[i].strategy], strategy: results[i].strategy, market: stock.market, spot: spot, defaults: defaults) }
+            let strategy = results[i].strategy
+            var averageCost: Double?
+            if strategy == .cc, let coverage, coverage.unavailableReason == nil,
+               let position = coverage.stockPositions[stock.id], position.sharesTotal > 0 {
+                guard let cost = position.averageCost, cost.isFinite, cost > 0 else {
+                    results[i].incomplete = true
+                    results[i].reasons = ["正股平均成本价缺失，无法确认 CC 成本底线"]
+                    continue
+                }
+                averageCost = cost
+            }
+            do {
+                policies[strategy] = try EffectivePolicy(
+                    settings: stock[strategy],
+                    strategy: strategy,
+                    market: stock.market,
+                    spot: spot,
+                    defaults: defaults,
+                    averageCost: averageCost
+                )
+            }
             catch { results[i].reasons = [error.localizedDescription] }
         }
+        guard !policies.isEmpty else { return results }
         let selected = dates.filter { expiry in
             guard let dte = MarketDate.distance(from: today, to: expiry, market: stock.market) else { return false }
             return policies.values.contains { ($0.minDTE...$0.maxDTE).contains(dte) }

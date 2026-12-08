@@ -331,12 +331,12 @@ func fatalFrameStopsScanAndFillsAllRemainingEnabledStocks(stage: String) async t
         server.noReconnect()
     }
     var first = try WatchStock(market: .us, code: "AAPL")
-    first.csp.enabled = true; first.csp.maxStrike = "210"; first.cc.enabled = true
+    first.csp.enabled = true; first.csp.maxStrike = "210"; first.cc.enabled = true; first.cc.minStrike = "210"
     var second = try WatchStock(market: .us, code: "MSFT")
     second.csp.enabled = true; second.csp.maxStrike = "210"
     let disabled = try WatchStock(market: .us, code: "GOOG")
     var otherMarket = try WatchStock(market: .hk, code: "700")
-    otherMarket.cc.enabled = true
+    otherMarket.cc.enabled = true; otherMarket.cc.minStrike = "400"
     let outcome = try await BrokerScanner(port: server.port).scan(market: .us, stocks: [first, disabled, second, otherMarket], fetchRates: { [.us: 7] })
     guard case .result(let result) = outcome else { Issue.record("Expected incomplete result"); return }
     #expect(result.connectionFailure != nil)
