@@ -329,8 +329,8 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             UNUserNotificationCenter.current().delegate = self
             if preferences.recommendationNotifications || preferences.connectionNotifications {
                 Task {
-                    let settings = await UNUserNotificationCenter.current().notificationSettings()
-                    notificationStatus = settings.authorizationStatus == .authorized ? "已允许" : "系统尚未授权通知"
+                    let status = await Self.fetchNotificationAuthorizationStatus()
+                    notificationStatus = status == .authorized ? "已允许" : "系统尚未授权通知"
                 }
             }
         }
@@ -380,8 +380,8 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         launchAtLogin = SMAppService.mainApp.status == .enabled
         guard Bundle.main.bundleIdentifier != nil else { return }
         Task {
-            let settings = await UNUserNotificationCenter.current().notificationSettings()
-            switch settings.authorizationStatus {
+            let status = await Self.fetchNotificationAuthorizationStatus()
+            switch status {
             case .authorized, .provisional, .ephemeral:
                 notificationStatus = "已允许"
             case .denied:
@@ -394,6 +394,10 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 break
             }
         }
+    }
+
+    nonisolated private static func fetchNotificationAuthorizationStatus() async -> UNAuthorizationStatus {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
     var openDStatusDisplay: (text: String, tone: MenuBarPresentation.Tone) {
         if preview { return ("界面预览 · 离线数据", .neutral) }

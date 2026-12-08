@@ -775,7 +775,7 @@ struct SettingsPage: View {
             pageSectionTitle("启动与窗口")
             Card {
                 settingRow("登录时启动 Lynx", detail: "默认关闭，使用 macOS 登录项。") {
-                    Toggle("登录时启动", isOn: Binding(get: { store.launchAtLogin }, set: store.setLogin)).labelsHidden().toggleStyle(.switch).tint(Theme.accentProminent)
+                    Toggle("登录时启动", isOn: Binding(get: { store.launchAtLogin }, set: { store.setLogin($0) })).labelsHidden().toggleStyle(.switch).tint(Theme.accentProminent)
                 }
                 Divider()
                 settingRow("新手引导", detail: "重新查看配置与默认标的；保留已有参数。") {

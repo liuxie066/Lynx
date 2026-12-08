@@ -115,7 +115,7 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(Page.settings.rawValue == "设置")
 }
 
-@Test func menuBarBrandIconIsTemplateLogoImage() {
+@Test @MainActor func menuBarBrandIconIsTemplateLogoImage() {
     let icon = MenuBarBrandIcon.templateImage
     #expect(icon.isTemplate)
     #expect(icon.size == NSSize(width: 18, height: 18))

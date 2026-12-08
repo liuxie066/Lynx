@@ -440,7 +440,7 @@ struct EmptyState: View {
 }
 
 // Crisp V3 geometric Lynx emblem for the macOS menu bar (template image adapts to light/dark menu bars).
-enum MenuBarBrandIcon {
+@MainActor enum MenuBarBrandIcon {
     static let templateImage: NSImage = {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: true) { rect in
@@ -712,7 +712,7 @@ struct RootView: View {
                 }
 
                 let activePage = store.page ?? .options
-                let scrollEdgeProgress = min(1, max(0, (-scrollOffset) / 14))
+                let scrollEdgeProgress = Double(min(1, max(0, (-scrollOffset) / 14)))
                 ZStack(alignment: .top) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
