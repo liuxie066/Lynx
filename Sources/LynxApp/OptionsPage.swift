@@ -152,7 +152,9 @@ enum OptionPresentation {
         if preview { return .init(text: "离线预览", tone: .neutral) }
         if refreshing { return .init(text: progress.isEmpty ? "刷新中" : progress, tone: .accent) }
         if !futuPluginEnabled { return .init(text: "插件已停用", tone: .neutral) }
-        if connectionFault != nil || record.message.contains("失败") || record.message.contains("异常") || record.message.contains("无法") {
+        let thisMarketFault = record.message.contains("失败") || record.message.contains("异常") || record.message.contains("无法")
+        let healthyLiveMarket = record.result != nil && !record.stale
+        if thisMarketFault || (connectionFault != nil && !healthyLiveMarket) {
             return .init(text: "连接异常", tone: .error)
         }
         if record.message.contains("休市") {
@@ -218,9 +220,15 @@ struct OptionsCard: View {
     var body: some View {
         let stocks = store.stocks.filter { $0[strategy].enabled }
         let record = store.record(store.market)
-        let rows: [OptionDisplayRow] = store.preview ? stocks.enumerated().flatMap { index, stock in
-            expanded.contains(stock.id) ? [fixture(stock: stock, index: index, child: false), fixture(stock: stock, index: index, child: true)] : [fixture(stock: stock, index: index, child: false)]
-        } : record.result.map { OptionPresentation.rows(result: $0, strategy: strategy, expanded: expanded, changes: record.changes) } ?? []
+        let rows: [OptionDisplayRow] = if stocks.isEmpty {
+            []
+        } else if store.preview {
+            stocks.enumerated().flatMap { index, stock in
+                expanded.contains(stock.id) ? [fixture(stock: stock, index: index, child: false), fixture(stock: stock, index: index, child: true)] : [fixture(stock: stock, index: index, child: false)]
+            }
+        } else {
+            record.result.map { OptionPresentation.rows(result: $0, strategy: strategy, expanded: expanded, changes: record.changes) } ?? []
+        }
         Card {
             StrategyHeader(strategy: strategy, detail: "\(rows.filter { $0.rank != nil }.count) 个推荐 · \(stocks.count) 个已启用标的 · \(store.market.currency)")
             Divider()

@@ -199,6 +199,21 @@ import Testing
     #expect(detected?.version == "10.11.7108")
     #expect(detected?.bundleIdentifier == "cn.futu.FutuOpenDGUI")
     #expect(detected?.path == app.path)
+
+    // Unrelated macOS app bundles (e.g. Safari.app) must be rejected by OpenDInstallation.inspect.
+    let safariApp = dir.appendingPathComponent("Safari.app", isDirectory: true)
+    let safariContents = safariApp.appendingPathComponent("Contents", isDirectory: true)
+    try FileManager.default.createDirectory(at: safariContents, withIntermediateDirectories: true)
+    let safariPlist: [String: Any] = [
+        "CFBundleIdentifier": "com.apple.Safari",
+        "CFBundleExecutable": "Safari",
+        "CFBundleShortVersionString": "18.0"
+    ]
+    let safariData = try PropertyListSerialization.data(fromPropertyList: safariPlist, format: .xml, options: 0)
+    try safariData.write(to: safariContents.appendingPathComponent("Info.plist"))
+    #expect(OpenDInstallation.inspect(appPath: safariApp.path) == nil)
+    #expect(OpenDInstaller.isOfficialHostURL(URL(string: "https://softwaredownload.futunn.com/pkg.dmg")!))
+    #expect(!OpenDInstaller.isOfficialHostURL(URL(string: "https://evil.example.com/pkg.dmg")!))
 }
 
 @Test func accountCoverageCSPMatchesOMCashShortPutAndCrossCurrencyFXRules() {

@@ -346,3 +346,32 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(expanded[1].child == true)
     #expect(expanded[1].isExpanded == false)
 }
+
+@Test @MainActor func healthyMarketBadgeAndUnifiedOpenDStatusStayConsistent() throws {
+    let result = try presentationResult(stocks: 1, contracts: 1, strategy: .csp)
+    var healthy = MarketRecord()
+    _ = healthy.accept(result)
+
+    // Another market's connectionFault must not override a healthy fresh live market's badge.
+    #expect(OptionPresentation.statusBadge(
+        record: healthy, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: "港股超时"
+    ) == .init(text: "开市", tone: .success))
+    let menuHealthy = MenuBarPresentation.statusBadge(
+        record: healthy, refreshing: false, preview: false,
+        futuPluginEnabled: true, connectionFault: "港股超时", hasHandshake: false
+    )
+    #expect(menuHealthy.tone == .success && menuHealthy.text.hasPrefix("开市"))
+
+    // Unified OpenD display handles preview and disabled states cleanly.
+    let previewStore = AppStore(preview: true)
+    #expect(previewStore.openDStatusDisplay.text == "界面预览 · 离线数据")
+    #expect(previewStore.openDStatusDisplay.tone == .neutral)
+
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lynx-status-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let liveStore = AppStore(preview: false, configurationURL: dir.appendingPathComponent("configuration.json"))
+    liveStore.setFutuPluginEnabled(false)
+    #expect(liveStore.openDStatusDisplay.text == "OpenD 插件已停用")
+    #expect(liveStore.openDStatusDisplay.tone == .neutral)
+}

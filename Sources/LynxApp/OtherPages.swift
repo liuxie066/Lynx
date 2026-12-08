@@ -19,11 +19,12 @@ struct PluginsPage: View {
     @ViewState<Int> private var portFocusTrigger = 0
 
     private enum OpenDVisualState {
-        case installing, notInstalled, ready, waitingLogin, fault
+        case installing, disabled, notInstalled, ready, waitingLogin, fault
     }
 
     private var openDState: OpenDVisualState {
         if store.installingOpenD { return .installing }
+        if !store.futuPluginEnabled { return .disabled }
         if store.openDInstallation == nil { return .notInstalled }
         if store.connectionFault != nil { return .fault }
         if store.isOpenDConnected { return .ready }
@@ -175,9 +176,21 @@ struct PluginsPage: View {
                     .font(Theme.Typography.secondary())
                     .foregroundStyle(Theme.accent)
                     .padding(.leading, 2)
+                    .disabled(store.preview)
                 }
                 if let err = store.openDInstallError {
                     Text(err).font(Theme.Typography.secondary()).foregroundStyle(Theme.error).textSelection(.enabled)
+                }
+                if !store.openDInstallLogs.isEmpty {
+                    installLogDisclosure
+                }
+
+            case .disabled:
+                Text("富途 / moomoo 插件已停用。开启上方开关后可检测本机 OpenD、连接行情与刷新期权链。")
+                    .font(Theme.Typography.secondary())
+                    .foregroundStyle(.secondary)
+                if !store.openDInstallLogs.isEmpty {
+                    installLogDisclosure
                 }
 
             case .installing:
@@ -201,6 +214,7 @@ struct PluginsPage: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
+                            .disabled(store.preview || !store.futuPluginEnabled)
                             .help("检查官方最新版本")
                             .accessibilityLabel("检查 OpenD 最新版本")
                         }
@@ -227,11 +241,13 @@ struct PluginsPage: View {
                                 .buttonStyle(HoverTextButtonStyle())
                                 .font(Theme.Typography.secondary(.medium))
                                 .foregroundStyle(Theme.accent)
+                                .disabled(store.preview || !store.futuPluginEnabled)
                         }
                         Button("更改位置…") { pickExistingOpenDApp() }
                             .buttonStyle(HoverTextButtonStyle())
                             .font(Theme.Typography.secondary())
                             .foregroundStyle(.secondary)
+                            .disabled(store.preview)
                         Spacer()
                     }
                     if openDState == .waitingLogin {
@@ -245,6 +261,7 @@ struct PluginsPage: View {
                                 .buttonStyle(.borderedProminent)
                                 .tint(Theme.accentProminent)
                                 .controlSize(.regular)
+                                .disabled(store.preview || !store.futuPluginEnabled)
                         }
                         .padding(.top, 4)
                     }
@@ -335,6 +352,8 @@ struct PluginsPage: View {
             statusBadge("可以使用", color: Theme.success)
         case .installing:
             statusBadge("正在安装", color: Theme.accent)
+        case .disabled:
+            statusBadge("已停用", color: .secondary)
         case .waitingLogin:
             statusBadge("待启动登录", color: Theme.warning)
         case .fault:
@@ -448,6 +467,7 @@ struct PluginsPage: View {
     private var portSectionStatusText: String {
         if !store.futuPluginEnabled { return "插件已停用" }
         switch openDState {
+        case .disabled: return "插件已停用"
         case .notInstalled: return "待安装"
         case .installing: return "等待安装完成"
         case .ready: return "已连接"
@@ -459,6 +479,7 @@ struct PluginsPage: View {
     private var portSectionStatusColor: Color {
         if !store.futuPluginEnabled { return .secondary }
         switch openDState {
+        case .disabled: return .secondary
         case .ready: return Theme.success
         case .fault: return Theme.error
         case .waitingLogin: return Theme.warning
@@ -520,7 +541,7 @@ struct PluginsPage: View {
                             .labelsHidden()
                             .frame(maxWidth: 380)
                         } else {
-                            Text("请先启动并登录 OpenD")
+                            Text(store.isOpenDConnected ? "未检测到支持港/美股的实盘账户" : "请先启动并登录 OpenD")
                                 .font(Theme.Typography.secondary())
                                 .foregroundStyle(.secondary)
                         }
@@ -600,8 +621,8 @@ struct AIPage: View {
                         HStack(spacing: 10) {
                             if installed {
                                 Button("卸载", role: .destructive) {
-                                    do { try agent.uninstall(); store.integrationMessage = "已卸载 Lynx 技能" }
-                                    catch { store.integrationMessage = error.localizedDescription }; reloadStatuses()
+                                    do { try agent.uninstall(); store.skillMessage = "已卸载 Lynx 技能" }
+                                    catch { store.skillMessage = error.localizedDescription }; reloadStatuses()
                                 }
                                 .buttonStyle(HoverTextButtonStyle())
                                 .font(Theme.Typography.secondary())
@@ -612,8 +633,8 @@ struct AIPage: View {
                                 do {
                                     guard let executable = Bundle.main.executableURL else { return }
                                     try agent.install(executable: executable)
-                                    store.integrationMessage = "技能已写入；重开 Agent 会话后可发现。请保持 App 运行。"
-                                } catch { store.integrationMessage = error.localizedDescription }; reloadStatuses()
+                                    store.skillMessage = "技能已写入；重开 Agent 会话后可发现。请保持 App 运行。"
+                                } catch { store.skillMessage = error.localizedDescription }; reloadStatuses()
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.regular)
@@ -655,7 +676,7 @@ struct AIPage: View {
                     Divider()
                     Text("Agent 通过本机入口操作正在运行的 App。默认不读取真实账户、持仓或交易，不修改费用；开启「资金与持仓覆盖校验」后仅进行只读查询。系统通知权限仍由你在 macOS 中批准。")
                         .font(Theme.Typography.secondary()).foregroundStyle(.secondary)
-                    if let message = store.integrationMessage {
+                    if let message = store.skillMessage {
                         Text(message).font(Theme.Typography.secondary()).foregroundStyle(Theme.ink).textSelection(.enabled)
                     }
                 }.padding(Theme.inset).frame(maxWidth: .infinity, alignment: .leading)
