@@ -75,6 +75,7 @@ struct QFQHistoryCacheTests {
     var updated = fixture.rows; updated[fixture.today] = 115
     var ranges: [(String, String)] = []
     let cache = QFQHistoryCache(url: url)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: url.path)
     let actual = try fixture.load(cache, today: tomorrow) { begin, end in
         ranges.append((begin, end)); return fixture.slice(begin: begin, end: end, source: updated)
     }
@@ -88,6 +89,7 @@ struct QFQHistoryCacheTests {
     #expect(cache.dirtyUpserts[fixture.stock.id]?.completedBefore == tomorrow)
     cache.flush()
     let saved = try #require(try readQFQ(url).stocks[fixture.stock.id])
+    #expect(try qfqFileIdentity(url).modified != Date(timeIntervalSince1970: 1))
     #expect(saved.coveredFrom == newH && saved.completedBefore == tomorrow)
     #expect(saved.rowsHash == QFQHistoryBucket.hash(coveredFrom: newH, completedBefore: tomorrow, closes: actual))
 }
@@ -100,11 +102,17 @@ struct QFQHistoryCacheTests {
     revised[fixture.overlap] = revised[fixture.overlap]! * 0.5
     revised[fixture.first] = revised[fixture.first]! * 0.5
     var ranges: [String] = []
-    let actual = try fixture.load(QFQHistoryCache(url: url)) { begin, end in
+    let cache = QFQHistoryCache(url: url)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: url.path)
+    let actual = try fixture.load(cache) { begin, end in
         ranges.append(begin); return fixture.slice(begin: begin, end: end, source: revised)
     }
     #expect(ranges == [fixture.overlap, fixture.first])
     #expect(actual == revised)
+    #expect(cache.dirtyUpserts.index(forKey: fixture.stock.id) != nil)
+    cache.flush()
+    #expect(try qfqFileIdentity(url).modified != Date(timeIntervalSince1970: 1))
+    #expect(try readQFQ(url).stocks[fixture.stock.id]?.closes == revised)
 }
 
 @Test func exactAbsoluteToleranceDoesNotReloadWholeHistory() throws {
@@ -139,6 +147,10 @@ struct QFQHistoryCacheTests {
     #expect(ranges == [fixture.overlap, fixture.first])
     #expect(cache.dirtyRemovals.contains(fixture.stock.id))
     #expect(cache.dirtyUpserts.index(forKey: fixture.stock.id) == nil)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: url.path)
+    cache.flush()
+    #expect(try qfqFileIdentity(url).modified != Date(timeIntervalSince1970: 1))
+    #expect(try readQFQ(url).stocks.index(forKey: fixture.stock.id) == nil)
 }
 
 @Test func cacheHashIncludesRangeAndIgnoresDictionaryInsertionOrder() throws {
@@ -318,6 +330,10 @@ struct QFQHistoryCacheTests {
         }
         #expect(starts == [good.overlap])
         #expect(actual == good.rows)
+        // Force a real update before checking that rewrite drops the corrupt sibling.
+        // An unchanged good bucket alone intentionally leaves the file untouched.
+        let other = try HistoryFixture(code: "MSFT")
+        _ = try other.load(cache) { other.slice(begin: $0, end: $1) }
         cache.flush()
         let saved = try readQFQ(url)
         #expect(saved.stocks[good.stock.id]?.closes == good.rows)
@@ -385,4 +401,50 @@ struct QFQHistoryCacheTests {
     #expect(try readQFQ(url).stocks[fixture.stock.id]?.closes[hole] == nil)
 }
 
+@Test func unchangedSameDayOverlapDoesNotRewriteTrustedSnapshot() throws {
+    let fixture = try HistoryFixture()
+    let url = try qfqTemporaryURL(); defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    try writeQFQ(QFQFixtureFile(stocks: [fixture.stock.id: bucket(fixture)]), to: url)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: url.path)
+    let before = try qfqFileIdentity(url)
+    let cache = QFQHistoryCache(url: url)
+    var starts: [String] = []
+    let actual = try fixture.load(cache) { begin, end in
+        starts.append(begin); return fixture.slice(begin: begin, end: end)
+    }
+    #expect(starts == [fixture.overlap])
+    #expect(actual == fixture.rows)
+    #expect(cache.dirtyUpserts.isEmpty && cache.dirtyRemovals.isEmpty)
+    cache.flush()
+    let after = try qfqFileIdentity(url)
+    #expect(after.inode == before.inode)
+    #expect(after.modified == before.modified)
+}
+
+@Test func unchangedOverlapPreservesPendingColdUpsertUntilFlush() throws {
+    let fixture = try HistoryFixture()
+    let url = try qfqTemporaryURL(); defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let cache = QFQHistoryCache(url: url)
+    var starts: [String] = []
+    for _ in 0..<2 {
+        let actual = try fixture.load(cache) { begin, end in
+            starts.append(begin); return fixture.slice(begin: begin, end: end)
+        }
+        #expect(actual == fixture.rows)
+        #expect(cache.dirtyUpserts.index(forKey: fixture.stock.id) != nil)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+    #expect(starts == [fixture.first, fixture.overlap])
+    cache.flush()
+    #expect(try readQFQ(url).stocks[fixture.stock.id]?.closes == fixture.rows)
+    #expect(cache.dirtyUpserts.isEmpty && cache.dirtyRemovals.isEmpty)
+}
+
+}
+
+private func qfqFileIdentity(_ url: URL) throws -> (inode: UInt64, modified: Date) {
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    let inode = try #require(attributes[.systemFileNumber] as? NSNumber)
+    let modified = try #require(attributes[.modificationDate] as? Date)
+    return (inode.uint64Value, modified)
 }

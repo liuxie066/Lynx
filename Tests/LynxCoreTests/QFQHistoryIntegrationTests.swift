@@ -54,7 +54,7 @@ private func qfqRead(_ client: Int32, count: Int) throws -> Data {
     }
     return data
 }
-private func qfqRequest(_ client: Int32, proto: UInt32 = 3103) throws -> OpenDFrame {
+private func qfqRequest(_ client: Int32, proto: UInt32? = 3103) throws -> OpenDFrame {
     while true {
         let header = try qfqRead(client, count: 44)
         let frame = try OpenDFrame.decode(header: header, body: qfqRead(client, count: OpenDFrame.bodyLength(header: header)))
@@ -62,7 +62,7 @@ private func qfqRequest(_ client: Int32, proto: UInt32 = 3103) throws -> OpenDFr
             try qfqReply(client, to: frame, value: [:])
             continue
         }
-        #expect(frame.protocolID == proto)
+        if let proto { #expect(frame.protocolID == proto) }
         return frame
     }
 }
@@ -165,15 +165,20 @@ struct QFQHistoryIntegrationTests {
             let begin = try #require(qfqInput(req)["beginTime"] as? String)
             #expect(begin > MarketDate.adding(-400, to: qfqToday, market: .us)!)
             let overlap = qfqCompletedBars.filter { String(($0["time"] as! String).prefix(10)) >= begin }
-            #expect(!overlap.isEmpty)
+            #expect(overlap.count == 5)
             try qfqReply(hot, to: req, value: qfqHistory(overlap))
         }
         let cold = BrokerSession(port: server.port, historyCacheURL: cache)
         let baseline = try qfqLoad(cold)
         cold.flushHistoryCache()
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: cache.path)
+        let before = try FileManager.default.attributesOfItem(atPath: cache.path)
         let hot = BrokerSession(port: server.port, historyCacheURL: cache)
         #expect(try qfqLoad(hot) == baseline)
         hot.flushHistoryCache()
+        let after = try FileManager.default.attributesOfItem(atPath: cache.path)
+        #expect(after[.modificationDate] as? Date == before[.modificationDate] as? Date)
+        #expect(after[.systemFileNumber] as? NSNumber == before[.systemFileNumber] as? NSNumber)
         try await serving.value
     }
 
@@ -343,15 +348,22 @@ struct QFQHistoryIntegrationTests {
     }
 
 
-    @Test func scanDeferPersistsEarlierCompleteHistoryAfterLaterFatalStock() async throws {
+    @Test(arguments: ["2026-12-08", "2026-12-28"])
+    func scanDeferPersistsEarlierCompleteHistoryAfterLaterFatalStock(today: String) async throws {
         let server = try QFQServer()
         let cache = try qfqTemporaryCache()
         defer { try? FileManager.default.removeItem(at: cache.deletingLastPathComponent()) }
-        let now = Date(), today = MarketDate.day(Date(), market: .us)
+        let fixedNow = try #require(MarketDate.formatter(.us, format: "yyyy-MM-dd HH:mm:ss").date(from: today + " 12:00:00"))
         let expiry = MarketDate.adding(10, to: today, market: .us)!
-        let sessions = (-50...10).map { MarketDate.adding($0, to: today, market: .us)! }
+        let baseEnd = min(expiry, "2026-12-31")
+        let baseSessions = (-50...10).map { MarketDate.adding($0, to: today, market: .us)! }.filter { $0 <= baseEnd }
+        let official = USCalendar.schedule2027()
+        let crossesYear = expiry > "2026-12-31"
+        let futureSessions = crossesYear ? official.keys.filter { $0 <= expiry }.sorted() : []
+        let sessions = (baseSessions + futureSessions).sorted()
         let completed = sessions.filter { $0 < today }
-        let observed = MarketDate.formatter(.us, format: "yyyy-MM-dd HH:mm:ss").string(from: now)
+        // Only the scan's trading-date selection is fixed; spot freshness uses real receipt time.
+        let observed = MarketDate.formatter(.us, format: "yyyy-MM-dd HH:mm:ss").string(from: Date())
         let serving = server.serve { server in
             let client = try server.acceptClient(); defer { close(client) }
             try qfqHandshake(client)
@@ -363,10 +375,38 @@ struct QFQHistoryIntegrationTests {
                            "secStatus": 1, "isSuspend": false, "updateTime": observed]]
             ]])
             try qfqReply(client, to: qfqRequest(client, proto: 3224), value: ["dateList": [["strikeTime": expiry]]])
-            try qfqReply(client, to: qfqRequest(client, proto: 3219), value: [
-                "tradeDateList": sessions.map { ["time": $0, "tradeDateType": 0] as [String: Any] }
-            ])
-            try qfqReply(client, to: qfqRequest(client), value: qfqHistory(completed.map { qfqBar($0, 200) }))
+            var calendarRequests = 0
+            var historyRequest: OpenDFrame?
+            while historyRequest == nil {
+                let req = try qfqRequest(client, proto: nil)
+                if req.protocolID == 3219 {
+                    calendarRequests += 1
+                    let input = try qfqInput(req)
+                    let begin = try #require(input["beginTime"] as? String)
+                    let end = try #require(input["endTime"] as? String)
+                    #expect(input["market"] as? Int == 2)
+                    let days: [[String: Any]]
+                    if begin == "2027-01-01" {
+                        #expect(crossesYear)
+                        #expect(end == expiry)
+                        days = official.keys.filter { $0 >= begin && $0 <= end }.sorted().map {
+                            ["time": $0, "tradeDateType": official[$0]!] as [String: Any]
+                        }
+                    } else {
+                        #expect(begin == MarketDate.adding(-400, to: today, market: .us))
+                        #expect(end == baseEnd)
+                        days = baseSessions.filter { $0 >= begin && $0 <= end }.map {
+                            ["time": $0, "tradeDateType": 0] as [String: Any]
+                        }
+                    }
+                    try qfqReply(client, to: req, value: ["tradeDateList": days])
+                } else {
+                    #expect(req.protocolID == 3103)
+                    historyRequest = req
+                }
+            }
+            #expect(calendarRequests == (crossesYear ? 2 : 1))
+            try qfqReply(client, to: #require(historyRequest), value: qfqHistory(completed.map { qfqBar($0, 200) }))
             try qfqReply(client, to: qfqRequest(client, proto: 3401), value: ["itemList": []])
             try qfqReply(client, to: qfqRequest(client, proto: 3209), value: ["optionChain": []])
             let fatal = try qfqRequest(client, proto: 3203)
@@ -386,7 +426,7 @@ struct QFQHistoryIntegrationTests {
         later.csp.enabled = true; later.csp.maxStrike = "210"
         let session = BrokerSession(port: server.port, historyCacheURL: cache)
         let outcome = try session.scan(market: .us, stocks: [first, later], fxToCNY: [.us: 7],
-                                       defaults: MarketFilterDefaults(), checkAccountCoverage: false, preferredAccID: nil)
+                                       defaults: MarketFilterDefaults(), checkAccountCoverage: false, preferredAccID: nil, now: fixedNow)
         guard case .result(let result) = outcome else { Issue.record("Expected scan result"); return }
         #expect(result.connectionFailure != nil)
         #expect(result.stocks.count == 2)

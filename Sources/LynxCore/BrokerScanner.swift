@@ -86,18 +86,17 @@ struct QFQHistoryBucket: Codable, Sendable {
         }
         return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
-    static func isDay(_ value: String, market: Market) -> Bool {
+    static func isDay(_ value: String, formatter: DateFormatter) -> Bool {
         guard value.utf8.count == 10 else { return false }
-        let f = MarketDate.formatter(market)
-        guard let parsed = f.date(from: value) else { return false }
-        return f.string(from: parsed) == value
+        guard let parsed = formatter.date(from: value) else { return false }
+        return formatter.string(from: parsed) == value
     }
-    func valid(stock: WatchStock, today: String) -> Bool {
-        guard Self.isDay(coveredFrom, market: stock.market), Self.isDay(completedBefore, market: stock.market),
+    func valid(today: String, formatter: DateFormatter) -> Bool {
+        guard Self.isDay(coveredFrom, formatter: formatter), Self.isDay(completedBefore, formatter: formatter),
               coveredFrom <= completedBefore, completedBefore <= today,
               rowsHash == Self.hash(coveredFrom: coveredFrom, completedBefore: completedBefore, closes: closes) else { return false }
         return closes.allSatisfy { day, close in
-            Self.isDay(day, market: stock.market) && day >= coveredFrom && day < completedBefore && close.isFinite && close > 0
+            Self.isDay(day, formatter: formatter) && day >= coveredFrom && day < completedBefore && close.isFinite && close > 0
         }
     }
 }
@@ -151,15 +150,17 @@ final class QFQHistoryCache {
                 fetch: (String, String) throws -> [String: Double]) throws -> [String: Double] {
         let h = MarketDate.adding(-400, to: today, market: stock.market)!
         let ordered = Array(Set(sessions)).sorted(), days = Set(ordered)
+        let formatter = MarketDate.formatter(stock.market)
         if !loaded {
             if let url { buckets = Self.read(url)?.stocks ?? [:] }
             loaded = true
         }
         let old = buckets[stock.id].flatMap { bucket -> QFQHistoryBucket? in
-            guard bucket.valid(stock: stock, today: today),
+            guard bucket.valid(today: today, formatter: formatter),
                   bucket.closes.keys.filter({ $0 >= h }).allSatisfy({ days.contains($0) }) else { return nil }
             return bucket
         }
+        let hadPendingUpsert = dirtyUpserts[stock.id] != nil
         let cachedDates = (old?.closes.keys.filter { $0 >= h && $0 < today } ?? []).sorted()
         var begin = h
         if let old, old.coveredFrom <= h, cachedDates.count >= 5 {
@@ -177,7 +178,7 @@ final class QFQHistoryCache {
         try Task.checkCancellation()
         func checked(_ rows: [String: Double], begin: String) throws -> [String: Double] {
             guard rows.allSatisfy({ day, value in
-                QFQHistoryBucket.isDay(day, market: stock.market) && day >= begin && day < today && days.contains(day) && value.isFinite && value > 0
+                QFQHistoryBucket.isDay(day, formatter: formatter) && day >= begin && day < today && days.contains(day) && value.isFinite && value > 0
             }) else { throw AnalysisError.message("历史日线返回无效") }
             return rows
         }
@@ -206,7 +207,9 @@ final class QFQHistoryCache {
         let bucket = QFQHistoryBucket(coveredFrom: covered, completedBefore: today, closes: result)
         if url != nil {
             buckets[stock.id] = bucket
-            dirtyUpserts[stock.id] = bucket
+            // Online five-day verification is mandatory; unchanged trusted rows need no disk write.
+            let unchanged = old?.coveredFrom == bucket.coveredFrom && old?.completedBefore == bucket.completedBefore && old?.rowsHash == bucket.rowsHash
+            if !unchanged || hadPendingUpsert { dirtyUpserts[stock.id] = bucket }
             dirtyRemovals.remove(stock.id)
         }
         return result
@@ -221,10 +224,14 @@ final class QFQHistoryCache {
             guard !dirtyUpserts.isEmpty else { return }
             latest = QFQHistorySnapshot()
         }
+        // Formatters stay local to this synchronous flush and are reused across every bucket/row.
+        let formatters = [Market.us: MarketDate.formatter(.us), Market.hk: MarketDate.formatter(.hk)]
+        let now = Date()
+        let today = formatters.mapValues { $0.string(from: now) }
         // Do not carry corrupt buckets from other stocks into a rewritten snapshot.
         latest.stocks = latest.stocks.filter { id, bucket in
             guard let stock = Self.stock(for: id) else { return false }
-            return bucket.valid(stock: stock, today: MarketDate.day(Date(), market: stock.market))
+            return bucket.valid(today: today[stock.market]!, formatter: formatters[stock.market]!)
         }
         for id in dirtyRemovals { latest.stocks[id] = nil }
         latest.stocks.merge(dirtyUpserts) { _, new in new }
@@ -416,10 +423,11 @@ final class BrokerSession {
         fxToCNY: [Market: Double],
         defaults: MarketFilterDefaults,
         checkAccountCoverage: Bool,
-        preferredAccID: UInt64?
+        preferredAccID: UInt64?,
+        now: Date = Date()
     ) throws -> ScanOutcome {
         defer { flushHistoryCache() }
-        let start = Date(), today = MarketDate.day(start, market: market)
+        let start = now, today = MarketDate.day(start, market: market)
         guard try marketOpen(market) else { return .closed("休市 · 保留历史结果") }
         let coverage: AccountCoverageSnapshot? = checkAccountCoverage
             ? fetchAccountCoverage(market: market, preferredAccID: preferredAccID)
@@ -661,6 +669,7 @@ final class BrokerSession {
     func historyCloses(stock: WatchStock, today: String, sessions: [String], expiries: [String], calendarEnd: String) throws -> [String: Double] {
         let owner = QuoteSecurity(market: stock.market.openDCode, code: stock.code)
         let days = Set(sessions)
+        let formatter = MarketDate.formatter(stock.market)
         return try historyCache.closes(stock: stock, today: today, sessions: sessions, expiries: expiries, calendarEnd: calendarEnd) { begin, end in
             var closes: [String: Double] = [:], key: String?, seenKeys = Set<String>()
             for page in 0..<20 {
@@ -673,7 +682,7 @@ final class BrokerSession {
                 }
                 for bar in reply.klList ?? [] where !bar.isBlank {
                     let day = String(bar.time.prefix(10))
-                    guard day >= begin, day < end, days.contains(day), QFQHistoryBucket.isDay(day, market: stock.market),
+                    guard day >= begin, day < end, days.contains(day), QFQHistoryBucket.isDay(day, formatter: formatter),
                           let close = bar.closePrice, close.isFinite, close > 0 else { continue }
                     if let prior = closes[day], abs(prior - close) > 1e-12 { throw AnalysisError.message("历史日线同日收盘冲突") }
                     if closes[day] == nil { closes[day] = close }
