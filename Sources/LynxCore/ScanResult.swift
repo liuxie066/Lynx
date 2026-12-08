@@ -131,6 +131,7 @@ public struct MarketRecord: Codable, Equatable, Sendable {
         lastSuccess = result.completedAt
         message = "刷新成功"
         faultNotified = false
+        changes = [:]
         var changed: [Strategy] = []
         for strategy in Strategy.allCases {
             let all = result.representatives(strategy).map(\.id)

@@ -6,20 +6,26 @@ public struct BrokerScanner: Sendable {
     public let port: UInt16
     private let historyCacheURL: URL?
     public init(port: UInt16, historyCacheURL: URL? = nil) { self.port = port; self.historyCacheURL = historyCacheURL }
+    public static func pruneHistoryCache(at url: URL, keeping stockIDs: Set<String>) {
+        QFQHistoryCache.prune(url: url, keeping: stockIDs)
+    }
     public func scan(
         market: Market,
         stocks: [WatchStock],
         defaults: MarketFilterDefaults = MarketFilterDefaults(),
         checkAccountCoverage: Bool = false,
-        preferredAccID: UInt64? = nil
+        preferredAccID: UInt64? = nil,
+        retainedStockIDs: Set<String>? = nil
     ) async throws -> ScanOutcome {
         try await scan(market: market, stocks: stocks, defaults: defaults,
                        checkAccountCoverage: checkAccountCoverage, preferredAccID: preferredAccID,
+                       retainedStockIDs: retainedStockIDs,
                        fetchRates: { try await ExchangeRates.fetch() })
     }
     // One detached task owns the session for this scan, including the asynchronous FX wait.
     func scan(market: Market, stocks: [WatchStock], defaults: MarketFilterDefaults = MarketFilterDefaults(),
               checkAccountCoverage: Bool = false, preferredAccID: UInt64? = nil,
+              retainedStockIDs: Set<String>? = nil,
               fetchRates: @escaping @Sendable () async throws -> [Market: Double]) async throws -> ScanOutcome {
         let task = Task.detached {
             let broker = BrokerSession(port: port, historyCacheURL: historyCacheURL)
@@ -27,7 +33,8 @@ public struct BrokerScanner: Sendable {
             let rates = (try? await fetchRates()) ?? [:]
             try Task.checkCancellation()
             return try broker.scan(market: market, stocks: stocks, fxToCNY: rates, defaults: defaults,
-                                   checkAccountCoverage: checkAccountCoverage, preferredAccID: preferredAccID)
+                                   checkAccountCoverage: checkAccountCoverage, preferredAccID: preferredAccID,
+                                   retainedStockIDs: retainedStockIDs)
         }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
@@ -214,8 +221,33 @@ final class QFQHistoryCache {
         }
         return result
     }
-    func flush() {
-        guard let url, !dirtyUpserts.isEmpty || !dirtyRemovals.isEmpty else { return }
+    static func prune(url: URL, keeping retainedStockIDs: Set<String>, now: Date = Date()) {
+        Self.writeLock.lock()
+        defer { Self.writeLock.unlock() }
+        guard var latest = Self.read(url) else { return }
+        let formatters = [Market.us: MarketDate.formatter(.us), Market.hk: MarketDate.formatter(.hk)]
+        let today = formatters.mapValues { $0.string(from: now) }
+        let filtered = latest.stocks.filter { id, bucket in
+            guard retainedStockIDs.contains(id), let stock = Self.stock(for: id) else { return false }
+            return bucket.valid(today: today[stock.market]!, formatter: formatters[stock.market]!)
+        }
+        guard filtered.count != latest.stocks.count else { return }
+        if filtered.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        latest.stocks = filtered
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(latest).write(to: url, options: .atomic)
+        } catch { /* A cache prune must never become an application storage or market-data fault. */ }
+    }
+    func flush(keeping retainedStockIDs: Set<String>? = nil) {
+        guard let url else { return }
+        if dirtyUpserts.isEmpty && dirtyRemovals.isEmpty {
+            if let retainedStockIDs { Self.prune(url: url, keeping: retainedStockIDs) }
+            return
+        }
         Self.writeLock.lock()
         defer { Self.writeLock.unlock() }
         var latest: QFQHistorySnapshot
@@ -228,13 +260,17 @@ final class QFQHistoryCache {
         let formatters = [Market.us: MarketDate.formatter(.us), Market.hk: MarketDate.formatter(.hk)]
         let now = Date()
         let today = formatters.mapValues { $0.string(from: now) }
-        // Do not carry corrupt buckets from other stocks into a rewritten snapshot.
+        // Do not carry corrupt or removed-stock buckets into a rewritten snapshot.
         latest.stocks = latest.stocks.filter { id, bucket in
+            if let retainedStockIDs, !retainedStockIDs.contains(id) { return false }
             guard let stock = Self.stock(for: id) else { return false }
             return bucket.valid(today: today[stock.market]!, formatter: formatters[stock.market]!)
         }
         for id in dirtyRemovals { latest.stocks[id] = nil }
         latest.stocks.merge(dirtyUpserts) { _, new in new }
+        if let retainedStockIDs {
+            latest.stocks = latest.stocks.filter { retainedStockIDs.contains($0.key) }
+        }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(latest).write(to: url, options: .atomic)
@@ -439,9 +475,10 @@ final class BrokerSession {
         defaults: MarketFilterDefaults,
         checkAccountCoverage: Bool,
         preferredAccID: UInt64?,
+        retainedStockIDs: Set<String>? = nil,
         now: Date = Date()
     ) throws -> ScanOutcome {
-        defer { flushHistoryCache() }
+        defer { flushHistoryCache(keeping: retainedStockIDs) }
         let start = now, today = MarketDate.day(start, market: market)
         guard try marketOpen(market) else { return .closed("休市 · 保留历史结果") }
         let coverage: AccountCoverageSnapshot? = checkAccountCoverage
@@ -679,7 +716,7 @@ final class BrokerSession {
         default: return nil
         }
     }
-    func flushHistoryCache() { historyCache.flush() }
+    func flushHistoryCache(keeping retainedStockIDs: Set<String>? = nil) { historyCache.flush(keeping: retainedStockIDs) }
 
     func historyCloses(stock: WatchStock, today: String, sessions: [String], expiries: [String], calendarEnd: String) throws -> [String: Double] {
         let owner = QuoteSecurity(market: stock.market.openDCode, code: stock.code)
