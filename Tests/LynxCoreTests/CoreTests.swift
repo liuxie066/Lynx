@@ -318,3 +318,18 @@ import Testing
     #expect(roundTripped.checkAccountCoverage == true)
     #expect(roundTripped.coverageAccountID == "998877665544")
 }
+
+@Test func deltaDefaultsUse035OnlyWhenNoExplicitValueWasSaved() throws {
+    #expect(MarketFilterDefaults().maxAbsoluteDelta == 0.35)
+    let decoder = JSONDecoder()
+    #expect(try decoder.decode(MarketFilterDefaults.self, from: Data("{}".utf8)).maxAbsoluteDelta == 0.35)
+    for value in [0.40, 0.27] {
+        let saved = Data("{\"maxAbsoluteDelta\":\(value)}".utf8)
+        let defaults = try decoder.decode(MarketFilterDefaults.self, from: saved)
+        #expect(defaults.maxAbsoluteDelta == value)
+        #expect(try decoder.decode(MarketFilterDefaults.self, from: JSONEncoder().encode(defaults)).maxAbsoluteDelta == value)
+    }
+    for market in Market.allCases {
+        #expect(AppConfiguration().effectiveMarketDefaults(for: market).maxAbsoluteDelta == 0.35)
+    }
+}

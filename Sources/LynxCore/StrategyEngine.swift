@@ -14,7 +14,7 @@ public struct AdvancedSettings: Codable, Equatable, Sendable {
 }
 
 public struct MarketFilterDefaults: Codable, Equatable, Sendable {
-    public var maxAbsoluteDelta = 0.40
+    public var maxAbsoluteDelta = 0.35
     public var maxSpread = 0.40
     public var minAnnualYield = 0.10
     public var minNetPremiumCNY = 50.0
@@ -23,7 +23,7 @@ public struct MarketFilterDefaults: Codable, Equatable, Sendable {
     public init() {}
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        maxAbsoluteDelta = try container.decodeIfPresent(Double.self, forKey: .maxAbsoluteDelta) ?? 0.40
+        maxAbsoluteDelta = try container.decodeIfPresent(Double.self, forKey: .maxAbsoluteDelta) ?? 0.35
         maxSpread = try container.decodeIfPresent(Double.self, forKey: .maxSpread) ?? 0.40
         minAnnualYield = try container.decodeIfPresent(Double.self, forKey: .minAnnualYield) ?? 0.10
         minNetPremiumCNY = try container.decodeIfPresent(Double.self, forKey: .minNetPremiumCNY) ?? 50.0

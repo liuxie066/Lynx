@@ -126,3 +126,42 @@ func rankedCandidate(_ id: String, yield: Double, distance: Double, strike: Doub
     #expect(result.stocks[0].candidates.isEmpty)
     #expect(!result.stocks[0].reasons.isEmpty)
 }
+
+@Test(arguments: Strategy.allCases)
+func defaultDeltaBoundaryIsInclusiveAndRejects036And040(strategy: Strategy) throws {
+    for market in Market.allCases {
+        let p = try policy(strategy: strategy, market: market)
+        #expect(p.maxDelta == 0.35)
+        for absoluteDelta in [0.35, 0.36, 0.40] {
+            var e = evidence(strategy: strategy)
+            e.delta = strategy == .csp ? -absoluteDelta : absoluteDelta
+            let result = StrategyEngine.evaluate(e, policy: p, market: market, now: Date())
+            #expect(!result.incomplete)
+            if absoluteDelta == 0.35 {
+                #expect(result.candidate != nil)
+                #expect(result.reasons.isEmpty)
+            } else {
+                #expect(result.candidate == nil)
+                #expect(result.reasons == ["绝对 Delta 超过 0.35"])
+            }
+        }
+    }
+}
+
+@Test(arguments: Strategy.allCases)
+func saved040DeltaConfigurationStillAllows040(strategy: Strategy) throws {
+    let saved = Data(#"{"schemaVersion":1,"port":11111,"stocks":[],"marketDefaults":{"us":{"maxAbsoluteDelta":0.40}}}"#.utf8)
+    let configuration = try JSONDecoder().decode(AppConfiguration.self, from: saved)
+    let defaults = configuration.effectiveMarketDefaults(for: .us)
+    #expect(defaults.maxAbsoluteDelta == 0.40)
+    var settings = StrategySettings()
+    settings.enabled = true
+    settings.maxStrike = strategy == .csp ? "100" : ""
+    let p = try EffectivePolicy(settings: settings, strategy: strategy, market: .us, spot: 100, defaults: defaults)
+    #expect(p.maxDelta == 0.40)
+    var e = evidence(strategy: strategy)
+    e.delta = strategy == .csp ? -0.40 : 0.40
+    let result = StrategyEngine.evaluate(e, policy: p, market: .us, now: Date())
+    #expect(result.candidate != nil)
+    #expect(result.reasons.isEmpty && !result.incomplete)
+}

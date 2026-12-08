@@ -189,7 +189,7 @@ actor ScanCounter {
     store.resolve = { _, market, code in try WatchStock(market: market, code: code) }
 
     var usDefaults = MarketFilterDefaults()
-    usDefaults.maxAbsoluteDelta = 0.35
+    usDefaults.maxAbsoluteDelta = 0.40
     usDefaults.minIVRV = 1.08
     store.setMarketDefaults(usDefaults, for: .us)
 
@@ -213,9 +213,14 @@ actor ScanCounter {
     #expect(addedHK.csp.minDTE == "7" && addedHK.csp.maxDTE == "90")
 
     let reloaded = AppStore(preview: false, configurationURL: url)
-    #expect(reloaded.marketDefaults(.us).maxAbsoluteDelta == 0.35)
+    #expect(reloaded.marketDefaults(.us).maxAbsoluteDelta == 0.40)
     #expect(reloaded.marketDefaults(.us).minIVRV == 1.08)
     #expect(reloaded.configuration.stocks.count == 2)
+    reloaded.resetMarketDefaults(for: .us)
+    #expect(reloaded.marketDefaults(.us).maxAbsoluteDelta == 0.35)
+    let reset = AppStore(preview: false, configurationURL: url)
+    #expect(reset.marketDefaults(.us).maxAbsoluteDelta == 0.35)
+
 
     var invalidCC = StrategySettings()
     invalidCC.enabled = true
