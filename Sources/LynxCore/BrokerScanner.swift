@@ -1,8 +1,11 @@
 import Foundation
+import Darwin
+import CryptoKit
 
 public struct BrokerScanner: Sendable {
     public let port: UInt16
-    public init(port: UInt16) { self.port = port }
+    private let historyCacheURL: URL?
+    public init(port: UInt16, historyCacheURL: URL? = nil) { self.port = port; self.historyCacheURL = historyCacheURL }
     public func scan(
         market: Market,
         stocks: [WatchStock],
@@ -10,20 +13,23 @@ public struct BrokerScanner: Sendable {
         checkAccountCoverage: Bool = false,
         preferredAccID: UInt64? = nil
     ) async throws -> ScanOutcome {
-        // FX is only requested after the broker proves the regular market is open.
-        let state = try await worker { try BrokerSession(port: port).marketOpen(market) }
-        guard state else { return .closed("休市 · 保留历史结果") }
-        let rates = (try? await ExchangeRates.fetch()) ?? [:]
-        return try await worker {
-            try BrokerSession(port: port).scan(
-                market: market,
-                stocks: stocks,
-                fxToCNY: rates,
-                defaults: defaults,
-                checkAccountCoverage: checkAccountCoverage,
-                preferredAccID: preferredAccID
-            )
+        try await scan(market: market, stocks: stocks, defaults: defaults,
+                       checkAccountCoverage: checkAccountCoverage, preferredAccID: preferredAccID,
+                       fetchRates: { try await ExchangeRates.fetch() })
+    }
+    // One detached task owns the session for this scan, including the asynchronous FX wait.
+    func scan(market: Market, stocks: [WatchStock], defaults: MarketFilterDefaults = MarketFilterDefaults(),
+              checkAccountCoverage: Bool = false, preferredAccID: UInt64? = nil,
+              fetchRates: @escaping @Sendable () async throws -> [Market: Double]) async throws -> ScanOutcome {
+        let task = Task.detached {
+            let broker = BrokerSession(port: port, historyCacheURL: historyCacheURL)
+            guard try broker.marketOpen(market) else { return ScanOutcome.closed("休市 · 保留历史结果") }
+            let rates = (try? await fetchRates()) ?? [:]
+            try Task.checkCancellation()
+            return try broker.scan(market: market, stocks: stocks, fxToCNY: rates, defaults: defaults,
+                                   checkAccountCoverage: checkAccountCoverage, preferredAccID: preferredAccID)
         }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
     public func resolve(market: Market, query: String) async throws -> WatchStock {
         try await worker { try BrokerSession(port: port).resolve(market: market, query: query) }
@@ -39,7 +45,7 @@ private struct MarketStateReply: Decodable {
     let marketInfoList: [Item]?
 }
 private struct CalendarRequest: Encodable { let market: Int; let beginTime: String; let endTime: String }
-private struct CalendarReply: Decodable {
+struct CalendarReply: Decodable {
     struct Day: Decodable { let time: String; let tradeDateType: Int? }
     let tradeDateList: [Day]?
 }
@@ -52,44 +58,335 @@ private struct HistoryReply: Decodable {
     let security: QuoteSecurity; let klList: [Bar]?; let nextReqKey: String?
 }
 private struct EarningsRequest: Encodable { let market: Int; let beginDate: String; let endDate: String }
-private struct EarningsReply: Decodable {
+struct EarningsReply: Decodable {
     struct Item: Decodable { let security: QuoteSecurity; let earningsDate: String? }
     let itemList: [Item]?
 }
 private struct StaticRequest: Encodable { let market: Int?; let secType: Int?; let securityList: [QuoteSecurity]? }
 private struct StaticReply: Decodable { let staticInfoList: [ChainReply.StaticInfo]? }
 
-private final class BrokerSession {
-    let session: OpenDSession
-    let loginUserID: UInt64
-    var calls: [UInt32: Date] = [:]
-    var lastKeepAlive = Date()
-    var connectionFailure: String?
-    init(port: UInt16) throws {
-        session = try OpenDSession(port: port, timeout: .seconds(20))
-        let handshake: HandshakeReply = try session.request(.initialize, HandshakeRequest())
-        guard handshake.serverVer > 0 else { throw OpenDError.invalidResponse }
-        loginUserID = handshake.loginUserID?.rawValue ?? 0
+// Cache corruption and file access failures are performance misses, never market evidence.
+struct QFQHistoryBucket: Codable, Sendable {
+    var coveredFrom: String
+    var completedBefore: String
+    var closes: [String: Double]
+    var rowsHash: String
+
+    init(coveredFrom: String, completedBefore: String, closes: [String: Double]) {
+        self.coveredFrom = coveredFrom; self.completedBefore = completedBefore; self.closes = closes
+        rowsHash = Self.hash(coveredFrom: coveredFrom, completedBefore: completedBefore, closes: closes)
     }
-    func request<I: Encodable, O: Decodable>(_ proto: QuoteProtocol, _ input: I) throws -> O {
-        // Conservative per-protocol pacing, including snapshot batches. Wait remains cancellable.
-        let interval = proto == .chain || proto == .earnings ? 3.1 : 1.1
-        if let last = calls[proto.rawValue] {
-            while Date().timeIntervalSince(last) < interval { try Task.checkCancellation(); Thread.sleep(forTimeInterval: 0.05) }
+    static func hash(coveredFrom: String, completedBefore: String, closes: [String: Double]) -> String {
+        var bytes = Data((coveredFrom + "\0" + completedBefore + "\0").utf8)
+        for day in closes.keys.sorted() {
+            bytes.append(contentsOf: (day + "=").utf8)
+            var bits = closes[day]!.bitPattern.bigEndian
+            withUnsafeBytes(of: &bits) { bytes.append(contentsOf: $0) }
+            bytes.append(10)
+        }
+        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
+    static func isDay(_ value: String, formatter: DateFormatter) -> Bool {
+        guard value.utf8.count == 10 else { return false }
+        guard let parsed = formatter.date(from: value) else { return false }
+        return formatter.string(from: parsed) == value
+    }
+    func valid(today: String, formatter: DateFormatter) -> Bool {
+        guard Self.isDay(coveredFrom, formatter: formatter), Self.isDay(completedBefore, formatter: formatter),
+              coveredFrom <= completedBefore, completedBefore <= today,
+              rowsHash == Self.hash(coveredFrom: coveredFrom, completedBefore: completedBefore, closes: closes) else { return false }
+        return closes.allSatisfy { day, close in
+            Self.isDay(day, formatter: formatter) && day >= coveredFrom && day < completedBefore && close.isFinite && close > 0
+        }
+    }
+}
+
+private struct QFQHistorySnapshot: Codable {
+    var schemaVersion = 1
+    var provider = "opend"
+    var adjustment = "qfq"
+    var stocks: [String: QFQHistoryBucket] = [:]
+    init() {}
+    private enum CodingKeys: String, CodingKey { case schemaVersion, provider, adjustment, stocks }
+    private struct StockKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { return nil }
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        provider = try c.decode(String.self, forKey: .provider)
+        adjustment = try c.decode(String.self, forKey: .adjustment)
+        let values = try c.nestedContainer(keyedBy: StockKey.self, forKey: .stocks)
+        for key in values.allKeys {
+            if let bucket = try? values.decode(QFQHistoryBucket.self, forKey: key) { stocks[key.stringValue] = bucket }
+        }
+    }
+}
+
+final class QFQHistoryCache {
+    private static let writeLock = NSLock()
+    private let url: URL?
+    private var loaded = false
+    private var buckets: [String: QFQHistoryBucket] = [:]
+    private(set) var dirtyUpserts: [String: QFQHistoryBucket] = [:]
+    private(set) var dirtyRemovals = Set<String>()
+    init(url: URL?) { self.url = url }
+
+    private static func stock(for id: String) -> WatchStock? {
+        let parts = id.split(separator: ".", maxSplits: 1)
+        guard parts.count == 2, let market = Market(rawValue: String(parts[0])),
+              let stock = try? WatchStock(market: market, code: String(parts[1])), stock.id == id else { return nil }
+        return stock
+    }
+    private static func read(_ url: URL) -> QFQHistorySnapshot? {
+        guard let data = try? Data(contentsOf: url), let snapshot = try? JSONDecoder().decode(QFQHistorySnapshot.self, from: data),
+              snapshot.schemaVersion == 1, snapshot.provider == "opend", snapshot.adjustment == "qfq" else { return nil }
+        return snapshot
+    }
+    func closes(stock: WatchStock, today: String, sessions: [String], expiries: [String], calendarEnd: String,
+                fetch: (String, String) throws -> [String: Double]) throws -> [String: Double] {
+        let h = MarketDate.adding(-400, to: today, market: stock.market)!
+        let ordered = Array(Set(sessions)).sorted(), days = Set(ordered)
+        let formatter = MarketDate.formatter(stock.market)
+        if !loaded {
+            if let url { buckets = Self.read(url)?.stocks ?? [:] }
+            loaded = true
+        }
+        let old = buckets[stock.id].flatMap { bucket -> QFQHistoryBucket? in
+            guard bucket.valid(today: today, formatter: formatter),
+                  bucket.closes.keys.filter({ $0 >= h }).allSatisfy({ days.contains($0) }) else { return nil }
+            return bucket
+        }
+        let hadPendingUpsert = dirtyUpserts[stock.id] != nil
+        let cachedDates = (old?.closes.keys.filter { $0 >= h && $0 < today } ?? []).sorted()
+        var begin = h
+        if let old, old.coveredFrom <= h, cachedDates.count >= 5 {
+            begin = max(h, cachedDates[cachedDates.count - 5])
+            let prior = ordered.filter { $0 < today }
+            for expiry in expiries where expiry <= calendarEnd {
+                let remaining = ordered.filter { $0 >= today && $0 <= expiry }.count
+                guard remaining > 0 else { continue }
+                let required = prior.suffix(max(20, remaining) + 1)
+                for day in required where day >= h && day < begin && old.closes[day] == nil { begin = day }
+            }
+        }
+        // Each fetch returns a complete, verified pagination; no intermediate rows escape on error.
+        var fresh = try fetch(begin, today)
+        try Task.checkCancellation()
+        func checked(_ rows: [String: Double], begin: String) throws -> [String: Double] {
+            guard rows.allSatisfy({ day, value in
+                QFQHistoryBucket.isDay(day, formatter: formatter) && day >= begin && day < today && days.contains(day) && value.isFinite && value > 0
+            }) else { throw AnalysisError.message("历史日线返回无效") }
+            return rows
+        }
+        fresh = try checked(fresh, begin: begin)
+        var covered = h
+        var result = fresh
+        if begin > h, let old {
+            let revised = old.closes.contains { day, value in
+                guard day >= begin && day < today else { return false }
+                return fresh[day].map { abs($0 - value) > 1e-12 } ?? true
+            }
+            if revised {
+                buckets[stock.id] = nil
+                dirtyUpserts[stock.id] = nil
+                if url != nil { dirtyRemovals.insert(stock.id) }
+                // Exactly one cold repair, built exclusively from the new full response.
+                result = try checked(fetch(h, today), begin: h)
+                try Task.checkCancellation()
+            } else {
+                result = old.closes.filter { $0.key >= h && $0.key < begin }
+                result.merge(fresh) { _, new in new }
+                covered = max(old.coveredFrom, h)
+            }
         }
         try Task.checkCancellation()
-        session.socket.resetDeadline(timeout: .seconds(15))
-        if Date().timeIntervalSince(lastKeepAlive) >= 8 {
-            let _: EmptyReply = try session.request(.keepAlive, KeepAliveRequest(time: String(Int(Date().timeIntervalSince1970))))
-            lastKeepAlive = Date()
+        let bucket = QFQHistoryBucket(coveredFrom: covered, completedBefore: today, closes: result)
+        if url != nil {
+            buckets[stock.id] = bucket
+            // Online five-day verification is mandatory; unchanged trusted rows need no disk write.
+            let unchanged = old?.coveredFrom == bucket.coveredFrom && old?.completedBefore == bucket.completedBefore && old?.rowsHash == bucket.rowsHash
+            if !unchanged || hadPendingUpsert { dirtyUpserts[stock.id] = bucket }
+            dirtyRemovals.remove(stock.id)
         }
-        calls[proto.rawValue] = Date()
-        session.socket.resetDeadline(timeout: .seconds(15))
-        do { return try session.request(proto, input) }
-        catch let error as OpenDError {
-            switch error { case .transport, .closed, .timeout: connectionFailure = error.localizedDescription; default: break }
-            throw error
+        return result
+    }
+    func flush() {
+        guard let url, !dirtyUpserts.isEmpty || !dirtyRemovals.isEmpty else { return }
+        Self.writeLock.lock()
+        defer { Self.writeLock.unlock() }
+        var latest: QFQHistorySnapshot
+        if let disk = Self.read(url) { latest = disk }
+        else {
+            guard !dirtyUpserts.isEmpty else { return }
+            latest = QFQHistorySnapshot()
         }
+        // Formatters stay local to this synchronous flush and are reused across every bucket/row.
+        let formatters = [Market.us: MarketDate.formatter(.us), Market.hk: MarketDate.formatter(.hk)]
+        let now = Date()
+        let today = formatters.mapValues { $0.string(from: now) }
+        // Do not carry corrupt buckets from other stocks into a rewritten snapshot.
+        latest.stocks = latest.stocks.filter { id, bucket in
+            guard let stock = Self.stock(for: id) else { return false }
+            return bucket.valid(today: today[stock.market]!, formatter: formatters[stock.market]!)
+        }
+        for id in dirtyRemovals { latest.stocks[id] = nil }
+        latest.stocks.merge(dirtyUpserts) { _, new in new }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(latest).write(to: url, options: .atomic)
+            dirtyUpserts = [:]; dirtyRemovals = []
+        } catch { /* A cache write must never become an application storage or market-data fault. */ }
+    }
+}
+
+final class BrokerSession {
+    private var session: OpenDSession?
+    private let port: UInt16
+    private(set) var loginUserID: UInt64 = 0
+    private var initialLoginUserID: UInt64?
+    private let clock = ContinuousClock()
+    var calls: [UInt32: ContinuousClock.Instant] = [:]
+    var lastKeepAlive = ContinuousClock.now
+    var connectionFailure: String?
+    var fatalConnectionError: String?
+    private struct RangeKey: Hashable { let market: Int; let begin: String; let end: String }
+    private var earningsCache: [RangeKey: [EarningsReply.Item]] = [:]
+    private var calendarCache: [RangeKey: [CalendarReply.Day]] = [:]
+
+    private let historyCache: QFQHistoryCache
+    init(port: UInt16, historyCacheURL: URL? = nil) { self.port = port; historyCache = QFQHistoryCache(url: historyCacheURL) }
+
+    private func connect(deadline: ContinuousClock.Instant) throws -> OpenDSession {
+        if let session { return session }
+        let fresh = try OpenDSession(port: port, timeout: clock.now.duration(to: deadline))
+        let handshake: HandshakeReply = try fresh.request(.initialize, HandshakeRequest())
+        guard handshake.serverVer > 0 else { throw OpenDError.invalidResponse }
+        let user = handshake.loginUserID?.rawValue ?? 0
+        if let initialLoginUserID, initialLoginUserID != 0, user != initialLoginUserID {
+            throw OpenDError.invalidResponse
+        }
+        if initialLoginUserID == nil { initialLoginUserID = user }
+        loginUserID = user
+        session = fresh
+        lastKeepAlive = clock.now
+        return fresh
+    }
+    static func mayReplay(_ proto: QuoteProtocol) -> Bool {
+        switch proto {
+        case .marketState, .staticInfo, .snapshot, .expiration, .chain, .calendar, .history, .earnings: return true
+        default: return false
+        }
+    }
+    static func recoverable(_ error: OpenDError) -> Bool {
+        switch error {
+        case .closed, .timeout: return true
+        case .transport(let code): return [EPIPE, ECONNRESET, ECONNABORTED].contains(code)
+        default: return false
+        }
+    }
+    private func discard(for error: OpenDError) -> Bool {
+        switch error {
+        case .rejected: return false
+        default: session?.close(); session = nil; return true
+        }
+    }
+    func request<I: Encodable, O: Decodable>(_ proto: QuoteProtocol, _ input: I) throws -> O {
+        if let fatalConnectionError { throw AnalysisError.message(fatalConnectionError) }
+        let deadline = clock.now.advanced(by: .seconds(20))
+        for attempt in 0...1 {
+            var established = session != nil
+            do {
+                try Task.checkCancellation()
+                let interval: Duration = proto == .chain || proto == .earnings ? .milliseconds(3100) : .milliseconds(1100)
+                if let last = calls[proto.rawValue] {
+                    let ready = last.advanced(by: interval)
+                    while clock.now < ready {
+                        try Task.checkCancellation()
+                        guard clock.now < deadline else { throw OpenDError.timeout }
+                        Thread.sleep(forTimeInterval: 0.05)
+                    }
+                }
+                if attempt > 0, clock.now.duration(to: deadline) < .seconds(3) { throw OpenDError.timeout }
+                calls[proto.rawValue] = clock.now
+                let attemptEnd = min(deadline, clock.now.advanced(by: .seconds(attempt == 0 ? 12 : 20)))
+                let active = try connect(deadline: attemptEnd)
+                established = true
+                active.resetDeadline(timeout: clock.now.duration(to: attemptEnd))
+                if lastKeepAlive.duration(to: clock.now) >= .seconds(8) {
+                    let _: EmptyReply = try active.request(.keepAlive, KeepAliveRequest(time: String(Int(Date().timeIntervalSince1970))))
+                    lastKeepAlive = clock.now
+                }
+                return try active.request(proto, input)
+            } catch is CancellationError {
+                session?.close(); session = nil
+                throw CancellationError()
+            } catch let error as OpenDError {
+                let discarded = discard(for: error)
+                if attempt == 0, established, Self.mayReplay(proto), Self.recoverable(error),
+                   clock.now.duration(to: deadline) >= .seconds(3) { continue }
+                if discarded {
+                    connectionFailure = error.localizedDescription
+                    fatalConnectionError = error.localizedDescription
+                }
+                throw error
+            }
+        }
+        throw OpenDError.timeout
+    }
+
+    func earningsItems(market: Int, begin: String, end: String) throws -> [EarningsReply.Item]? {
+        let key = RangeKey(market: market, begin: begin, end: end)
+        if let cached = earningsCache[key] { return cached }
+        let reply: EarningsReply = try request(.earnings, EarningsRequest(market: market, beginDate: begin, endDate: end))
+        if let items = reply.itemList { earningsCache[key] = items }
+        return reply.itemList
+    }
+    func calendarDays(market: Int, begin: String, end: String, verified2027: Bool = false) throws -> [CalendarReply.Day] {
+        let key = RangeKey(market: market, begin: begin, end: end)
+        if let cached = calendarCache[key] { return cached }
+        let reply: CalendarReply = try request(.calendar, CalendarRequest(market: market, beginTime: begin, endTime: end))
+        let days = reply.tradeDateList ?? []
+        guard !days.isEmpty else { throw AnalysisError.message("交易日历缺失或类型未知") }
+        var observed: [String: Int] = [:]
+        var shareable = !days.isEmpty
+        for day in days {
+            let date = String(day.time.prefix(10))
+            guard let type = day.tradeDateType, [0,1,2].contains(type) else { throw AnalysisError.message("交易日历缺失或类型未知") }
+            if date < begin || date > end || observed[date] != nil || MarketDate.distance(from: date, to: date, market: market == 2 ? .us : .hk) == nil {
+                if verified2027 { throw AnalysisError.message("未来交易日历格式冲突") }
+                shareable = false
+            }
+            observed[date] = type
+        }
+        let overlaps2027 = begin <= "2027-12-31" && end >= "2027-01-01"
+        let schedule = market == 2 ? USCalendar.schedule2027() : HKCalendar.schedule2027()
+        let observed2027 = observed.filter { $0.key.hasPrefix("2027-") }
+        let agrees = !overlaps2027 || (market == 2
+            ? USCalendar.agrees(provider: observed2027, schedule: schedule)
+            : HKCalendar.agrees(provider: observed2027, schedule: schedule))
+        if verified2027 && !agrees { throw AnalysisError.message("OpenD 与已核验的证券交易日历冲突") }
+        // Only share validated range replies; keep the original consumption of other replies.
+        if shareable && agrees { calendarCache[key] = days }
+        return days
+    }
+    // Static schedules extend only the reviewed 2026→2027 RV window, never market state or FX.
+    func rvCalendar(market: Market, today: String, last: String) throws -> (sessions: [String], end: String) {
+        let first = MarketDate.adding(-400, to: today, market: market)!
+        var end = min(last, String(today.prefix(4)) + "-12-31")
+        let marketCode = market == .us ? 2 : 1
+        var sessions = try calendarDays(market: marketCode, begin: first, end: end).map { String($0.time.prefix(10)) }
+        if today.hasPrefix("2026-"), last > "2026-12-31" {
+            let futureEnd = min(last, "2027-12-31")
+            _ = try calendarDays(market: marketCode, begin: "2027-01-01", end: futureEnd, verified2027: true)
+            let official = market == .us ? USCalendar.schedule2027() : HKCalendar.schedule2027()
+            sessions += official.keys.filter { $0 <= futureEnd }
+            end = futureEnd
+        }
+        return (sessions, end)
     }
     func marketOpen(_ market: Market) throws -> Bool {
         let security = QuoteSecurity(market: market.openDCode, code: market == .us ? "AAPL" : "00700")
@@ -126,9 +423,11 @@ private final class BrokerSession {
         fxToCNY: [Market: Double],
         defaults: MarketFilterDefaults,
         checkAccountCoverage: Bool,
-        preferredAccID: UInt64?
+        preferredAccID: UInt64?,
+        now: Date = Date()
     ) throws -> ScanOutcome {
-        let start = Date(), today = MarketDate.day(start, market: market)
+        defer { flushHistoryCache() }
+        let start = now, today = MarketDate.day(start, market: market)
         guard try marketOpen(market) else { return .closed("休市 · 保留历史结果") }
         let coverage: AccountCoverageSnapshot? = checkAccountCoverage
             ? fetchAccountCoverage(market: market, preferredAccID: preferredAccID)
@@ -138,6 +437,13 @@ private final class BrokerSession {
             try Task.checkCancellation()
             let enabled = Strategy.allCases.filter { stock[$0].enabled }
             guard !enabled.isEmpty else { continue }
+            if let fatalConnectionError {
+                results += enabled.map { direction in
+                    var result = StockResult(stock: stock, strategy: direction)
+                    result.incomplete = true; result.reasons = [fatalConnectionError]; return result
+                }
+                continue
+            }
             do {
                 var stockResults = try scanStock(stock, enabled: enabled, today: today, fx: fxToCNY[market], defaults: defaults)
                 if checkAccountCoverage {
@@ -358,6 +664,38 @@ private final class BrokerSession {
         default: return nil
         }
     }
+    func flushHistoryCache() { historyCache.flush() }
+
+    func historyCloses(stock: WatchStock, today: String, sessions: [String], expiries: [String], calendarEnd: String) throws -> [String: Double] {
+        let owner = QuoteSecurity(market: stock.market.openDCode, code: stock.code)
+        let days = Set(sessions)
+        let formatter = MarketDate.formatter(stock.market)
+        return try historyCache.closes(stock: stock, today: today, sessions: sessions, expiries: expiries, calendarEnd: calendarEnd) { begin, end in
+            var closes: [String: Double] = [:], key: String?, seenKeys = Set<String>()
+            for page in 0..<20 {
+                let reply: HistoryReply = try self.request(.history, HistoryRequest(security: owner, beginTime: begin, endTime: end, nextReqKey: key))
+                guard reply.security == owner else {
+                    self.session?.close(); self.session = nil
+                    self.connectionFailure = OpenDError.invalidResponse.localizedDescription
+                    self.fatalConnectionError = self.connectionFailure
+                    throw OpenDError.invalidResponse
+                }
+                for bar in reply.klList ?? [] where !bar.isBlank {
+                    let day = String(bar.time.prefix(10))
+                    guard day >= begin, day < end, days.contains(day), QFQHistoryBucket.isDay(day, formatter: formatter),
+                          let close = bar.closePrice, close.isFinite, close > 0 else { continue }
+                    if let prior = closes[day], abs(prior - close) > 1e-12 { throw AnalysisError.message("历史日线同日收盘冲突") }
+                    if closes[day] == nil { closes[day] = close }
+                }
+                key = reply.nextReqKey?.isEmpty == false ? reply.nextReqKey : nil
+                guard let next = key else { return closes }
+                guard seenKeys.insert(next).inserted else { throw AnalysisError.message("历史日线分页未推进") }
+                if page == 19 { throw AnalysisError.message("历史日线分页超过 20 页") }
+            }
+            throw AnalysisError.message("历史日线分页超过 20 页")
+        }
+    }
+
     func scanStock(_ stock: WatchStock, enabled: [Strategy], today: String, fx: Double?, defaults: MarketFilterDefaults) throws -> [StockResult] {
         let owner = QuoteSecurity(market: stock.market.openDCode, code: stock.code)
         var results = enabled.map { StockResult(stock: stock, strategy: $0) }
@@ -384,55 +722,33 @@ private final class BrokerSession {
         guard let last = selected.last else {
             for i in results.indices where results[i].reasons.isEmpty { results[i].reasons = ["配置期限内没有期权到期日"] }; return results
         }
-        let firstHistory = MarketDate.adding(-400, to: today, market: stock.market)!
         var calendarEnd = min(last, String(today.prefix(4)) + "-12-31")
         var sessions: [String] = [], closes: [String: Double] = [:], historyError: String?
         do {
-            let calendar: CalendarReply = try request(.calendar, CalendarRequest(market: stock.market == .us ? 2 : 1, beginTime: firstHistory, endTime: calendarEnd))
-            guard let days = calendar.tradeDateList, !days.isEmpty, days.allSatisfy({ [0,1,2].contains($0.tradeDateType ?? -1) }) else { throw AnalysisError.message("交易日历缺失或类型未知") }
-            sessions = days.map { String($0.time.prefix(10)) }
-            if stock.market == .hk, today.hasPrefix("2026-"), last > "2026-12-31" {
-                let end = min(last, "2027-12-31")
-                let future: CalendarReply = try request(.calendar, CalendarRequest(market: 1, beginTime: "2027-01-01", endTime: end))
-                let official = HKCalendar.schedule2027()
-                var observed: [String: Int] = [:]
-                for day in future.tradeDateList ?? [] {
-                    let date = String(day.time.prefix(10))
-                    guard date >= "2027-01-01", date <= end, let type = day.tradeDateType, observed[date] == nil else { throw AnalysisError.message("未来交易日历格式冲突") }
-                    observed[date] = type
-                }
-                guard HKCalendar.agrees(provider: observed, schedule: official) else { throw AnalysisError.message("OpenD 与已核验的 HKEX 日历冲突") }
-                sessions += official.keys.filter { $0 <= end }; calendarEnd = end
-            }
-            var key: String?, seenKeys = Set<String>()
-            repeat {
-                let reply: HistoryReply = try request(.history, HistoryRequest(security: owner, beginTime: firstHistory, endTime: today, nextReqKey: key))
-                guard reply.security == owner else { throw OpenDError.invalidResponse }
-                for bar in reply.klList ?? [] where !bar.isBlank {
-                    if let close = bar.closePrice, close.isFinite, close > 0 { closes[String(bar.time.prefix(10))] = close }
-                }
-                key = reply.nextReqKey?.isEmpty == false ? reply.nextReqKey : nil
-                if let key, !seenKeys.insert(key).inserted { throw AnalysisError.message("历史日线分页未推进") }
-            } while key != nil
-        } catch is CancellationError { throw CancellationError() }
-        catch { historyError = error.localizedDescription }
+            let calendar = try rvCalendar(market: stock.market, today: today, last: last)
+            sessions = calendar.sessions; calendarEnd = calendar.end
+            closes = try historyCloses(stock: stock, today: today, sessions: sessions, expiries: selected, calendarEnd: calendarEnd)
+        } catch is CancellationError { closes = [:]; throw CancellationError() }
+        catch { closes = [:]; if fatalConnectionError != nil { throw error }; historyError = error.localizedDescription }
+        var rvCache = StrategyEngine.RVWindowCache(closes: closes, sessions: sessions, today: today)
         for expiry in selected {
             try Task.checkCancellation()
             let dte = MarketDate.distance(from: today, to: expiry, market: stock.market)!
-            let rv = expiry <= calendarEnd ? StrategyEngine.realizedVolatility(closes: closes, sessions: sessions, today: today, expiry: expiry) : nil
+            let rv = expiry <= calendarEnd ? rvCache.value(expiry: expiry) : nil
             var earningsBlocked: Bool?
             do {
                 let begin = max(today, MarketDate.adding(-6, to: expiry, market: stock.market)!)
-                let earnings: EarningsReply = try request(.earnings, EarningsRequest(market: stock.market.openDCode, beginDate: begin, endDate: expiry))
-                let matching = (earnings.itemList ?? []).filter { $0.security == owner }
+                let items = try earningsItems(market: stock.market.openDCode, begin: begin, end: expiry)
+                let matching = (items ?? []).filter { $0.security == owner }
                 guard matching.allSatisfy({ $0.earningsDate != nil }) else { throw AnalysisError.message("财报日期缺失") }
                 earningsBlocked = matching.contains { ($0.earningsDate ?? "") >= begin && ($0.earningsDate ?? "") <= expiry }
             } catch is CancellationError { throw CancellationError() }
-            catch { earningsBlocked = nil }
+            catch { if fatalConnectionError != nil { throw error }; earningsBlocked = nil }
             let chain: ChainReply
             do { chain = try request(.chain, ChainRequest(owner: owner, beginTime: expiry, endTime: expiry)) }
             catch is CancellationError { throw CancellationError() }
             catch {
+                if fatalConnectionError != nil { throw error }
                 for i in results.indices where policies[results[i].strategy] != nil { results[i].incomplete = true; results[i].reasons.append("\(expiry)：\(error.localizedDescription)") }; continue
             }
             let rawContracts = (chain.optionChain ?? []).flatMap { $0.option ?? [] }.flatMap { [$0.put, $0.call].compactMap { $0 } }
@@ -452,14 +768,16 @@ private final class BrokerSession {
                     quotes = reply.snapshotList ?? []
                 } catch is CancellationError { throw CancellationError() }
                 catch {
+                    if fatalConnectionError != nil { throw error }
                     for i in results.indices where policies[results[i].strategy] != nil { results[i].incomplete = true; results[i].reasons.append("快照失败：\(error.localizedDescription)") }; continue
                 }
+                let quotesBySecurity = Dictionary(grouping: quotes, by: { $0.basic.security })
                 let received = Date()
                 for item in batch {
                     guard let option = item.optionExData else { continue }
                     let strategy: Strategy = option.type == 1 ? .cc : .csp
                     guard let index = results.firstIndex(where: { $0.strategy == strategy }), let policy = policies[strategy] else { continue }
-                    let matches = quotes.filter { $0.basic.security == item.basic.security }
+                    let matches = quotesBySecurity[item.basic.security] ?? []
                     guard matches.count == 1, let quote = matches.first else { results[index].incomplete = true; results[index].reasons.append("\(item.basic.security.code)：快照缺失或重复"); continue }
                     if option.optionStandardType == 2 || option.suspend || quote.basic.isSuspend == true || (quote.basic.secStatus != nil && quote.basic.secStatus != 1 && quote.basic.secStatus != 0) {
                         results[index].reasons.append("\(item.basic.security.code)：非标准合约、停牌或不可用证券状态")

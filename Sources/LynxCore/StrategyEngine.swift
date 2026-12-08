@@ -14,7 +14,7 @@ public struct AdvancedSettings: Codable, Equatable, Sendable {
 }
 
 public struct MarketFilterDefaults: Codable, Equatable, Sendable {
-    public var maxAbsoluteDelta = 0.40
+    public var maxAbsoluteDelta = 0.35
     public var maxSpread = 0.40
     public var minAnnualYield = 0.10
     public var minNetPremiumCNY = 50.0
@@ -23,7 +23,7 @@ public struct MarketFilterDefaults: Codable, Equatable, Sendable {
     public init() {}
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        maxAbsoluteDelta = try container.decodeIfPresent(Double.self, forKey: .maxAbsoluteDelta) ?? 0.40
+        maxAbsoluteDelta = try container.decodeIfPresent(Double.self, forKey: .maxAbsoluteDelta) ?? 0.35
         maxSpread = try container.decodeIfPresent(Double.self, forKey: .maxSpread) ?? 0.40
         minAnnualYield = try container.decodeIfPresent(Double.self, forKey: .minAnnualYield) ?? 0.10
         minNetPremiumCNY = try container.decodeIfPresent(Double.self, forKey: .minNetPremiumCNY) ?? 50.0
@@ -94,6 +94,7 @@ public struct Preferences: Codable, Equatable, Sendable {
     public var refreshMinutes = 0
     public var recommendationNotifications = false
     public var connectionNotifications = false
+    public var onboardingCompleted: Bool? = nil
     public var closeReminderShown = false
     public var appearance: AppearanceMode = .system
     public init() {}
@@ -102,6 +103,7 @@ public struct Preferences: Codable, Equatable, Sendable {
         refreshMinutes = try container.decodeIfPresent(Int.self, forKey: .refreshMinutes) ?? 0
         recommendationNotifications = try container.decodeIfPresent(Bool.self, forKey: .recommendationNotifications) ?? false
         connectionNotifications = try container.decodeIfPresent(Bool.self, forKey: .connectionNotifications) ?? false
+        onboardingCompleted = try container.decodeIfPresent(Bool.self, forKey: .onboardingCompleted)
         closeReminderShown = try container.decodeIfPresent(Bool.self, forKey: .closeReminderShown) ?? false
         appearance = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearance) ?? .system
     }
@@ -403,23 +405,24 @@ public enum StrategyEngine {
                        + max(premium * Double(shares) * 0.0000206, 0.01) + 0.01)
     }
     public static func evaluate(_ e: OptionEvidence, policy p: EffectivePolicy, market: Market, now: Date) -> Evaluation {
-        if e.bid == 0, let ask = e.ask, ask > 0, ask.isFinite {
-            return Evaluation(candidate: nil, reasons: ["当前没有有效买价"], incomplete: false)
-        }
         var gaps = e.unavailable
         func positive(_ value: Double?) -> Bool { value.map { $0.isFinite && $0 > 0 } ?? false }
-        if !positive(e.bid) || !positive(e.ask) || (e.ask ?? 0) < (e.bid ?? 0) { gaps.append("买卖报价缺失、为零或倒挂") }
         if !positive(e.tick) { gaps.append("最小价位缺失") }
         if (e.multiplier ?? 0) <= 0 { gaps.append("真实合约股数缺失或冲突") }
+        if !e.spot.isFinite || e.spot <= 0 || !e.strike.isFinite || e.strike <= 0 || e.dte <= 0 { gaps.append("现价、行权价或期限无效") }
+        if let date = e.spotObservedAt, (0...300).contains(now.timeIntervalSince(date)) {} else { gaps.append("标的现价时间缺失或过期") }
+        if !(0...300).contains(now.timeIntervalSince(e.receivedAt)) { gaps.append("行情接收时间已过期") }
+        // A verified fresh zero bid proves the contract cannot be sold, without requiring metrics.
+        // Missing identity, contract size, tick or timestamps must never use this exception.
+        if gaps.isEmpty, e.bid == 0, let ask = e.ask, ask.isFinite, ask >= 0 {
+            return Evaluation(candidate: nil, reasons: [ask == 0 ? "当前没有有效买卖报价" : "当前没有有效买价"], incomplete: false)
+        }
+        if !positive(e.bid) || !positive(e.ask) || (e.ask ?? 0) < (e.bid ?? 0) { gaps.append("买卖报价缺失、为零或倒挂") }
         if !positive(e.iv) || !positive(e.rv) { gaps.append("IV 或期限匹配 RV 不可用") }
         if !positive(e.cnyRate) { gaps.append("CNY 汇率不可用") }
         if e.earningsBlocked == nil { gaps.append("财报日历覆盖不足") }
-        if !e.spot.isFinite || e.spot <= 0 || !e.strike.isFinite || e.strike <= 0 || e.dte <= 0 { gaps.append("现价、行权价或期限无效") }
         if let delta = e.delta, delta.isFinite, abs(delta) <= 1,
            (e.strategy == .csp ? delta <= 0 : delta >= 0) {} else { gaps.append("Delta 缺失或符号无效") }
-        if let date = e.spotObservedAt, (0...300).contains(now.timeIntervalSince(date)) {} else { gaps.append("标的现价时间缺失或过期") }
-        let age = now.timeIntervalSince(e.receivedAt)
-        if age < 0 || age > 300 { gaps.append("行情接收时间已过期") }
         guard gaps.isEmpty, let bid = e.bid, let ask = e.ask, let tick = e.tick, let shares = e.multiplier,
               let iv = e.iv, let rv = e.rv, let fx = e.cnyRate, let delta = e.delta else {
             return Evaluation(candidate: nil, reasons: gaps, incomplete: true)
@@ -474,18 +477,43 @@ public enum StrategyEngine {
         return output
     }
     public static func realizedVolatility(closes: [String: Double], sessions: [String], today: String, expiry: String) -> Double? {
-        let ordered = Array(Set(sessions)).sorted()
-        let remaining = ordered.filter { $0 >= today && $0 <= expiry }.count
-        guard remaining > 0 else { return nil }
-        let count = max(20, remaining)
-        let required = ordered.filter { $0 < today }.suffix(count + 1)
-        guard required.count == count + 1 else { return nil }
-        let values = required.compactMap { closes[$0] }.filter { $0.isFinite && $0 > 0 }
-        guard values.count == required.count else { return nil }
-        let returns = zip(values, values.dropFirst()).map { log($1 / $0) }
-        let mean = returns.reduce(0, +) / Double(count)
-        let variance = returns.reduce(0) { $0 + pow($1 - mean, 2) } / Double(count - 1)
-        let result = rounded(sqrt(variance * 252))
-        return result > 0 ? result : nil
+        var cache = RVWindowCache(closes: closes, sessions: sessions, today: today)
+        return cache.value(expiry: expiry)
+    }
+
+    // One cache belongs to one stock's immutable history and trading calendar in one scan.
+    struct RVWindowCache {
+        let closes: [String: Double]
+        let ordered: [String]
+        let today: String
+        private(set) var windows: [Int: Double?] = [:]
+
+        init(closes: [String: Double], sessions: [String], today: String) {
+            self.closes = closes
+            self.ordered = Array(Set(sessions)).sorted()
+            self.today = today
+        }
+
+        mutating func value(expiry: String) -> Double? {
+            let remaining = ordered.filter { $0 >= today && $0 <= expiry }.count
+            guard remaining > 0 else { return nil }
+            let count = max(20, remaining)
+            if let index = windows.index(forKey: count) { return windows[index].value }
+            let result = calculate(count: count)
+            windows.updateValue(result, forKey: count)
+            return result
+        }
+
+        private func calculate(count: Int) -> Double? {
+            let required = ordered.filter { $0 < today }.suffix(count + 1)
+            guard required.count == count + 1 else { return nil }
+            let values = required.compactMap { closes[$0] }.filter { $0.isFinite && $0 > 0 }
+            guard values.count == required.count else { return nil }
+            let returns = zip(values, values.dropFirst()).map { log($1 / $0) }
+            let mean = returns.reduce(0, +) / Double(count)
+            let variance = returns.reduce(0) { $0 + pow($1 - mean, 2) } / Double(count - 1)
+            let result = StrategyEngine.rounded(sqrt(variance * 252))
+            return result > 0 ? result : nil
+        }
     }
 }

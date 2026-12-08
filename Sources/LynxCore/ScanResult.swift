@@ -133,13 +133,17 @@ public struct MarketRecord: Codable, Equatable, Sendable {
         faultNotified = false
         var changed: [Strategy] = []
         for strategy in Strategy.allCases {
-            let new = result.top(strategy)
+            let all = result.representatives(strategy).map(\.id)
+            let new = Array(all.prefix(3))
             let old = baseline[strategy.rawValue]
             if let old, old != new { changed.append(strategy) }
             let previous = previousRanking?[strategy.rawValue] ?? old ?? []
-            let all = result.representatives(strategy).map(\.id)
+            var previousIndices: [String: Int] = [:]
+            for (index, id) in previous.enumerated() where previousIndices[id] == nil {
+                previousIndices[id] = index
+            }
             for (index, id) in all.enumerated() {
-                if let before = previous.firstIndex(of: id) {
+                if let before = previousIndices[id] {
                     let delta = before - index
                     changes[id] = delta == 0 ? "持平" : delta > 0 ? "上升 \(delta) 位" : "下降 \(-delta) 位"
                 } else { changes[id] = "新增" }
