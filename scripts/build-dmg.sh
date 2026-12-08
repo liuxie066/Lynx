@@ -150,6 +150,9 @@ verify_app() {
   [[ "$(lipo -archs "$1/Contents/MacOS/Lynx")" == arm64 ]] || fail 'Expected an arm64-only Lynx executable.'
   [[ -f "$1/Contents/Resources/Lynx.icns" ]] || fail 'Missing app icon.'
   [[ -f "$1/Contents/Resources/LICENSE" && -f "$1/Contents/Resources/ThirdPartyNotices.md" ]] || fail 'Missing license notices.'
+  local unexpected_files
+  unexpected_files="$(find "$1/Contents" \( -name '*.md' ! -name 'ThirdPartyNotices.md' -o -name 'docs' -o -name '.git' -o -name '*.xcodeproj' \) -print)"
+  [[ -z "$unexpected_files" ]] || fail "Unexpected development/documentation files inside Lynx.app: $unexpected_files"
 }
 verify_app "$stage_dir/Lynx.app"
 ln -s /Applications "$stage_dir/Applications"
