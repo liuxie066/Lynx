@@ -1,0 +1,464 @@
+import Foundation
+import CryptoKit
+
+public enum AutoUpdateWindow: String, Codable, CaseIterable, Sendable, Identifiable {
+    case anytime = "anytime"
+    case h00_02 = "00-02", h01_03 = "01-03", h02_04 = "02-04", h03_05 = "03-05"
+    case h04_06 = "04-06", h05_07 = "05-07", h06_08 = "06-08", h07_09 = "07-09"
+    case h08_10 = "08-10", h09_11 = "09-11", h10_12 = "10-12", h11_13 = "11-13"
+    case h12_14 = "12-14", h13_15 = "13-15", h14_16 = "14-16", h15_17 = "15-17"
+    case h16_18 = "16-18", h17_19 = "17-19", h18_20 = "18-20", h19_21 = "19-21"
+    case h20_22 = "20-22", h21_23 = "21-23", h22_24 = "22-24"
+
+    public var id: Self { self }
+
+    public var startHour: Int? {
+        guard self != .anytime else { return nil }
+        return Int(rawValue.prefix(2))
+    }
+
+    public var title: String {
+        guard let start = startHour else { return "不限时段（空闲时更新）" }
+        let end = start + 2
+        return String(format: "每天 %02d:00-%02d:00", start, end)
+    }
+
+    public func contains(date: Date, timeZone: TimeZone = .current) -> Bool {
+        guard let start = startHour else { return true }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let hour = calendar.component(.hour, from: date)
+        return hour >= start && hour < start + 2
+    }
+}
+
+public struct AppReleaseInfo: Equatable, Sendable {
+    public let version: String
+    public let tagName: String
+    public let dmgURL: URL
+    public let sha256URL: URL
+    public let dmgFileName: String
+    public let expectedBytes: Int64?
+    public let htmlURL: URL
+    public let releaseNotes: String?
+
+    public init(
+        version: String,
+        tagName: String,
+        dmgURL: URL,
+        sha256URL: URL,
+        dmgFileName: String,
+        expectedBytes: Int64? = nil,
+        htmlURL: URL,
+        releaseNotes: String? = nil
+    ) {
+        self.version = version
+        self.tagName = tagName
+        self.dmgURL = dmgURL
+        self.sha256URL = sha256URL
+        self.dmgFileName = dmgFileName
+        self.expectedBytes = expectedBytes
+        self.htmlURL = htmlURL
+        self.releaseNotes = releaseNotes
+    }
+}
+
+public struct StagedAppUpdate: Equatable, Sendable {
+    public let release: AppReleaseInfo
+    public let stagedAppURL: URL
+    public let verifiedSHA256: String
+    public let downloadedAt: Date
+
+    public init(release: AppReleaseInfo, stagedAppURL: URL, verifiedSHA256: String, downloadedAt: Date = Date()) {
+        self.release = release
+        self.stagedAppURL = stagedAppURL
+        self.verifiedSHA256 = verifiedSHA256
+        self.downloadedAt = downloadedAt
+    }
+}
+
+public enum AppUpdateState: Equatable, Sendable {
+    case idle
+    case checking
+    case upToDate(checkedAt: Date)
+    case available(AppReleaseInfo)
+    case downloading(release: AppReleaseInfo, fraction: Double?, detail: String)
+    case readyToInstall(StagedAppUpdate)
+    case installing(version: String)
+    case failed(String)
+}
+
+public enum AutoUpdatePolicy {
+    public static let requiredIdleSeconds: TimeInterval = 10 * 60
+
+    public static func shouldAutoInstall(
+        enabled: Bool,
+        preview: Bool,
+        canSave: Bool,
+        hasStagedUpdate: Bool,
+        idleSeconds: TimeInterval,
+        hasActiveTasks: Bool,
+        window: AutoUpdateWindow,
+        installTargetEligible: Bool,
+        now: Date = Date(),
+        timeZone: TimeZone = .current
+    ) -> Bool {
+        guard enabled, !preview, canSave, hasStagedUpdate, !hasActiveTasks, installTargetEligible else {
+            return false
+        }
+        guard idleSeconds.isFinite, idleSeconds >= requiredIdleSeconds else {
+            return false
+        }
+        return window.contains(date: now, timeZone: timeZone)
+    }
+}
+
+public enum AppUpdater {
+    public static let expectedBundleIdentifier = "io.github.liuxie066.Lynx"
+    public static let latestReleaseAPIURL = URL(string: "https://api.github.com/repos/liuxie066/Lynx/releases/latest")!
+    public static let releasesPageURL = URL(string: "https://github.com/liuxie066/Lynx/releases")!
+
+    public static func isAllowedOfficialDownloadURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
+        return host == "github.com" || host == "api.github.com" || host.hasSuffix(".githubusercontent.com")
+    }
+
+    public static func normalizedVersion(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("v") || trimmed.hasPrefix("V") {
+            return String(trimmed.dropFirst())
+        }
+        return trimmed
+    }
+
+    public static func isNewerVersion(_ candidate: String, than current: String) -> Bool {
+        let cleanCandidate = normalizedVersion(candidate)
+        let cleanCurrent = normalizedVersion(current)
+        // Only promote stable numeric versions (reject prerelease suffixes like -rc.1 as auto-update targets).
+        guard !cleanCandidate.contains("-"), !cleanCandidate.isEmpty else { return false }
+        let currentBase = cleanCurrent.split(separator: "-", maxSplits: 1).first.map(String.init) ?? cleanCurrent
+        let candidateParts = cleanCandidate.split(separator: ".").compactMap { Int($0) }
+        let currentParts = currentBase.split(separator: ".").compactMap { Int($0) }
+        guard !candidateParts.isEmpty, candidateParts.count == cleanCandidate.split(separator: ".").count,
+              !currentParts.isEmpty else {
+            return false
+        }
+        let maxCount = max(candidateParts.count, currentParts.count)
+        for index in 0..<maxCount {
+            let lhs = index < candidateParts.count ? candidateParts[index] : 0
+            let rhs = index < currentParts.count ? currentParts[index] : 0
+            if lhs != rhs { return lhs > rhs }
+        }
+        // Same numeric base: a stable release is newer than a prerelease of the same base (e.g. 0.1.0 > 0.1.0-rc.1).
+        return cleanCurrent.contains("-")
+    }
+
+    public static func parseLatestReleaseJSON(_ data: Data) throws -> AppReleaseInfo {
+        struct GitHubAsset: Decodable {
+            let name: String
+            let browser_download_url: String
+            let size: Int64?
+        }
+        struct GitHubRelease: Decodable {
+            let tag_name: String
+            let draft: Bool?
+            let prerelease: Bool?
+            let html_url: String?
+            let body: String?
+            let assets: [GitHubAsset]?
+        }
+        let release = try JSONDecoder().decode(GitHubRelease.self, from: data)
+        guard release.draft != true, release.prerelease != true else {
+            throw AnalysisError.message("最新 Release 为草稿或预发布版本，暂不自动升级")
+        }
+        let version = normalizedVersion(release.tag_name)
+        guard !version.isEmpty, !version.contains("-") else {
+            throw AnalysisError.message("无法解析官方版本号：\(release.tag_name)")
+        }
+        let assets = release.assets ?? []
+        let expectedDMG = "Lynx-\(version)-arm64.dmg"
+        let dmgAsset = assets.first(where: { $0.name == expectedDMG })
+            ?? assets.first(where: { $0.name.hasPrefix("Lynx-") && $0.name.hasSuffix("-arm64.dmg") })
+        guard let dmgAsset, let dmgURL = URL(string: dmgAsset.browser_download_url), isAllowedOfficialDownloadURL(dmgURL) else {
+            throw AnalysisError.message("官方 Release 缺少 arm64 DMG 安装包")
+        }
+        let shaName = dmgAsset.name + ".sha256"
+        guard let shaAsset = assets.first(where: { $0.name == shaName }),
+              let shaURL = URL(string: shaAsset.browser_download_url),
+              isAllowedOfficialDownloadURL(shaURL) else {
+            throw AnalysisError.message("官方 Release 缺少 SHA-256 校验文件，已拒绝安装")
+        }
+        let htmlURL = release.html_url.flatMap(URL.init(string:)) ?? releasesPageURL
+        return AppReleaseInfo(
+            version: version,
+            tagName: release.tag_name,
+            dmgURL: dmgURL,
+            sha256URL: shaURL,
+            dmgFileName: dmgAsset.name,
+            expectedBytes: dmgAsset.size,
+            htmlURL: htmlURL,
+            releaseNotes: release.body
+        )
+    }
+
+    public static func parseSHA256Sidecar(_ text: String, expectedFileName: String) throws -> String {
+        for rawLine in text.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            let parts = line.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
+            guard parts.count == 2 else { continue }
+            let digest = String(parts[0]).lowercased()
+            let filePart = String(parts[1]).trimmingCharacters(in: .whitespaces)
+            let cleanedFile = filePart.hasPrefix("*") ? String(filePart.dropFirst()) : filePart
+            guard digest.count == 64, digest.allSatisfy({ $0.isHexDigit }) else { continue }
+            let baseName = URL(fileURLWithPath: cleanedFile).lastPathComponent
+            guard baseName == expectedFileName else {
+                throw AnalysisError.message("SHA-256 校验文件名不匹配（预期 \(expectedFileName)，实际 \(baseName)）")
+            }
+            return digest
+        }
+        throw AnalysisError.message("无法解析官方 SHA-256 校验文件")
+    }
+
+    public static func sha256Hex(of fileURL: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = try handle.read(upToCount: 256 * 1024) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func validateInstallTarget(bundleURL: URL) throws {
+        let resolved = bundleURL.resolvingSymlinksInPath()
+        guard resolved.pathExtension == "app" else {
+            throw AnalysisError.message("当前进程未以 .app 安装包运行，不支持自动替换升级")
+        }
+        let path = resolved.path
+        if path.contains("/.build/") || path.contains("/DerivedData/") || path.contains("/build/Xcode/") {
+            throw AnalysisError.message("开发构建目录不支持自动升级，请先安装至「应用程序」目录")
+        }
+        if let values = try? resolved.resourceValues(forKeys: [.volumeIsReadOnlyKey]), values.volumeIsReadOnly == true {
+            throw AnalysisError.message("当前从只读磁盘镜像运行，请先将 Lynx 拖入「应用程序」后再升级")
+        }
+        let parent = resolved.deletingLastPathComponent()
+        guard FileManager.default.isWritableFile(atPath: parent.path) else {
+            throw AnalysisError.message("当前安装目录不可写（\(parent.path)），请将 Lynx 移至「应用程序」后重试")
+        }
+    }
+
+    public static func checkLatestRelease(currentVersion: String) async throws -> AppReleaseInfo? {
+        var req = URLRequest(url: latestReleaseAPIURL)
+        req.timeoutInterval = 15
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("Lynx/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            throw AnalysisError.message("检查更新失败（GitHub HTTP \(status)）")
+        }
+        let latest = try parseLatestReleaseJSON(data)
+        return isNewerVersion(latest.version, than: currentVersion) ? latest : nil
+    }
+
+    public static func downloadAndStage(
+        release: AppReleaseInfo,
+        stagingRoot: URL,
+        onProgress: @escaping @Sendable (Double?, String) -> Void
+    ) async throws -> StagedAppUpdate {
+        guard isAllowedOfficialDownloadURL(release.dmgURL), isAllowedOfficialDownloadURL(release.sha256URL) else {
+            throw AnalysisError.message("拒绝非官方来源的更新地址")
+        }
+        let fm = FileManager.default
+        try fm.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+        let workDir = stagingRoot.appendingPathComponent("work-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        onProgress(0.04, "校验官方 SHA-256 清单…")
+        var shaReq = URLRequest(url: release.sha256URL)
+        shaReq.timeoutInterval = 20
+        let (shaData, shaResp) = try await URLSession.shared.data(for: shaReq)
+        guard let shaHTTP = shaResp as? HTTPURLResponse, (200...299).contains(shaHTTP.statusCode),
+              let shaText = String(data: shaData, encoding: .utf8) else {
+            throw AnalysisError.message("下载官方 SHA-256 校验文件失败")
+        }
+        let expectedDigest = try parseSHA256Sidecar(shaText, expectedFileName: release.dmgFileName)
+
+        let dmgPath = workDir.appendingPathComponent(release.dmgFileName)
+        onProgress(0.08, "开始下载 \(release.dmgFileName)…")
+        let (bytesStream, dmgResp) = try await URLSession.shared.bytes(from: release.dmgURL)
+        guard let dmgHTTP = dmgResp as? HTTPURLResponse, (200...299).contains(dmgHTTP.statusCode) else {
+            throw AnalysisError.message("下载官方安装包失败（HTTP 非 200）")
+        }
+        let totalBytes = dmgHTTP.expectedContentLength > 0 ? dmgHTTP.expectedContentLength : (release.expectedBytes ?? 0)
+        fm.createFile(atPath: dmgPath.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: dmgPath)
+        defer { try? handle.close() }
+
+        var hasher = SHA256()
+        var buffer = Data()
+        buffer.reserveCapacity(65_536)
+        var downloaded: Int64 = 0
+        var lastUI = Date.distantPast
+        for try await byte in bytesStream {
+            buffer.append(byte)
+            if buffer.count >= 65_536 {
+                try Task.checkCancellation()
+                hasher.update(data: buffer)
+                try handle.write(contentsOf: buffer)
+                downloaded += Int64(buffer.count)
+                buffer.removeAll(keepingCapacity: true)
+                let now = Date()
+                if now.timeIntervalSince(lastUI) >= 0.3 {
+                    lastUI = now
+                    let mb = Double(downloaded) / 1_048_576
+                    let totalMB = totalBytes > 0 ? Double(totalBytes) / 1_048_576 : 0
+                    let frac = totalBytes > 0 ? min(0.80, 0.08 + 0.72 * Double(downloaded) / Double(totalBytes)) : nil
+                    let detail = totalBytes > 0
+                        ? String(format: "正在下载 v%@ · %.1f / %.1f MB", release.version, mb, totalMB)
+                        : String(format: "正在下载 v%@ · %.1f MB", release.version, mb)
+                    onProgress(frac, detail)
+                }
+            }
+        }
+        if !buffer.isEmpty {
+            try Task.checkCancellation()
+            hasher.update(data: buffer)
+            try handle.write(contentsOf: buffer)
+            downloaded += Int64(buffer.count)
+        }
+        try handle.close()
+
+        let actualDigest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        guard actualDigest == expectedDigest else {
+            throw AnalysisError.message("安装包 SHA-256 校验失败，已中止升级")
+        }
+
+        try Task.checkCancellation()
+        onProgress(0.85, "挂载镜像并校验代码签名…")
+        let mountDir = workDir.appendingPathComponent("mount", isDirectory: true)
+        try fm.createDirectory(at: mountDir, withIntermediateDirectories: true)
+        var mounted = false
+        defer {
+            if mounted {
+                _ = try? runProcess("/usr/bin/hdiutil", ["detach", mountDir.path, "-quiet"])
+            }
+        }
+        _ = try runProcess("/usr/bin/hdiutil", ["attach", dmgPath.path, "-nobrowse", "-readonly", "-mountpoint", mountDir.path])
+        mounted = true
+
+        let mountedApp = mountDir.appendingPathComponent("Lynx.app", isDirectory: true)
+        guard fm.fileExists(atPath: mountedApp.path) else {
+            throw AnalysisError.message("更新镜像中未找到 Lynx.app")
+        }
+        try verifyAppBundle(mountedApp, expectedVersion: release.version)
+
+        let finalDir = stagingRoot.appendingPathComponent("staged-\(release.version)", isDirectory: true)
+        if fm.fileExists(atPath: finalDir.path) { try fm.removeItem(at: finalDir) }
+        try fm.createDirectory(at: finalDir, withIntermediateDirectories: true)
+        let stagedApp = finalDir.appendingPathComponent("Lynx.app", isDirectory: true)
+
+        onProgress(0.94, "准备升级包…")
+        _ = try runProcess("/usr/bin/ditto", [mountedApp.path, stagedApp.path])
+        try verifyAppBundle(stagedApp, expectedVersion: release.version)
+        onProgress(1.0, "v\(release.version) 已就绪，待重启完成升级")
+
+        return StagedAppUpdate(
+            release: release,
+            stagedAppURL: stagedApp,
+            verifiedSHA256: actualDigest,
+            downloadedAt: Date()
+        )
+    }
+
+    public static func verifyAppBundle(_ appURL: URL, expectedVersion: String) throws {
+        let plistURL = appURL.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: plistURL),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            throw AnalysisError.message("更新包 Info.plist 无法读取")
+        }
+        let bundleID = plist["CFBundleIdentifier"] as? String
+        guard bundleID == expectedBundleIdentifier else {
+            throw AnalysisError.message("更新包 Bundle ID 不匹配，已拒绝安装")
+        }
+        let shortVersion = normalizedVersion((plist["CFBundleShortVersionString"] as? String) ?? "")
+        guard shortVersion == normalizedVersion(expectedVersion) else {
+            throw AnalysisError.message("更新包版本号不匹配（预期 \(expectedVersion)，实际 \(shortVersion)）")
+        }
+        _ = try runProcess("/usr/bin/codesign", ["--verify", "--deep", "--strict", appURL.path])
+        let execName = (plist["CFBundleExecutable"] as? String) ?? "Lynx"
+        let execPath = appURL.appendingPathComponent("Contents/MacOS/\(execName)").path
+        let archs = try runProcess("/usr/bin/lipo", ["-archs", execPath])
+        guard archs.split(whereSeparator: \.isWhitespace).contains("arm64") else {
+            throw AnalysisError.message("更新包架构不包含 arm64，已拒绝安装")
+        }
+    }
+
+    public static func scheduleReplaceAndRelaunch(
+        stagedAppURL: URL,
+        targetAppURL: URL,
+        currentPID: Int32 = ProcessInfo.processInfo.processIdentifier
+    ) throws {
+        try validateInstallTarget(bundleURL: targetAppURL)
+        guard FileManager.default.fileExists(atPath: stagedAppURL.path) else {
+            throw AnalysisError.message("待安装的更新包不存在，请重新检查更新")
+        }
+        // Detached POSIX shell helper using positional arguments only (no string interpolation into shell code).
+        // Waits for Lynx to exit, atomically swaps target with backup/rollback, and relaunches Lynx without touching OpenD.
+        let script = """
+        pid="$1"
+        staged="$2"
+        target="$3"
+        backup="${target}.lynx-backup-${pid}"
+        i=0
+        while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 150 ]; do
+          sleep 0.1
+          i=$((i + 1))
+        done
+        if [ -e "$target" ]; then
+          /bin/mv "$target" "$backup" || exit 1
+        fi
+        if /bin/mv "$staged" "$target"; then
+          /bin/rm -rf "$backup"
+          /usr/bin/open -n "$target"
+        else
+          if [ -e "$backup" ]; then
+            /bin/mv "$backup" "$target"
+          fi
+          exit 1
+        fi
+        """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", script, "lynx-updater", String(currentPID), stagedAppURL.path, targetAppURL.path]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+    }
+
+    @discardableResult
+    private static func runProcess(_ executable: String, _ arguments: [String]) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        try process.run()
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let outText = String(data: outData, encoding: .utf8) ?? ""
+        if process.terminationStatus != 0 {
+            let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw AnalysisError.message(errText.isEmpty ? "\(URL(fileURLWithPath: executable).lastPathComponent) 执行失败（退出码 \(process.terminationStatus)）" : errText)
+        }
+        return outText
+    }
+}

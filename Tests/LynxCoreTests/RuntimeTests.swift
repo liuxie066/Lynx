@@ -315,3 +315,11 @@ actor ScanCounter {
     while store.refreshing { try await Task.sleep(for: .milliseconds(10)) }
     #expect(await scanCount.count == 1)
 }
+
+@Test @MainActor func openDInstallCancellationClassifiesURLErrorCancelledWithoutFailure() {
+    #expect(AppStore.isOpenDInstallCancellation(CancellationError(), taskCancelled: false))
+    #expect(AppStore.isOpenDInstallCancellation(URLError(.cancelled), taskCancelled: false))
+    #expect(AppStore.isOpenDInstallCancellation(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled), taskCancelled: false))
+    #expect(AppStore.isOpenDInstallCancellation(URLError(.networkConnectionLost), taskCancelled: true))
+    #expect(!AppStore.isOpenDInstallCancellation(URLError(.timedOut), taskCancelled: false))
+}

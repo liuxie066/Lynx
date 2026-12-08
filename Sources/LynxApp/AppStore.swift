@@ -53,6 +53,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     @Published var notificationStatus = "默认关闭"
     @Published var launchAtLogin = false
     @Published var integrationMessage: String?
+    @Published var updateState: AppUpdateState = .idle
+    @Published var stagedUpdate: StagedAppUpdate?
+    @Published var toastMessage: String?
     let preview: Bool
     let file: ConfigurationFile
     let resultsURL: URL
@@ -68,6 +71,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     private var coverageAccountsCheckID: UUID?
     private var coverageAccountsWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var awaitingCoverageAccountsForRefresh = false
+    private var appUpdateTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+    private var lastUpdateCheckAt: Date?
     private var lastHeartbeatAt: Date?
     private var heartbeatFaultNotified = false
     private var lastAutoMarketSlot: String?
@@ -80,9 +86,21 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     var scan: (@Sendable (UInt16, Market, [WatchStock]) async throws -> ScanOutcome)?
     var probeOpenD: (@Sendable (UInt16) async throws -> ProbeReport)?
     var listRealAccounts: (@Sendable (UInt16) async throws -> [OpenDAccountSummary])?
+    var checkAppUpdate: (@Sendable (String) async throws -> AppReleaseInfo?)?
+    var downloadAppUpdate: (@Sendable (AppReleaseInfo, URL, @escaping @Sendable (Double?, String) -> Void) async throws -> StagedAppUpdate)?
+    var installAppUpdate: ((URL, URL) throws -> Void)?
+    var idleSecondsProvider: () -> TimeInterval = {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .null)
+    }
+    var terminateApp: () -> Void = { NSApp.terminate(nil) }
+    var appBundleURL: URL = Bundle.main.bundleURL
+    var currentAppVersion: String = AppUpdater.normalizedVersion(
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.0.1"
+    )
 
     static let heartbeatInterval: TimeInterval = 60
     static let foregroundProbeMinInterval: TimeInterval = 10
+    static let backgroundUpdateCheckInterval: TimeInterval = 6 * 3600
 
     var resolve: @Sendable (UInt16, Market, String) async throws -> WatchStock = { port, market, query in
         try await BrokerScanner(port: port).resolve(market: market, query: query)
@@ -284,12 +302,16 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 self?.applyScheduledMarketSwitchIfNeeded()
                 self?.refresh(manual: false)
                 self?.probeConnectionInBackground(minInterval: firstTick ? 0 : Self.heartbeatInterval)
+                if !firstTick {
+                    self?.checkForAppUpdatesInBackgroundIfDue()
+                    _ = self?.evaluateIdleAutoUpdate()
+                }
                 firstTick = false
                 do { try await Task.sleep(for: .seconds(30)) } catch { break }
             }
         }
     }
-    func systemWillSleep() { sleeping = true; refreshTask?.cancel(); checkTask?.cancel(); cancelHeartbeat() }
+    func systemWillSleep() { sleeping = true; refreshTask?.cancel(); checkTask?.cancel(); cancelHeartbeat(); appUpdateTask?.cancel() }
     func systemDidWake() {
         sleeping = false
         refreshOpenDInstallation()
@@ -319,7 +341,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     func stop() {
         refreshTask?.cancel(); checkTask?.cancel(); cancelHeartbeat(); timerTask?.cancel()
-        openDReleaseTask?.cancel(); openDInstallTask?.cancel(); cancelCoverageAccounts()
+        openDReleaseTask?.cancel(); openDInstallTask?.cancel(); appUpdateTask?.cancel(); toastTask?.cancel(); cancelCoverageAccounts()
         agentBridge?.stop()
     }
     private func cancelHeartbeat() {
@@ -564,13 +586,21 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 self.refreshOpenDInstallation()
                 self.connectionFault = nil
                 self.connectionMessage = "安装完成 · 请打开官方 OpenD 登录"
-            } catch is CancellationError {
-                self.openDInstallLogs.append("安装已取消")
             } catch {
-                self.openDInstallError = error.localizedDescription
-                self.openDInstallLogs.append("失败：\(error.localizedDescription)")
+                if Self.isOpenDInstallCancellation(error, taskCancelled: Task.isCancelled) {
+                    self.openDInstallLogs.append("安装已取消")
+                } else {
+                    self.openDInstallError = error.localizedDescription
+                    self.openDInstallLogs.append("失败：\(error.localizedDescription)")
+                }
             }
         }
+    }
+    static func isOpenDInstallCancellation(_ error: Error, taskCancelled: Bool) -> Bool {
+        if taskCancelled || error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
     }
     func cancelOpenDInstall() { openDInstallTask?.cancel() }
     func launchOpenDApp() {
@@ -738,6 +768,120 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     func preference<T>(_ key: WritableKeyPath<Preferences, T>) -> Binding<T> {
         Binding { self.preferences[keyPath: key] } set: { value in var pref = self.preferences; pref[keyPath: key] = value; self.setPreferences(pref) }
+    }
+    func showToast(_ message: String) {
+        toastTask?.cancel()
+        toastMessage = message
+        toastTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2.2)) } catch { return }
+            guard let self, self.toastMessage == message else { return }
+            self.toastMessage = nil
+            self.toastTask = nil
+        }
+    }
+    func resetAutoUpdatePreferences() {
+        var pref = preferences
+        pref.resetAutoUpdatePreferences()
+        setPreferences(pref)
+    }
+    var isUpdatingApp: Bool {
+        switch updateState {
+        case .checking, .downloading, .installing: return true
+        default: return false
+        }
+    }
+    private var updateStagingRoot: URL {
+        file.url.deletingLastPathComponent().appendingPathComponent("updates", isDirectory: true)
+    }
+    func checkForAppUpdatesInBackgroundIfDue(now: Date = Date()) {
+        guard !preview, !sleeping, !isUpdatingApp else { return }
+        if let last = lastUpdateCheckAt, now.timeIntervalSince(last) < Self.backgroundUpdateCheckInterval { return }
+        checkForAppUpdates(manual: false, now: now)
+    }
+    func checkForAppUpdates(manual: Bool = true, now: Date = Date()) {
+        guard !preview, !isUpdatingApp else { return }
+        lastUpdateCheckAt = now
+        updateState = .checking
+        let version = currentAppVersion
+        let stagingRoot = updateStagingRoot
+        let checkFn = checkAppUpdate ?? { try await AppUpdater.checkLatestRelease(currentVersion: $0) }
+        let downloadFn = downloadAppUpdate ?? { release, root, progress in
+            try await AppUpdater.downloadAndStage(release: release, stagingRoot: root, onProgress: progress)
+        }
+        appUpdateTask = Task { [weak self] in
+            defer { self?.appUpdateTask = nil }
+            guard let self else { return }
+            do {
+                guard let release = try await checkFn(version) else {
+                    try Task.checkCancellation()
+                    self.stagedUpdate = nil
+                    self.updateState = .upToDate(checkedAt: Date())
+                    return
+                }
+                try Task.checkCancellation()
+                if let existing = self.stagedUpdate,
+                   existing.release.version == release.version,
+                   FileManager.default.fileExists(atPath: existing.stagedAppURL.path) {
+                    self.updateState = .readyToInstall(existing)
+                    return
+                }
+                self.updateState = .available(release)
+                let staged = try await downloadFn(release, stagingRoot) { [weak self] fraction, detail in
+                    Task { @MainActor in
+                        self?.updateState = .downloading(release: release, fraction: fraction, detail: detail)
+                    }
+                }
+                try Task.checkCancellation()
+                self.stagedUpdate = staged
+                self.updateState = .readyToInstall(staged)
+            } catch {
+                if Self.isOpenDInstallCancellation(error, taskCancelled: Task.isCancelled) {
+                    self.updateState = self.stagedUpdate.map { .readyToInstall($0) } ?? .idle
+                } else if manual {
+                    self.updateState = .failed(error.localizedDescription)
+                } else {
+                    self.updateState = self.stagedUpdate.map { .readyToInstall($0) } ?? .idle
+                }
+            }
+        }
+    }
+    @discardableResult
+    func installStagedUpdateNow() -> Bool {
+        guard !preview, let staged = stagedUpdate else { return false }
+        if case .installing = updateState { return false }
+        let target = appBundleURL
+        let installer = installAppUpdate ?? { stagedURL, targetURL in
+            try AppUpdater.scheduleReplaceAndRelaunch(stagedAppURL: stagedURL, targetAppURL: targetURL)
+        }
+        do {
+            try installer(staged.stagedAppURL, target)
+            updateState = .installing(version: staged.release.version)
+            terminateApp()
+            return true
+        } catch {
+            updateState = .failed(error.localizedDescription)
+            return false
+        }
+    }
+    @discardableResult
+    func evaluateIdleAutoUpdate(now: Date = Date(), timeZone: TimeZone = .current) -> Bool {
+        let hasActiveTasks = refreshing || installingOpenD || checking || checkingCoverageAccounts || isEditingPort || showingOnboarding || sleeping || isUpdatingApp
+        let eligible = installAppUpdate != nil || ((try? AppUpdater.validateInstallTarget(bundleURL: appBundleURL)) != nil)
+        guard AutoUpdatePolicy.shouldAutoInstall(
+            enabled: preferences.autoInstallUpdatesOnIdle,
+            preview: preview,
+            canSave: canSave,
+            hasStagedUpdate: stagedUpdate != nil,
+            idleSeconds: idleSecondsProvider(),
+            hasActiveTasks: hasActiveTasks,
+            window: preferences.autoUpdateWindow,
+            installTargetEligible: eligible,
+            now: now,
+            timeZone: timeZone
+        ) else {
+            return false
+        }
+        return installStagedUpdateNow()
     }
     func setLogin(_ enabled: Bool) {
         guard !preview else { return }
