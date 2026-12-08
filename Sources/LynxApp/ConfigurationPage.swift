@@ -66,6 +66,8 @@ private struct InfoPopoverButton: View {
             Image(systemName: "info.circle")
                 .font(Theme.Typography.secondary())
                 .foregroundStyle(presented ? Theme.accent : .secondary)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("查看\(title)说明")

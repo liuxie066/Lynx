@@ -63,6 +63,7 @@ struct OptionsPage: View {
                         .font(Theme.Typography.secondary())
                         .foregroundStyle(record.stale ? Theme.warning : .secondary)
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                 } else if !record.message.isEmpty && !store.refreshing {
                     Text("·")
                         .foregroundStyle(.quaternary)
@@ -312,6 +313,7 @@ struct OptionsCard: View {
                 .background(NativeOptionRowAppearance(
                     child: row.child,
                     hovered: hoveredRowID == row.id,
+                    showTopDivider: rows.first?.id != row.id,
                     rowCount: rows.count,
                     scrollable: rows.count > OptionPresentation.maxUnscrolledRows
                 ) { height in
@@ -407,6 +409,7 @@ struct OptionsCard: View {
             .font(font)
             .foregroundStyle(accent ? Theme.ink : (emphasized ? Theme.ink : .secondary))
             .monospacedDigit()
+            .contentTransition(.numericText())
             .frame(maxWidth: .infinity, alignment: .trailing)
     }
     private func secondaryNumber(_ value: String, child: Bool) -> some View {
@@ -414,6 +417,7 @@ struct OptionsCard: View {
             .font(child ? Theme.Typography.secondary() : Theme.Typography.body())
             .foregroundStyle(.secondary)
             .monospacedDigit()
+            .contentTransition(.numericText())
             .frame(maxWidth: .infinity, alignment: .trailing)
     }
     @ViewBuilder private func emptyState(stocks: [WatchStock], record: MarketRecord) -> some View {
@@ -442,6 +446,7 @@ struct OptionsCard: View {
 private struct NativeOptionRowAppearance: NSViewRepresentable {
     let child: Bool
     let hovered: Bool
+    let showTopDivider: Bool
     let rowCount: Int
     let scrollable: Bool
     let onMeasuredHeight: (CGFloat) -> Void
@@ -449,14 +454,17 @@ private struct NativeOptionRowAppearance: NSViewRepresentable {
     func updateNSView(_ view: RowProbe, context: Context) {
         view.child = child
         view.hovered = hovered
+        view.showTopDivider = showTopDivider
         view.rowCount = rowCount
         view.scrollable = scrollable
         view.onMeasuredHeight = onMeasuredHeight
         view.applyAppearance()
     }
     final class RowProbe: NSView {
+        private static let dividerIdentifier = NSUserInterfaceItemIdentifier("LynxRowTopDivider")
         var child = false
         var hovered = false
+        var showTopDivider = false
         var rowCount = 0
         var scrollable = false
         var onMeasuredHeight: ((CGFloat) -> Void)?
@@ -478,12 +486,31 @@ private struct NativeOptionRowAppearance: NSViewRepresentable {
                     let rowColor: Color = hovered ? Theme.hoverFill : (child ? Theme.subtle : Theme.panel)
                     let color = NSColor(rowColor)
                     if row?.backgroundColor != color { row?.backgroundColor = color }
+                    if let row {
+                        for subview in row.subviews where String(describing: type(of: subview)).contains("Separator") {
+                            if !subview.isHidden { subview.isHidden = true }
+                        }
+                        let divider: NSBox
+                        if let existing = row.subviews.first(where: { $0.identifier == Self.dividerIdentifier }) as? NSBox {
+                            divider = existing
+                        } else {
+                            let box = NSBox()
+                            box.identifier = Self.dividerIdentifier
+                            box.boxType = .custom
+                            box.borderWidth = 0
+                            box.fillColor = NSColor(Theme.divider)
+                            box.autoresizingMask = [.width, .maxYMargin]
+                            row.addSubview(box)
+                            divider = box
+                        }
+                        divider.frame = NSRect(x: 0, y: 0, width: row.bounds.width, height: 1)
+                        divider.isHidden = !showTopDivider
+                    }
                     let spacing = NSSize(width: 8, height: 0)
                     if table.intercellSpacing != spacing { table.intercellSpacing = spacing }
-                    if table.gridStyleMask != .solidHorizontalGridLineMask {
-                        table.gridStyleMask = .solidHorizontalGridLineMask
+                    if !table.gridStyleMask.isEmpty {
+                        table.gridStyleMask = []
                     }
-                    table.gridColor = NSColor(Theme.divider)
                     if let scrollView = table.enclosingScrollView {
                         if scrollView.borderType != .noBorder { scrollView.borderType = .noBorder }
                         if scrollView.drawsBackground { scrollView.drawsBackground = false }
@@ -514,7 +541,7 @@ private struct NativeOptionRowAppearance: NSViewRepresentable {
                         let bottomY = table.rect(ofRow: visibleRows - 1).maxY
                         if bottomY > 0 {
                             let headerH = table.headerView?.frame.height ?? OptionPresentation.headerHeight
-                            let target = ceil(bottomY + headerH + (scrollable ? 0 : 2))
+                            let target = ceil(bottomY + headerH)
                             if abs(target - lastReportedHeight) > 0.5 {
                                 lastReportedHeight = target
                                 let callback = onMeasuredHeight

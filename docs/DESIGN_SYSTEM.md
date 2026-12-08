@@ -56,7 +56,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 | Token | 浅色模式（Light） | 深色模式（Dark） | 语义用途 |
 | --- | --- | --- | --- |
 | `Theme.accent` | `#0067D9` | `#5EA3FF` | 链接、侧栏激活图标、`#1/#2/#3` 排名标签、必填 `*` 标记、已覆盖计数、文字强调按钮 |
-| `Theme.accentProminent` | `#0067D9` | `#1E7BE8` | 实心白字主按钮与 Switch 开关填充色（深色下特意压暗以保证白字对比度） |
+| `Theme.accentProminent` | `#0067D9` | `#176ED6` | 实心白字主按钮与 Switch 开关填充色（深色压暗至 `#176ED6`，白字对比度 `5.04:1` 达标 WCAG AA `≥ 4.5:1`） |
 | `Theme.selectionInk` | `#0057BA` | `#8AC0FF` | 浅蓝选中底色上的高对比文字（如外观选中标签） |
 | `Theme.selection` | `#0067D9` @ 9% | `#5EA3FF` @ 16% | 菜单栏候选行悬停高亮底色 |
 | `Theme.selectionBorder` | `#0067D9` @ 16% | `#5EA3FF` @ 24% | 强调选中态边框 |
@@ -202,7 +202,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 ### 6.4 高密度数据表格（`OptionsPage` + `NativeOptionRowAppearance`）
 - 使用原生 SwiftUI `Table` 搭配 `NativeOptionRowAppearance`（AppKit `NSTableView` 探针）实现专业金融表格体验：
   - **表头**：固定高度 `36pt`，`Theme.subtle` 背景，自定义 `ReferenceHeaderCell` 实现首列左对齐、所有数字列右对齐。
-  - **行高、悬停与滚动边界**：默认行高 `76pt`（单元格 `minHeight: 68pt`），关闭斑马纹（`.alternatingRowBackgrounds(.disabled)`），保留水平 `1pt Theme.divider` 网格线；鼠标悬停整行通过 `NSTableRowView.backgroundColor` 统一提亮为 `Theme.hoverFill`，含其他候选的父行支持整行点击展开/收起；最多 **5 行**内自适应撑开且禁用弹性滚动，超过 5 行后在表格内平滑滚动并附底部提示。
+  - **行高、分割线与悬停**：默认行高 `76pt`（单元格 `minHeight: 68pt`），关闭斑马纹（`.alternatingRowBackgrounds(.disabled)`）、清空 `gridStyleMask` 并隐藏 `NSTableRowView` 内置缩进分隔线视图（`_NSTableRowSeparatorDrawingView`），改为仅在非首行顶部绘制一条通栏 `1pt Theme.divider`（行间单线不重叠，末行下方绝不出现重复双线）；鼠标悬停整行通过 `NSTableRowView.backgroundColor` 统一提亮为 `Theme.hoverFill`，含其他候选的父行支持整行点击展开/收起；最多 **5 行**内自适应撑开且禁用弹性滚动，超过 5 行后在表格内平滑滚动并附底部提示。
   - **单行汇总筛选原因**：同一策略下多条标的筛选/排除原因默认收拢为单行 `查看 N 个标的的筛选与排除原因` 折叠条，保证 `CSP` 与 `CC` 两张主卡同屏完整呈现。
   - **展开子行（左对齐下沉层）**：展开同一标的其他候选合约时，整行（含列间缝隙）由 `NSTableRowView.backgroundColor` 涂为 `Theme.subtle`，左缩进由 `16pt` 增至 `24pt`，字号降一档并降为次要色，不使用竖线或嵌套框。
   - **推荐排名与变化语义**：Top 3 展示 `#1/#2/#3`（`11pt .semibold Theme.accent`）；「新增 / 上升 n 位」用 `Theme.accent` 强调，其余保持 `.secondary`。
@@ -230,6 +230,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 | --- | --- | --- |
 | 分段切换 / 日志展开 | `0.14s easeInOut` | `MarketPicker`、安装日志折叠 |
 | 边栏收起展开 / 卡片折叠 / 开关显隐 | `0.16s easeInOut` | `sidebarVisible`、`UniversalFilterCard`、`ConfigurationRow`、自动更新时段行 |
+| 数值刷新滚轮过渡 | 系统默认弹簧 | 期权雷达核心收益/权利金/行权价/时间戳及菜单栏收益率采用 `.contentTransition(.numericText())`，自动尊重 `accessibilityReduceMotion` |
 | 顶部 Toast 进出 | `0.18s easeInOut` | `.move(edge: .top).combined(with: .opacity)` |
 | 引导页退出切换 | `0.24s easeOut` | 普通模式 `.opacity + .scale(0.985)`；减弱动态效果时仅 `.opacity` |
 | 冷启动品牌开场动效 | 总长 `1.50s` 单次结束 | 4 分面错峰 `0.045s` 收束（`quartic ease-out`，偏移 `16pt`，微旋 `±3.5°`，缩放 `0.94→1.0`）+ `0.50–1.05s` 内部窄带扫光 + 文字分批上浮渐显；`1.50s` 后暂停 `TimelineView` 零耗电；减弱动态效果退化为 `0.20s` 纯淡入 |
@@ -261,7 +262,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 2. **增强对比度（`colorSchemeContrast == .increased`）**：自动加深 `Card` 边框至 `Color.primary.opacity(0.6)`、侧栏分割线至 `Color.primary.opacity(0.45)`。
 3. **减少透明度（`accessibilityReduceTransparency`）**：侧栏毛玻璃自动退回不透明 `Theme.sidebar`。
 4. **减弱动态效果（`accessibilityReduceMotion`）**：引导页开场动画退化为 `0.2s` 淡入，去除缩放与位移动效。
-5. **无障碍语义完整**：所有装饰性圆点/图标/单位后缀标记 `.accessibilityHidden(true)`；所有可折叠控件声明 `.accessibilityLabel` 与 `.accessibilityValue("已展开"/"已收起")`；表格日期、排名、筛选原因均提供完整朗读文本；错误与关键路径均开启 `.textSelection(.enabled)` 便于复制排错。
+5. **点击热区与无障碍语义完整**：桌面所有纯图标按钮点击热区均保证 `≥ 22×22pt`（关键图标 `24×24pt`–`28×28pt`，符合 Apple HIG `≥ 20pt` 底线）；所有装饰性圆点/图标/单位后缀标记 `.accessibilityHidden(true)`；所有可折叠控件声明 `.accessibilityLabel` 与 `.accessibilityValue("已展开"/"已收起")`；表格日期、排名、筛选原因均提供完整朗读文本；错误与关键路径均开启 `.textSelection(.enabled)` 便于复制排错。
 
 ---
 

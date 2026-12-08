@@ -79,10 +79,10 @@ struct PluginsPage: View {
                         Image(systemName: futuExpanded ? "chevron.down" : "chevron.right")
                             .font(Theme.Typography.micro(.semibold))
                             .foregroundStyle(.secondary)
-                            .frame(width: 16, height: 28, alignment: .trailing)
+                            .frame(width: 24, height: 28, alignment: .center)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
                     .accessibilityLabel("\(futuExpanded ? "收起" : "展开")富途 / moomoo 配置")
                     .accessibilityValue(futuExpanded ? "已展开" : "已收起")
                 }
@@ -197,8 +197,10 @@ struct PluginsPage: View {
                                 Image(systemName: "arrow.clockwise")
                                     .font(Theme.Typography.secondary())
                                     .foregroundStyle(.secondary)
+                                    .frame(width: 22, height: 22)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
                             .help("检查官方最新版本")
                             .accessibilityLabel("检查 OpenD 最新版本")
                         }
