@@ -1,6 +1,7 @@
+import Darwin
 import Foundation
 import Testing
-import LynxCore
+@testable import LynxCore
 @testable import LynxApp
 
 @Test @MainActor func appEditsSurviveReopeningAndPreviewNeverSaves() throws {
@@ -268,4 +269,130 @@ private func beijingDate(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ m
     store.market = .us
     store.applyScheduledMarketSwitchIfNeeded(now: beijingDate(2026, 12, 9, 8, 0), timeZone: tz)
     #expect(store.market == .hk)
+}
+
+@Test @MainActor func previewRefreshNeverCreatesQFQCacheOrCallsCustomScanner() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = AppStore(preview: true, configurationURL: folder.appendingPathComponent("configuration.json"))
+    store.scan = { _, _, _ in
+        Issue.record("Preview refresh must not call a scanner")
+        return .closed("unexpected")
+    }
+    store.refresh()
+    #expect(!store.refreshing)
+    #expect(!FileManager.default.fileExists(atPath: folder.path))
+}
+
+@Test @MainActor func customScannerBypassesQFQCacheAndCorruptionDoesNotBlockConfigurationSaves() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let cacheURL = folder.appendingPathComponent("qfq-history-cache.json")
+    let corrupt = Data("not a qfq history cache".utf8)
+    try corrupt.write(to: cacheURL)
+    let configURL = folder.appendingPathComponent("configuration.json")
+    let store = AppStore(preview: false, configurationURL: configURL)
+    #expect(store.storageError == nil && store.historyError == nil)
+    try store.addStock(code: "AAPL")
+    var settings = StrategySettings(); settings.enabled = true; settings.minStrike = "200"
+    store.settings(stockID: "us.AAPL", strategy: .cc).wrappedValue = settings
+    let counter = ScanCounter()
+    store.scan = { _, _, _ in
+        await counter.step()
+        return .closed("fixture closed without cache access")
+    }
+    store.refresh()
+    while store.refreshing { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await counter.count == 1)
+    #expect(try Data(contentsOf: cacheURL) == corrupt)
+    #expect(store.storageError == nil && store.historyError == nil)
+    let reloaded = AppStore(preview: false, configurationURL: configURL)
+    #expect(reloaded.stocks.first?.cc == settings)
+    #expect(reloaded.storageError == nil && reloaded.historyError == nil)
+}
+
+private final class ClosedCacheAppOpenD: @unchecked Sendable {
+    let listener: Int32
+    let port: UInt16
+    init() throws {
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        self.listener = listener
+        guard listener >= 0 else { throw OpenDError.transport(errno) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &address) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard bound == 0, listen(listener, 1) == 0 else { close(listener); throw OpenDError.transport(errno) }
+        var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let named = withUnsafeMutablePointer(to: &address) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &size) }
+        }
+        guard named == 0 else { close(listener); throw OpenDError.transport(errno) }
+        port = UInt16(bigEndian: address.sin_port)
+    }
+    deinit { close(listener) }
+    func serveClosedMarket() -> Task<Void, Error> {
+        Task.detached { [self] in
+            var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+            guard poll(&ready, 1, 4000) == 1 else { throw OpenDError.timeout }
+            let client = accept(listener, nil, nil)
+            guard client >= 0 else { throw OpenDError.transport(errno) }
+            defer { close(client) }
+            var timeout = timeval(tv_sec: 4, tv_usec: 0)
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            var noSignal: Int32 = 1
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+            for (proto, json) in [
+                (UInt32(1001), #"{"retType":0,"s2c":{"serverVer":1011}}"#),
+                (UInt32(3223), #"{"retType":0,"s2c":{"marketInfoList":[{"security":{"market":11,"code":"AAPL"},"marketState":1}]}}"#)
+            ] {
+                let header = try Self.read(client, count: OpenDFrame.headerSize)
+                let body = try Self.read(client, count: OpenDFrame.bodyLength(header: header))
+                let request = try OpenDFrame.decode(header: header, body: body)
+                #expect(request.protocolID == proto)
+                let response = try OpenDFrame(protocolID: proto, sequenceNumber: request.sequenceNumber, body: Data(json.utf8)).encoded()
+                var offset = 0
+                while offset < response.count {
+                    let count = response.withUnsafeBytes { send(client, $0.baseAddress!.advanced(by: offset), response.count - offset, 0) }
+                    guard count > 0 else { throw OpenDError.closed }
+                    offset += count
+                }
+            }
+            var byte: UInt8 = 0
+            #expect(recv(client, &byte, 1, 0) == 0)
+        }
+    }
+    private static func read(_ client: Int32, count: Int) throws -> Data {
+        var output = Data()
+        while output.count < count {
+            var bytes = [UInt8](repeating: 0, count: count - output.count)
+            let size = recv(client, &bytes, bytes.count, 0)
+            guard size > 0 else { throw OpenDError.closed }
+            output.append(contentsOf: bytes.prefix(size))
+        }
+        return output
+    }
+}
+
+@Test @MainActor func realClosedMarketRefreshDoesNotCreateQFQCache() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let server = try ClosedCacheAppOpenD()
+    let serving = server.serveClosedMarket()
+    let store = AppStore(preview: false, configurationURL: folder.appendingPathComponent("configuration.json"))
+    try store.addStock(code: "AAPL")
+    var settings = StrategySettings(); settings.enabled = true; settings.minStrike = "200"
+    store.settings(stockID: "us.AAPL", strategy: .cc).wrappedValue = settings
+    store.portText = String(server.port); store.savePort()
+    store.refresh()
+    while store.refreshing { try await Task.sleep(for: .milliseconds(5)) }
+    try await serving.value
+    #expect(store.record(.us).message.contains("休市"))
+    #expect(store.connectionFault == nil)
+    #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("qfq-history-cache.json").path))
+    #expect(store.storageError == nil && store.historyError == nil)
 }

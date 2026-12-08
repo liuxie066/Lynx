@@ -1,9 +1,11 @@
 import Foundation
 import Darwin
+import CryptoKit
 
 public struct BrokerScanner: Sendable {
     public let port: UInt16
-    public init(port: UInt16) { self.port = port }
+    private let historyCacheURL: URL?
+    public init(port: UInt16, historyCacheURL: URL? = nil) { self.port = port; self.historyCacheURL = historyCacheURL }
     public func scan(
         market: Market,
         stocks: [WatchStock],
@@ -20,7 +22,7 @@ public struct BrokerScanner: Sendable {
               checkAccountCoverage: Bool = false, preferredAccID: UInt64? = nil,
               fetchRates: @escaping @Sendable () async throws -> [Market: Double]) async throws -> ScanOutcome {
         let task = Task.detached {
-            let broker = BrokerSession(port: port)
+            let broker = BrokerSession(port: port, historyCacheURL: historyCacheURL)
             guard try broker.marketOpen(market) else { return ScanOutcome.closed("休市 · 保留历史结果") }
             let rates = (try? await fetchRates()) ?? [:]
             try Task.checkCancellation()
@@ -63,6 +65,177 @@ struct EarningsReply: Decodable {
 private struct StaticRequest: Encodable { let market: Int?; let secType: Int?; let securityList: [QuoteSecurity]? }
 private struct StaticReply: Decodable { let staticInfoList: [ChainReply.StaticInfo]? }
 
+// Cache corruption and file access failures are performance misses, never market evidence.
+struct QFQHistoryBucket: Codable, Sendable {
+    var coveredFrom: String
+    var completedBefore: String
+    var closes: [String: Double]
+    var rowsHash: String
+
+    init(coveredFrom: String, completedBefore: String, closes: [String: Double]) {
+        self.coveredFrom = coveredFrom; self.completedBefore = completedBefore; self.closes = closes
+        rowsHash = Self.hash(coveredFrom: coveredFrom, completedBefore: completedBefore, closes: closes)
+    }
+    static func hash(coveredFrom: String, completedBefore: String, closes: [String: Double]) -> String {
+        var bytes = Data((coveredFrom + "\0" + completedBefore + "\0").utf8)
+        for day in closes.keys.sorted() {
+            bytes.append(contentsOf: (day + "=").utf8)
+            var bits = closes[day]!.bitPattern.bigEndian
+            withUnsafeBytes(of: &bits) { bytes.append(contentsOf: $0) }
+            bytes.append(10)
+        }
+        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
+    static func isDay(_ value: String, market: Market) -> Bool {
+        guard value.utf8.count == 10 else { return false }
+        let f = MarketDate.formatter(market)
+        guard let parsed = f.date(from: value) else { return false }
+        return f.string(from: parsed) == value
+    }
+    func valid(stock: WatchStock, today: String) -> Bool {
+        guard Self.isDay(coveredFrom, market: stock.market), Self.isDay(completedBefore, market: stock.market),
+              coveredFrom <= completedBefore, completedBefore <= today,
+              rowsHash == Self.hash(coveredFrom: coveredFrom, completedBefore: completedBefore, closes: closes) else { return false }
+        return closes.allSatisfy { day, close in
+            Self.isDay(day, market: stock.market) && day >= coveredFrom && day < completedBefore && close.isFinite && close > 0
+        }
+    }
+}
+
+private struct QFQHistorySnapshot: Codable {
+    var schemaVersion = 1
+    var provider = "opend"
+    var adjustment = "qfq"
+    var stocks: [String: QFQHistoryBucket] = [:]
+    init() {}
+    private enum CodingKeys: String, CodingKey { case schemaVersion, provider, adjustment, stocks }
+    private struct StockKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { return nil }
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        provider = try c.decode(String.self, forKey: .provider)
+        adjustment = try c.decode(String.self, forKey: .adjustment)
+        let values = try c.nestedContainer(keyedBy: StockKey.self, forKey: .stocks)
+        for key in values.allKeys {
+            if let bucket = try? values.decode(QFQHistoryBucket.self, forKey: key) { stocks[key.stringValue] = bucket }
+        }
+    }
+}
+
+final class QFQHistoryCache {
+    private static let writeLock = NSLock()
+    private let url: URL?
+    private var loaded = false
+    private var buckets: [String: QFQHistoryBucket] = [:]
+    private(set) var dirtyUpserts: [String: QFQHistoryBucket] = [:]
+    private(set) var dirtyRemovals = Set<String>()
+    init(url: URL?) { self.url = url }
+
+    private static func stock(for id: String) -> WatchStock? {
+        let parts = id.split(separator: ".", maxSplits: 1)
+        guard parts.count == 2, let market = Market(rawValue: String(parts[0])),
+              let stock = try? WatchStock(market: market, code: String(parts[1])), stock.id == id else { return nil }
+        return stock
+    }
+    private static func read(_ url: URL) -> QFQHistorySnapshot? {
+        guard let data = try? Data(contentsOf: url), let snapshot = try? JSONDecoder().decode(QFQHistorySnapshot.self, from: data),
+              snapshot.schemaVersion == 1, snapshot.provider == "opend", snapshot.adjustment == "qfq" else { return nil }
+        return snapshot
+    }
+    func closes(stock: WatchStock, today: String, sessions: [String], expiries: [String], calendarEnd: String,
+                fetch: (String, String) throws -> [String: Double]) throws -> [String: Double] {
+        let h = MarketDate.adding(-400, to: today, market: stock.market)!
+        let ordered = Array(Set(sessions)).sorted(), days = Set(ordered)
+        if !loaded {
+            if let url { buckets = Self.read(url)?.stocks ?? [:] }
+            loaded = true
+        }
+        let old = buckets[stock.id].flatMap { bucket -> QFQHistoryBucket? in
+            guard bucket.valid(stock: stock, today: today),
+                  bucket.closes.keys.filter({ $0 >= h }).allSatisfy({ days.contains($0) }) else { return nil }
+            return bucket
+        }
+        let cachedDates = (old?.closes.keys.filter { $0 >= h && $0 < today } ?? []).sorted()
+        var begin = h
+        if let old, old.coveredFrom <= h, cachedDates.count >= 5 {
+            begin = max(h, cachedDates[cachedDates.count - 5])
+            let prior = ordered.filter { $0 < today }
+            for expiry in expiries where expiry <= calendarEnd {
+                let remaining = ordered.filter { $0 >= today && $0 <= expiry }.count
+                guard remaining > 0 else { continue }
+                let required = prior.suffix(max(20, remaining) + 1)
+                for day in required where day >= h && day < begin && old.closes[day] == nil { begin = day }
+            }
+        }
+        // Each fetch returns a complete, verified pagination; no intermediate rows escape on error.
+        var fresh = try fetch(begin, today)
+        try Task.checkCancellation()
+        func checked(_ rows: [String: Double], begin: String) throws -> [String: Double] {
+            guard rows.allSatisfy({ day, value in
+                QFQHistoryBucket.isDay(day, market: stock.market) && day >= begin && day < today && days.contains(day) && value.isFinite && value > 0
+            }) else { throw AnalysisError.message("历史日线返回无效") }
+            return rows
+        }
+        fresh = try checked(fresh, begin: begin)
+        var covered = h
+        var result = fresh
+        if begin > h, let old {
+            let revised = old.closes.contains { day, value in
+                guard day >= begin && day < today else { return false }
+                return fresh[day].map { abs($0 - value) > 1e-12 } ?? true
+            }
+            if revised {
+                buckets[stock.id] = nil
+                dirtyUpserts[stock.id] = nil
+                if url != nil { dirtyRemovals.insert(stock.id) }
+                // Exactly one cold repair, built exclusively from the new full response.
+                result = try checked(fetch(h, today), begin: h)
+                try Task.checkCancellation()
+            } else {
+                result = old.closes.filter { $0.key >= h && $0.key < begin }
+                result.merge(fresh) { _, new in new }
+                covered = max(old.coveredFrom, h)
+            }
+        }
+        try Task.checkCancellation()
+        let bucket = QFQHistoryBucket(coveredFrom: covered, completedBefore: today, closes: result)
+        if url != nil {
+            buckets[stock.id] = bucket
+            dirtyUpserts[stock.id] = bucket
+            dirtyRemovals.remove(stock.id)
+        }
+        return result
+    }
+    func flush() {
+        guard let url, !dirtyUpserts.isEmpty || !dirtyRemovals.isEmpty else { return }
+        Self.writeLock.lock()
+        defer { Self.writeLock.unlock() }
+        var latest: QFQHistorySnapshot
+        if let disk = Self.read(url) { latest = disk }
+        else {
+            guard !dirtyUpserts.isEmpty else { return }
+            latest = QFQHistorySnapshot()
+        }
+        // Do not carry corrupt buckets from other stocks into a rewritten snapshot.
+        latest.stocks = latest.stocks.filter { id, bucket in
+            guard let stock = Self.stock(for: id) else { return false }
+            return bucket.valid(stock: stock, today: MarketDate.day(Date(), market: stock.market))
+        }
+        for id in dirtyRemovals { latest.stocks[id] = nil }
+        latest.stocks.merge(dirtyUpserts) { _, new in new }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(latest).write(to: url, options: .atomic)
+            dirtyUpserts = [:]; dirtyRemovals = []
+        } catch { /* A cache write must never become an application storage or market-data fault. */ }
+    }
+}
+
 final class BrokerSession {
     private var session: OpenDSession?
     private let port: UInt16
@@ -77,7 +250,8 @@ final class BrokerSession {
     private var earningsCache: [RangeKey: [EarningsReply.Item]] = [:]
     private var calendarCache: [RangeKey: [CalendarReply.Day]] = [:]
 
-    init(port: UInt16) { self.port = port }
+    private let historyCache: QFQHistoryCache
+    init(port: UInt16, historyCacheURL: URL? = nil) { self.port = port; historyCache = QFQHistoryCache(url: historyCacheURL) }
 
     private func connect(deadline: ContinuousClock.Instant) throws -> OpenDSession {
         if let session { return session }
@@ -244,6 +418,7 @@ final class BrokerSession {
         checkAccountCoverage: Bool,
         preferredAccID: UInt64?
     ) throws -> ScanOutcome {
+        defer { flushHistoryCache() }
         let start = Date(), today = MarketDate.day(start, market: market)
         guard try marketOpen(market) else { return .closed("休市 · 保留历史结果") }
         let coverage: AccountCoverageSnapshot? = checkAccountCoverage
@@ -481,6 +656,37 @@ final class BrokerSession {
         default: return nil
         }
     }
+    func flushHistoryCache() { historyCache.flush() }
+
+    func historyCloses(stock: WatchStock, today: String, sessions: [String], expiries: [String], calendarEnd: String) throws -> [String: Double] {
+        let owner = QuoteSecurity(market: stock.market.openDCode, code: stock.code)
+        let days = Set(sessions)
+        return try historyCache.closes(stock: stock, today: today, sessions: sessions, expiries: expiries, calendarEnd: calendarEnd) { begin, end in
+            var closes: [String: Double] = [:], key: String?, seenKeys = Set<String>()
+            for page in 0..<20 {
+                let reply: HistoryReply = try self.request(.history, HistoryRequest(security: owner, beginTime: begin, endTime: end, nextReqKey: key))
+                guard reply.security == owner else {
+                    self.session?.close(); self.session = nil
+                    self.connectionFailure = OpenDError.invalidResponse.localizedDescription
+                    self.fatalConnectionError = self.connectionFailure
+                    throw OpenDError.invalidResponse
+                }
+                for bar in reply.klList ?? [] where !bar.isBlank {
+                    let day = String(bar.time.prefix(10))
+                    guard day >= begin, day < end, days.contains(day), QFQHistoryBucket.isDay(day, market: stock.market),
+                          let close = bar.closePrice, close.isFinite, close > 0 else { continue }
+                    if let prior = closes[day], abs(prior - close) > 1e-12 { throw AnalysisError.message("历史日线同日收盘冲突") }
+                    if closes[day] == nil { closes[day] = close }
+                }
+                key = reply.nextReqKey?.isEmpty == false ? reply.nextReqKey : nil
+                guard let next = key else { return closes }
+                guard seenKeys.insert(next).inserted else { throw AnalysisError.message("历史日线分页未推进") }
+                if page == 19 { throw AnalysisError.message("历史日线分页超过 20 页") }
+            }
+            throw AnalysisError.message("历史日线分页超过 20 页")
+        }
+    }
+
     func scanStock(_ stock: WatchStock, enabled: [Strategy], today: String, fx: Double?, defaults: MarketFilterDefaults) throws -> [StockResult] {
         let owner = QuoteSecurity(market: stock.market.openDCode, code: stock.code)
         var results = enabled.map { StockResult(stock: stock, strategy: $0) }
@@ -507,29 +713,14 @@ final class BrokerSession {
         guard let last = selected.last else {
             for i in results.indices where results[i].reasons.isEmpty { results[i].reasons = ["配置期限内没有期权到期日"] }; return results
         }
-        let firstHistory = MarketDate.adding(-400, to: today, market: stock.market)!
         var calendarEnd = min(last, String(today.prefix(4)) + "-12-31")
         var sessions: [String] = [], closes: [String: Double] = [:], historyError: String?
         do {
             let calendar = try rvCalendar(market: stock.market, today: today, last: last)
             sessions = calendar.sessions; calendarEnd = calendar.end
-            var key: String?, seenKeys = Set<String>()
-            repeat {
-                let reply: HistoryReply = try request(.history, HistoryRequest(security: owner, beginTime: firstHistory, endTime: today, nextReqKey: key))
-                guard reply.security == owner else {
-                    session?.close(); session = nil
-                    connectionFailure = OpenDError.invalidResponse.localizedDescription
-                    fatalConnectionError = connectionFailure
-                    throw OpenDError.invalidResponse
-                }
-                for bar in reply.klList ?? [] where !bar.isBlank {
-                    if let close = bar.closePrice, close.isFinite, close > 0 { closes[String(bar.time.prefix(10))] = close }
-                }
-                key = reply.nextReqKey?.isEmpty == false ? reply.nextReqKey : nil
-                if let key, !seenKeys.insert(key).inserted { throw AnalysisError.message("历史日线分页未推进") }
-            } while key != nil
-        } catch is CancellationError { throw CancellationError() }
-        catch { if fatalConnectionError != nil { throw error }; historyError = error.localizedDescription }
+            closes = try historyCloses(stock: stock, today: today, sessions: sessions, expiries: selected, calendarEnd: calendarEnd)
+        } catch is CancellationError { closes = [:]; throw CancellationError() }
+        catch { closes = [:]; if fatalConnectionError != nil { throw error }; historyError = error.localizedDescription }
         var rvCache = StrategyEngine.RVWindowCache(closes: closes, sessions: sessions, today: today)
         for expiry in selected {
             try Task.checkCancellation()

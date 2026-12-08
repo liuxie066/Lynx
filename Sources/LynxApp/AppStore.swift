@@ -755,7 +755,10 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                         outcome = try await customScan(config.port, market, marketStocks)
                     } else {
                         let pluginCfg = config.effectivePlugins.futuOpenD
-                        outcome = try await BrokerScanner(port: config.port).scan(
+                        outcome = try await BrokerScanner(
+                            port: config.port,
+                            historyCacheURL: preview ? nil : file.url.deletingLastPathComponent().appendingPathComponent("qfq-history-cache.json")
+                        ).scan(
                             market: market,
                             stocks: marketStocks,
                             defaults: config.effectiveMarketDefaults(for: market),
