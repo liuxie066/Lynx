@@ -150,6 +150,23 @@ private actor HeartbeatProbeStub {
     #expect(AppStore.formatOpenDVersion(installedVersion: nil, serverVersion: nil) == nil)
 }
 
+@Test @MainActor func marketRefreshKeepsOpenDConnectionStatusUnchanged() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = AppStore(preview: false, configurationURL: folder.appendingPathComponent("configuration.json"))
+    store.completeOnboarding(selectedIDs: ["hk.00700"])
+    store.lastHandshake = Date()
+    store.connectionFault = nil
+    store.connectionMessage = "已连接 · OpenD v10.12.7208"
+    store.scan = { _, _, _ in .closed("休市 · 保留历史结果") }
+
+    store.refresh()
+    while store.refreshing { try await Task.sleep(for: .milliseconds(5)) }
+
+    #expect(store.connectionMessage == "已连接 · OpenD v10.12.7208")
+    #expect(store.record(.hk).message == "休市 · 保留历史结果")
+}
+
 @Test @MainActor func backgroundHeartbeatConnectsThrottlesDetectsDropAndRecovers() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }

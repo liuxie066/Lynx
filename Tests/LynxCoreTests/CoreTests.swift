@@ -38,7 +38,9 @@ import Testing
     #expect(stock.csp.validationMessage(for: .csp) != nil)
     #expect(stock.cc.enabled == false)
     stock.cc.enabled = true
-    #expect(stock.cc.validationMessage(for: .cc) == nil) // No cost is required.
+    #expect(stock.cc.validationMessage(for: .cc) != nil)
+    stock.cc.minStrike = "380"
+    #expect(stock.cc.validationMessage(for: .cc) == nil)
     stock.csp.maxStrike = "200"; stock.csp.minStrike = "250"
     #expect(stock.csp.validationMessage(for: .csp) != nil)
     stock.csp.minStrike = "100"; stock.csp.minDTE = "1.5"
@@ -301,10 +303,17 @@ import Testing
     let spotWins = try EffectivePolicy(settings: cc, strategy: .cc, market: .us, spot: 140, averageCost: 120)
     #expect(spotWins.minStrike == 140)
 
-    // Blank configured minStrike still enforces averageCost*1.02 when holding position.
+    // Configured minStrike below averageCost*1.02 still enforces averageCost*1.02 when holding position.
+    cc.minStrike = "90"
+    let lowConfiguredWithCost = try EffectivePolicy(settings: cc, strategy: .cc, market: .us, spot: 100, averageCost: 120)
+    #expect(abs(lowConfiguredWithCost.minStrike - 122.4) < 1e-9)
+
+    // Enabled CC without minStrike fails validation.
     cc.minStrike = ""
-    let blankWithCost = try EffectivePolicy(settings: cc, strategy: .cc, market: .us, spot: 100, averageCost: 120)
-    #expect(abs(blankWithCost.minStrike - 122.4) < 1e-9)
+    #expect(cc.validationMessage(for: .cc) != nil)
+    #expect(throws: Error.self) {
+        _ = try EffectivePolicy(settings: cc, strategy: .cc, market: .us, spot: 100, averageCost: 120)
+    }
 }
 
 @Test func realAccountListExcludesSimulateAndMasksAccountIDs() throws {

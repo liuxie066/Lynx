@@ -101,12 +101,19 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         let configurationExisted = FileManager.default.fileExists(atPath: file.url.path)
         super.init()
         if preview {
-            for (market, codes) in [(Market.us, ["AAPL", "NVDA", "TSLA"]), (.hk, ["00700", "09988", "00981"])] {
-                for code in codes {
-                    if var stock = try? WatchStock(market: market, code: code) {
-                        stock.csp.enabled = true; stock.cc.enabled = true
-                        configuration.stocks.append(stock)
-                    }
+            let previewPresets: [(Market, String, String, String)] = [
+                (.us, "AAPL", "300", "370"),
+                (.us, "NVDA", "120", "160"),
+                (.us, "TSLA", "350", "440"),
+                (.hk, "00700", "320", "380"),
+                (.hk, "09988", "75", "95"),
+                (.hk, "00981", "22", "30")
+            ]
+            for (market, code, cspMax, ccMin) in previewPresets {
+                if var stock = try? WatchStock(market: market, code: code) {
+                    stock.csp.enabled = true; stock.csp.maxStrike = cspMax
+                    stock.cc.enabled = true; stock.cc.minStrike = ccMin
+                    configuration.stocks.append(stock)
                 }
             }
         } else {
@@ -340,7 +347,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         return serverPrefix.map { "v\($0)" }
     }
 
-    private func connectedOpenDMessage(serverVersion: Int) -> String {
+    private func connectedOpenDMessage(serverVersion: Int?) -> String {
         if let version = Self.formatOpenDVersion(installedVersion: openDInstallation?.version, serverVersion: serverVersion) {
             return "已连接 · OpenD \(version)"
         }
@@ -798,6 +805,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                           config.stocks == configuration.stocks else { break }
                     switch outcome {
                     case .closed(let message):
+                        let wasFaulted = connectionFault != nil
                         records[market.rawValue, default: MarketRecord()].message = message
                         records[market.rawValue]?.stale = true
                         records[market.rawValue]?.faultNotified = false
@@ -806,22 +814,28 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                         lastHeartbeatAt = Date()
                         heartbeatFaultNotified = false
                         connectionFault = nil
+                        if wasFaulted || Self.isUncheckedConnectionMessage(connectionMessage) {
+                            connectionMessage = connectedOpenDMessage(serverVersion: lastHandshakeServerVersion)
+                        }
                     case .result(let result):
                         let changed = records[market.rawValue, default: MarketRecord()].accept(result)
                         if let failure = result.connectionFailure { connectionFailed(failure, market: market) }
                         else {
+                            let wasFaulted = connectionFault != nil
                             records[market.rawValue]?.faultNotified = false
                             liveMarketOpen[market] = (true, Date())
                             lastHandshake = Date()
                             lastHeartbeatAt = Date()
                             heartbeatFaultNotified = false
                             connectionFault = nil
+                            if wasFaulted || Self.isUncheckedConnectionMessage(connectionMessage) {
+                                connectionMessage = connectedOpenDMessage(serverVersion: lastHandshakeServerVersion)
+                            }
                         }
                         if preferences.recommendationNotifications {
                             for strategy in changed { notify("\(market.title) \(strategy.rawValue) 前三推荐已变化", market: market, page: .options) }
                         }
                     }
-                    connectionMessage = "\(market.title)：\(record(market).message)"
                 } catch is CancellationError {
                     records[market.rawValue, default: MarketRecord()].stale = true
                     records[market.rawValue]?.message = "刷新已取消 · 保留历史结果"

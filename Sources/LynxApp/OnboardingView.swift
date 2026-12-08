@@ -223,7 +223,7 @@ struct OnboardingView: View {
         }
         guard existing.cc.enabled else { return "未开启" }
         let strike = existing.cc.minStrike.trimmingCharacters(in: .whitespacesAndNewlines)
-        return strike.isEmpty ? "自动" : "≥ \(strike) \(existing.market.currency)"
+        return strike.isEmpty ? "待设置" : "≥ \(strike) \(existing.market.currency)"
     }
 
     private func stepTitle(_ step: String, _ title: String, _ detail: String) -> some View {

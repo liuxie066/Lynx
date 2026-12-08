@@ -13,7 +13,9 @@ func evidence(strategy: Strategy = .csp, id: String = "us.TEST1", shares: Int? =
                    cnyRate: 7, earningsBlocked: false, receivedAt: Date())
 }
 func policy(strategy: Strategy = .csp, market: Market = .us) throws -> EffectivePolicy {
-    var settings = StrategySettings(); settings.enabled = true; settings.maxStrike = strategy == .csp ? "100" : ""
+    var settings = StrategySettings(); settings.enabled = true
+    settings.maxStrike = strategy == .csp ? "100" : ""
+    settings.minStrike = strategy == .cc ? "100" : ""
     return try EffectivePolicy(settings: settings, strategy: strategy, market: market, spot: 100)
 }
 @Test func fixedInputsMatchOMGoldenMetrics() throws {
@@ -157,6 +159,7 @@ func saved040DeltaConfigurationStillAllows040(strategy: Strategy) throws {
     var settings = StrategySettings()
     settings.enabled = true
     settings.maxStrike = strategy == .csp ? "100" : ""
+    settings.minStrike = strategy == .cc ? "100" : ""
     let p = try EffectivePolicy(settings: settings, strategy: strategy, market: .us, spot: 100, defaults: defaults)
     #expect(p.maxDelta == 0.40)
     var e = evidence(strategy: strategy)

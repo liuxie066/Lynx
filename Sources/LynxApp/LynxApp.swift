@@ -318,7 +318,7 @@ struct RootView: View {
     private var sidebarStatusColor: Color {
         if store.preview { return .secondary }
         if !store.futuPluginEnabled { return .secondary }
-        if store.installingOpenD || store.checking || store.refreshing { return Theme.accent }
+        if store.installingOpenD || store.checking { return Theme.accent }
         if store.openDInstallation == nil { return .secondary }
         if store.connectionFault != nil { return Theme.error }
         if store.isOpenDConnected { return Theme.success }
@@ -330,7 +330,6 @@ struct RootView: View {
         if store.installingOpenD { return "正在安装 OpenD…" }
         if !store.futuPluginEnabled { return "OpenD 插件已停用" }
         if store.openDInstallation == nil { return "OpenD 未安装" }
-        if store.refreshing { return store.progress.isEmpty ? "正在刷新…" : store.progress }
         if store.checking { return "正在检查本机 OpenD…" }
         if store.isOpenDConnected, AppStore.isUncheckedConnectionMessage(store.connectionMessage) {
             return "OpenD 已连接"
@@ -562,6 +561,79 @@ struct MarketPicker: View {
     }
 }
 
+@MainActor private final class FocusAwareTextField: NSTextField {
+    var inactivePlaceholder: String = "" {
+        didSet { updatePlaceholderVisibility() }
+    }
+    private var isFocused = false
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            isFocused = true
+            updatePlaceholderVisibility()
+        }
+        return accepted
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        isFocused = false
+        updatePlaceholderVisibility()
+    }
+
+    func updatePlaceholderVisibility() {
+        let active = isFocused || currentEditor() != nil
+        let desired: String? = active ? nil : inactivePlaceholder
+        if placeholderString != desired {
+            placeholderString = desired
+        }
+    }
+}
+
+struct FocusHidingTextField: View {
+    let placeholder: String
+    @Binding var text: String
+    var alignment: TextAlignment = .trailing
+    var weight: Font.Weight = .regular
+    var monospacedDigits = true
+    var disabled = false
+    var accessibilityLabel: String? = nil
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        let field = TextField(isFocused ? "" : placeholder, text: $text)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13, weight: weight))
+            .multilineTextAlignment(alignment)
+            .focused($isFocused)
+            .disabled(disabled)
+            .accessibilityLabel(accessibilityLabel ?? placeholder)
+        if monospacedDigits {
+            field.monospacedDigit()
+        } else {
+            field
+        }
+    }
+}
+
+struct FocusHidingNumberField: View {
+    let placeholder: String
+    @Binding var value: Double
+    var accessibilityLabel: String
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField(isFocused ? "" : placeholder, value: $value, format: .number)
+            .textFieldStyle(.plain)
+            .font(.system(size: 13))
+            .monospacedDigit()
+            .multilineTextAlignment(.trailing)
+            .focused($isFocused)
+            .accessibilityLabel(accessibilityLabel)
+    }
+}
+
 struct RoundedInput: NSViewRepresentable {
     let placeholder: String
     @Binding var text: String
@@ -574,7 +646,7 @@ struct RoundedInput: NSViewRepresentable {
     var onCancel: (() -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+        let field = FocusAwareTextField()
         field.isBezeled = !borderless
         field.isBordered = false
         field.drawsBackground = !borderless
@@ -590,17 +662,23 @@ struct RoundedInput: NSViewRepresentable {
         field.delegate = context.coordinator
         field.cell?.usesSingleLineMode = true
         field.cell?.isScrollable = true
+        field.inactivePlaceholder = placeholder
         return field
     }
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.parent = self
-        field.placeholderString = placeholder
+        if let focusAware = field as? FocusAwareTextField {
+            focusAware.inactivePlaceholder = placeholder
+        } else {
+            field.placeholderString = placeholder
+        }
         field.isEnabled = enabled
         field.alignment = alignment
         field.setAccessibilityLabel(label)
         if field.stringValue != text { field.stringValue = text }
         if !enabled, field.currentEditor() != nil {
             field.window?.makeFirstResponder(nil)
+            (field as? FocusAwareTextField)?.updatePlaceholderVisibility()
         }
         if enabled, focusTrigger != context.coordinator.lastFocusTrigger {
             context.coordinator.lastFocusTrigger = focusTrigger
@@ -608,6 +686,7 @@ struct RoundedInput: NSViewRepresentable {
                 guard field.isEnabled, let window = field.window else { return }
                 window.makeFirstResponder(field)
                 field.selectText(nil)
+                (field as? FocusAwareTextField)?.updatePlaceholderVisibility()
             }
         }
     }
