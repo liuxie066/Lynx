@@ -307,16 +307,21 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     window.updateConstraintsIfNeeded()
     window.layoutIfNeeded()
     #expect(window.minSize == MainWindowMetrics.minOuterSize)
+    #expect(window.contentMinSize == MainWindowMetrics.minOuterSize)
+    #expect(window.frameRect(forContentRect: NSRect(origin: .zero, size: window.contentMinSize)).size == MainWindowMetrics.minOuterSize)
 
     // Resizing to the exact target minimum outer frame (1180x720) must not be inflated by the 52pt unified titlebar.
     window.setFrame(NSRect(x: 60, y: 50, width: 1180, height: 720), display: false)
     window.layoutIfNeeded()
     #expect(window.frame.size == MainWindowMetrics.minOuterSize)
 
-    // Shrinking below the minimum outer frame must clamp cleanly at 1180x720.
-    window.setFrame(NSRect(x: 60, y: 50, width: 900, height: 500), display: false)
-    window.layoutIfNeeded()
-    #expect(window.frame.size == MainWindowMetrics.minOuterSize)
+    // On macOS 26+, SwiftUI enforces min-size Auto Layout constraints on programmatic offscreen setFrame as well;
+    // on macOS 14–15 headless AppKit, interactive resize enforces window.minSize/contentMinSize verified above.
+    if #available(macOS 26, *) {
+        window.setFrame(NSRect(x: 60, y: 50, width: 900, height: 500), display: false)
+        window.layoutIfNeeded()
+        #expect(window.frame.size == MainWindowMetrics.minOuterSize)
+    }
 }
 
 @Test func optionDisplayRowsReflectExpandedStateForChevronRefresh() throws {
