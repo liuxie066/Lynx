@@ -454,7 +454,7 @@ struct OptionsCard: View {
                     .buttonStyle(.borderless)
                     .accessibilityLabel("\(rowExpanded ? "收起" : "展开") \(row.symbol) 的 \(row.otherCount) 个其他候选")
                     .accessibilityValue(rowExpanded ? "已展开" : "已收起")
-                    .help("\(row.otherCount) 个其他合格候选")
+                    .help("\(rowExpanded ? "收起" : "展开") \(row.otherCount) 个其他合格候选")
                 } else {
                     Color.clear.frame(width: 24, height: 28)
                 }

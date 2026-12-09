@@ -70,6 +70,7 @@ private struct InfoPopoverButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help("查看\(title)说明")
         .accessibilityLabel("查看\(title)说明")
         .popover(isPresented: $presented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
@@ -107,6 +108,15 @@ struct ConfigurationPage: View {
     @ViewState<String> private var addCCMaxStrike = ""
     @ViewState<String?> private var addError = nil
     @ViewState<UUID?> private var activeAddToken = nil
+    @ViewState<WatchStock?> private var pendingDeleteStock = nil
+
+    private var deleteAlertTitle: String {
+        guard let stock = pendingDeleteStock else { return "删除关注标的？" }
+        if let name = stock.name, !name.isEmpty {
+            return "删除关注标的 \(stock.code)（\(name)）？"
+        }
+        return "删除关注标的 \(stock.code)？"
+    }
 
     var body: some View {
         let marketDefaults = store.marketDefaults(store.market)
@@ -148,7 +158,8 @@ struct ConfigurationPage: View {
                     if store.stocks.isEmpty {
                         EmptyState(symbol: "plus.circle", title: "还没有关注股票", detail: "添加股票并设定行权价，DTE 自动按市场默认填入。")
                     }
-                    ForEach(store.stocks) { stock in
+                    let stocks = store.stocks
+                    ForEach(Array(stocks.enumerated()), id: \.element.id) { index, stock in
                         ConfigurationRow(
                             code: stock.code,
                             name: stock.name,
@@ -156,24 +167,39 @@ struct ConfigurationPage: View {
                             strategy: strategy,
                             defaults: marketDefaults,
                             settings: store.settings(stockID: stock.id, strategy: strategy),
-                            onRemove: { store.removeStock(stock.id) }
+                            onRequestRemove: { pendingDeleteStock = stock }
                         )
-                        .contextMenu { Button("移除关注股票", role: .destructive) { store.removeStock(stock.id) } }
-                        Divider()
+                        .contextMenu {
+                            Button("删除关注标的…", role: .destructive) { pendingDeleteStock = stock }
+                        }
+                        if index < stocks.count - 1 {
+                            Divider()
+                        }
                     }
-                    Text(strategy == .csp
-                         ? "最高行权价为必填项（接货上限）；空白 DTE 默认美股 7–60 天、港股 7–90 天。"
-                         : "最低行权价为必填项（卖出下限）；未开启持仓校验时不低于现价，开启实盘持仓校验时同时不低于持仓平均成本 × 1.02。")
-                        .font(Theme.Typography.secondary())
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, Theme.inset)
-                        .padding(.vertical, 13)
                 }
             }
         }
         .sheet(isPresented: $adding) {
             addStockSheet
+        }
+        .alert(
+            deleteAlertTitle,
+            isPresented: Binding(
+                get: { pendingDeleteStock != nil },
+                set: { presented in if !presented { pendingDeleteStock = nil } }
+            ),
+            presenting: pendingDeleteStock
+        ) { stock in
+            Button("删除", role: .destructive) {
+                pendingDeleteStock = nil
+                store.removeStock(stock.id)
+                store.showToast("已删除关注标的 \(stock.code)")
+            }
+            Button("取消", role: .cancel) {
+                pendingDeleteStock = nil
+            }
+        } message: { _ in
+            Text("将同时移除该标的在 CSP 与 CC 中的监控配置与自定义门槛，此操作不可撤销。如仅需暂停当前策略，关闭左侧开关即可。")
         }
         .onChange(of: adding) { _, open in
             store.isAddingStock = open || resolving
@@ -441,6 +467,7 @@ private struct UniversalFilterCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .help("\(expanded ? "收起" : "展开")\(market.title)筛选门槛")
                 .accessibilityLabel("\(expanded ? "收起" : "展开")\(market.title)通用配置")
                 .accessibilityValue(expanded ? "已展开" : "已收起")
             }
@@ -594,10 +621,11 @@ private struct UniversalDecimalField: View {
 
 private enum ConfigTableLayout {
     static let spacing: CGFloat = 18
-    static let symbolWidth: CGFloat = 132
-    static let enabledWidth: CGFloat = 60
+    static let symbolWidth: CGFloat = 124
+    static let enabledWidth: CGFloat = 56
     static let inputWidth: CGFloat = 116
-    static let actionWidth: CGFloat = 96
+    static let actionWidth: CGFloat = 130
+    static let customizeWidth: CGFloat = 92
 }
 
 private struct ConfigurationHeader: View {
@@ -639,11 +667,38 @@ private struct ConfigurationRow: View {
     let strategy: Strategy
     let defaults: MarketFilterDefaults
     @Binding var settings: StrategySettings
-    let onRemove: () -> Void
+    let onRequestRemove: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
     @ViewState<Bool> private var expanded = false
+    @ViewState<Bool> private var guidedRequiredStrike = false
+    @ViewState<Int> private var requiredFocusTrigger = 0
+    @ViewState<String?> private var focusedField = nil
 
     var body: some View {
         let count = settings.overrideCount
+        let canEnable = settings.canEnable(for: strategy)
+        let isSwitchLocked = !settings.enabled && !canEnable
+        let requiredFieldTitle = strategy.requiredStrikeLabel
+        let showGuidedHint = guidedRequiredStrike && !canEnable
+        let enabledBinding = Binding<Bool>(
+            get: { settings.enabled },
+            set: { newValue in
+                if newValue && !settings.canEnable(for: strategy) {
+                    guidedRequiredStrike = true
+                    requiredFocusTrigger += 1
+                    return
+                }
+                settings.enabled = newValue
+                if newValue {
+                    guidedRequiredStrike = false
+                }
+            }
+        )
+        let inlineMessage = settings.validationMessage(for: strategy)
+            ?? (showGuidedHint ? "请先填写\(requiredFieldTitle)，填写后即可开启" : nil)
+
+        let disabledRowOpacity: Double = colorScheme == .dark ? 0.68 : 0.55
+        let lockedSwitchOpacity: Double = colorScheme == .dark ? 0.60 : 1.0
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: ConfigTableLayout.spacing) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -653,42 +708,62 @@ private struct ConfigurationRow: View {
                     }
                 }
                 .frame(width: ConfigTableLayout.symbolWidth, alignment: .leading)
-                .opacity(settings.enabled ? 1 : 0.5)
-                Toggle("启用 \(code) \(strategy.rawValue)", isOn: $settings.enabled)
+                .opacity(settings.enabled ? 1 : disabledRowOpacity)
+                Toggle("启用 \(code) \(strategy.rawValue)", isOn: enabledBinding)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .tint(Theme.accentProminent)
                     .controlSize(.small)
-                    .frame(width: ConfigTableLayout.enabledWidth, alignment: .leading)
-                parameter("最低行权价", text: $settings.minStrike)
-                    .opacity(settings.enabled ? 1 : 0.5)
-                parameter("最高行权价", text: $settings.maxStrike)
-                    .opacity(settings.enabled ? 1 : 0.5)
-                parameter("最短 DTE", text: $settings.minDTE)
-                    .opacity(settings.enabled ? 1 : 0.5)
-                parameter("最长 DTE", text: $settings.maxDTE)
-                    .opacity(settings.enabled ? 1 : 0.5)
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(count > 0 ? "已覆盖 \(count) 项" : "自定义")
-                            .font(Theme.Typography.secondary(count > 0 ? .semibold : .regular))
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(Theme.Typography.disclosureChevron)
+                    .disabled(isSwitchLocked)
+                    .opacity(isSwitchLocked ? lockedSwitchOpacity : 1)
+                    .overlay {
+                        if isSwitchLocked {
+                            Button {
+                                guidedRequiredStrike = true
+                                requiredFocusTrigger += 1
+                            } label: {
+                                Color.clear.contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("请先填写\(requiredFieldTitle)后开启")
+                            .accessibilityLabel("请先填写\(requiredFieldTitle)后再开启 \(code) \(strategy.rawValue)")
+                        }
                     }
-                    .padding(.horizontal, count > 0 ? 8 : 0)
-                    .padding(.vertical, count > 0 ? 3 : 0)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(count > 0 ? Theme.selection : .clear)
+                    .frame(width: ConfigTableLayout.enabledWidth, alignment: .leading)
+                parameter("最低行权价", text: $settings.minStrike, showGuidedHint: showGuidedHint)
+                parameter("最高行权价", text: $settings.maxStrike, showGuidedHint: showGuidedHint)
+                parameter("最短 DTE", text: $settings.minDTE, showGuidedHint: showGuidedHint)
+                parameter("最长 DTE", text: $settings.maxDTE, showGuidedHint: showGuidedHint)
+                HStack(spacing: 10) {
+                    DestructiveIconButton(
+                        symbol: "trash",
+                        help: "删除关注标的 \(code)",
+                        accessibilityLabel: "删除关注标的 \(code)",
+                        action: onRequestRemove
                     )
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(count > 0 ? "已覆盖 \(count) 项" : "自定义")
+                                .font(Theme.Typography.secondary(count > 0 ? .semibold : .regular))
+                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                .font(Theme.Typography.disclosureChevron)
+                        }
+                        .padding(.horizontal, count > 0 ? 8 : 0)
+                        .padding(.vertical, count > 0 ? 3 : 0)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(count > 0 ? Theme.selection : .clear)
+                        )
+                    }
+                    .buttonStyle(HoverTextButtonStyle(horizontalPadding: count > 0 ? 0 : 6, verticalPadding: count > 0 ? 0 : 3))
+                    .frame(width: ConfigTableLayout.customizeWidth, alignment: .trailing)
+                    .foregroundStyle(count > 0 ? Theme.accent : .secondary)
+                    .accessibilityLabel("\(code) \(strategy.rawValue) 自定义筛选门槛")
+                    .accessibilityValue(expanded ? "已展开" : "已收起")
                 }
-                .buttonStyle(HoverTextButtonStyle(horizontalPadding: count > 0 ? 0 : 6, verticalPadding: count > 0 ? 0 : 3))
                 .frame(width: ConfigTableLayout.actionWidth, alignment: .trailing)
-                .foregroundStyle(count > 0 ? Theme.accent : .secondary)
-                .accessibilityLabel("\(code) \(strategy.rawValue) 自定义筛选门槛")
-                .accessibilityValue(expanded ? "已展开" : "已收起")
             }
             .padding(.horizontal, Theme.inset)
             .frame(minHeight: 72)
@@ -725,11 +800,6 @@ private struct ConfigurationRow: View {
                         .font(Theme.Typography.secondary())
                         .foregroundStyle(Theme.accent)
                         .disabled(count == 0 && settings.advanced == nil)
-                        Button("移除关注", role: .destructive, action: onRemove)
-                            .buttonStyle(HoverTextButtonStyle())
-                            .font(Theme.Typography.secondary())
-                            .foregroundStyle(Theme.error)
-                            .padding(.leading, 8)
                     }
                 }
                 .padding(.horizontal, Theme.inset)
@@ -740,12 +810,22 @@ private struct ConfigurationRow: View {
                 }
             }
 
-            if let message = settings.validationMessage(for: strategy) {
+            if let message = inlineMessage {
                 Label(message, systemImage: "exclamationmark.circle")
                     .font(Theme.Typography.secondary())
                     .foregroundStyle(Theme.warning)
                     .padding(.horizontal, Theme.inset)
                     .padding(.bottom, 14)
+            }
+        }
+        .onChange(of: canEnable) { _, unlocked in
+            if unlocked {
+                guidedRequiredStrike = false
+            }
+        }
+        .onDisappear {
+            if settings.enabled && !settings.canEnable(for: strategy) {
+                settings.enabled = false
             }
         }
     }
@@ -817,23 +897,47 @@ private struct ConfigurationRow: View {
         )
     }
 
-    private func parameter(_ label: String, text: Binding<String>) -> some View {
+    private func parameter(_ label: String, text: Binding<String>, showGuidedHint: Bool) -> some View {
+        let isRequired = (strategy == .csp && label == "最高行权价") || (strategy == .cc && label == "最低行权价")
         let placeholder: String
         if label == "最短 DTE" {
             placeholder = "\(market.defaultMinDTE)"
         } else if label == "最长 DTE" {
             placeholder = "\(market.defaultMaxDTE)"
-        } else if (strategy == .csp && label == "最高行权价") || (strategy == .cc && label == "最低行权价") {
+        } else if isRequired {
             placeholder = "必填"
         } else {
             placeholder = "自动"
         }
-        return TahoeInputContainer(height: 32) {
+        let isWarning = isRequired && showGuidedHint
+        let isFocused = focusedField == label
+        let disabledOpacity: Double = colorScheme == .dark ? 0.68 : 0.55
+        return TahoeInputContainer(borderColor: isWarning ? Theme.warning : nil, height: 32) {
             RoundedInput(
                 placeholder: placeholder,
                 text: text,
                 label: "\(code) \(strategy.rawValue) \(label)",
-                borderless: true
+                borderless: true,
+                focusTrigger: isRequired ? requiredFocusTrigger : 0,
+                onSubmit: isRequired ? {
+                    if settings.enabled && !settings.canEnable(for: strategy) {
+                        settings.enabled = false
+                    }
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                } : nil,
+                onFocusChange: { focused in
+                    if focused {
+                        focusedField = label
+                    } else {
+                        if focusedField == label { focusedField = nil }
+                        if isRequired {
+                            if settings.enabled && !settings.canEnable(for: strategy) {
+                                settings.enabled = false
+                            }
+                            guidedRequiredStrike = false
+                        }
+                    }
+                }
             )
             .frame(height: 20)
             Text(label.contains("DTE") ? "天" : market.currency)
@@ -843,6 +947,7 @@ private struct ConfigurationRow: View {
         }
         .frame(width: ConfigTableLayout.inputWidth)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .opacity((settings.enabled || isFocused || isWarning) ? 1 : disabledOpacity)
     }
 }
 

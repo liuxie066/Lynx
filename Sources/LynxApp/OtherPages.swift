@@ -84,6 +84,7 @@ struct PluginsPage: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
+                    .help("\(futuExpanded ? "收起" : "展开")富途 / moomoo 配置")
                     .accessibilityLabel("\(futuExpanded ? "收起" : "展开")富途 / moomoo 配置")
                     .accessibilityValue(futuExpanded ? "已展开" : "已收起")
                 }
@@ -851,7 +852,7 @@ struct AIPage: View {
     }
 }
 
-private struct DestructiveIconButton: View {
+struct DestructiveIconButton: View {
     let symbol: String
     let help: String
     let accessibilityLabel: String
