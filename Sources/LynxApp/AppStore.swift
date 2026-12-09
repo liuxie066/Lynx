@@ -105,7 +105,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     var terminateApp: () -> Void = { NSApp.terminate(nil) }
     var appBundleURL: URL = Bundle.main.bundleURL
     var currentAppVersion: String = AppUpdater.normalizedVersion(
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.0.6"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.0.7"
     )
 
     static let heartbeatInterval: TimeInterval = 60
