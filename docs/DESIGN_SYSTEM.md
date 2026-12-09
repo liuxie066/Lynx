@@ -13,12 +13,12 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 ### 1.1 核心原则
 1. **原生优先，必要处以 AppKit 补齐细节**：窗口外观、侧栏毛玻璃、表格虚拟化、焦点环、开关、下拉选择器与弹窗尽量沿用系统能力；仅在 SwiftUI 原生封装存在瑕疵时（如标题栏可拖拽冲突、表格表头对齐、获焦隐藏底纹词）用轻量 `NSViewRepresentable` 桥接。
 2. **信息层级靠排版与字重，而非靠炫色与卡片套娃**：正文、金额、收益率一律以中性主文字色 + 等宽数字呈现；不以红/绿暗示交易买卖方向或收益好坏。
-3. **单一主操作焦点**：同一视图/弹窗内最多出现一个实心主按钮（`.borderedProminent` + `Theme.accentProminent`），其余操作降级为 `.bordered` 或 `.borderless` / `.plain`。
+3. **单一主操作焦点**：同一视图/弹窗内最多出现一个实心主按钮（`.lynxPrimary`），其余操作降级为亮白键帽次按钮（`.lynxSecondary`）或无边框文字按钮（`HoverTextButtonStyle`）。
 4. **语义先于装饰**：任何状态（开市/休市/连接异常/已安装/待设置）都必须同时包含明确文字，不得仅靠色点传达；所有自定义图标遵循统一 `1.45pt` 线性几何规范。
 
 ### 1.2 明确禁止的「AI 味」反模式
 - ❌ **禁止卡片套卡片**：不在 `Card` 内部再嵌套带边框/圆角的次级卡片；次级展开区统一使用**全宽下沉底色**（`Theme.subtle`）+ `1pt` 水平分割线。
-- ❌ **禁止紫蓝渐变、外发光、重阴影玻璃拟态**：内容卡片本身**不加投影**，仅靠 `1pt` 细边框与画布底色形成层次（仅顶部悬浮 Toast 胶囊允许轻微阴影 `radius: 8, y: 3, black 8%`）。
+- ❌ **禁止紫蓝渐变、外发光、重阴影玻璃拟态**：严禁在界面上堆砌单层脏灰大模糊阴影或霓虹外发光；全应用统一使用 [ElevationSystem.swift](../Sources/LynxApp/ElevationSystem.swift) 生成的克制多层物理阴影层级（`ElevationProfile.lynxDefault`），浅色模式用冷墨低透明多层投影、深色模式用暗底锚定 + 极淡顶部高光棱线协同建立清晰海拔秩序。
 - ❌ **禁止到处贴装饰性图标**：页面标题、策略标题、空状态标题、普通按钮默认纯文字呈现，不为每行文字硬配 SF Symbol。
 - ❌ **禁止使用不透明色降透明度表达错误/禁用**：禁用交由 `.disabled(true)` 或专用次要底色，错误文字必须保持完整可读对比度。
 
@@ -73,6 +73,25 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 | `Theme.error` | `#B42332` / `#F78C96` | 9% / 13% | 连接异常、刷新/安装/更新失败、破坏性文字按钮 |
 
 > **克制规则**：正常状态（如「开市」「可以使用」「已连接」）在标签文字处优先保持 `.secondary`，仅用 `6pt` 状态圆点表达状态色，避免整屏染绿；仅在需要用户注意的 `warning` / `error` 状态才将状态文字着色。主窗口（`OptionPresentation.statusBadge`）与菜单栏 Popover（`MenuBarPresentation.statusBadge`）共享同一套 `StatusTone`（`.neutral` / `.accent` / `.success` / `.warning` / `.error`）状态语义，并在状态徽章已为「历史参考」时自动隐藏右侧重复的 `· 历史参考` 后缀。
+
+### 2.5 阴影与海拔层级系统（`ElevationProfile.lynxDefault`）
+
+全应用默认启用定义于 [ElevationSystem.swift](../Sources/LynxApp/ElevationSystem.swift) 的多层光学阴影算法（通过 `Theme.elevation` 与 SwiftUI 环境键 `\.lynxElevationProfile` 统一注入，禁止在业务视图中散落裸 `.shadow(...)`）：
+
+- **物理合成算法**：
+  1. **统一顶光源**：全局固定 `(lightX = 0, lightY = 1.0)` 正上方微前向光源。
+  2. **双相幂律分层（Contact + Exponential Penumbra）**：第 $i$ 层按 $t_i = i / (N-1)$ 幂律递推位移 $y_i = y_{\text{contact}} + (y_{\max} - y_{\text{contact}}) \cdot t_i^{p_y}$ 与模糊半径 $r_i = r_{\text{contact}} + (r_{\max} - r_{\text{contact}}) \cdot t_i^{p_r}$，首层锚定边缘（Contact Shadow），后续层逐级柔化扩散。
+  3. **Porter-Duff 能量守恒预算**：给定层级总不透明度预算 $A$ 与归一化权重 $\sum u_i = 1$，单层透明度按 $\alpha_i = 1 - (1 - A)^{u_i}$ 精确求解，保证 $1 - \prod(1 - \alpha_i) \equiv A$，绝不因叠层产生发黑发脏。
+  4. **色相继承与明暗协同**：浅色模式使用继承自冷灰画布 `#F5F5F7` 的冷石墨墨色 `#141923`；深色模式使用 `#000000` 暗底锚定并叠加 `1pt` 顶部微高光棱线（`lynxTopRimHighlight`）；开启系统「增强对比度」时自动将阴影收敛至 `35%` 并由高对比边框主导边界。
+  5. **渲染性能约束**：`.lynxElevation(_:)` 仅施加于轻量背景 `Shape`（位于内容 `.clipShape` 之外），绝不对包含原生表格/滚动列表的子树直接施加多层 `.shadow()`。
+
+| 层级 Token | 层数 | `y` 区间 | `radius` 区间 | Light / Dark 总预算 | Dark 顶部高光 | 适用组件（全页覆盖） |
+| --- | --- | --- | --- | --- | --- | --- |
+| **L0 · `.flat`** | `0` | — | — | `0% / 0%` | `0%` | 主画布 `Theme.canvas`、侧栏、展开子行 `Theme.subtle`、分段轨道、输入框 `TahoeInputContainer`、告警横幅 |
+| **L1 · `.control`** | `2` | `0.5 → 1.5pt` | `0.75 → 3.0pt` | `8.5% / 30%` | `9%` | `MarketPicker` 与 `MenuBarMarketPicker` 激活滑块、`AppearanceOptionTile` 微缩卡片 |
+| **L2 · `.card`** | `3` | `0.5 → 4.5pt` | `1.0 → 12.0pt` | `6.8% / 28%` | `7%` | 全局 `Card`（期权雷达 / 监控配置 / 插件 / AI 集成 / 设置 / 新手引导） |
+| **L3 · `.stickyChrome`** | `3` | `1.0 → 8.0pt` | `1.5 → 18.0pt` | `9.5% / 36%`（× 滚动进度） | `0%` | `52pt` 一体化浮层顶栏（随 `scrollEdgeProgress` `0→1` 仅向下投射，静止零阴影） |
+| **L4 · `.floating`** | `4` | `1.0 → 14.0pt` | `1.5 → 28.0pt` | `15% / 48%` | `10%` | 顶部悬浮胶囊 Toast 及独立悬浮气泡 |
 
 ---
 
@@ -139,7 +158,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
     - `期权雷达`：左锚 `[期权雷达]` + `[美股 | 港股]`，右锚 `OptionsToolbarControls`（行情状态簇 + 刷新间隔 + `立即刷新`）；
     - `监控配置`：左锚 `[监控配置]` + `[美股 | 港股]`，右锚 `#176ED6` 主按钮 `添加股票`（`⌘N`）；
     - `插件 / AI 集成 / 设置`：保持纯净左锚页标题，零多余控件。
-  - **渐进滚动边缘过渡（Scroll Edge Effect）**：通过 `ScrollOffsetPreferenceKey` 追踪滚动偏移（`0 → 14pt` 映射 `scrollEdgeProgress: 0 → 1`）：静止在顶部时顶栏与 `Theme.canvas` 无缝融为一体、**零硬分割线**；内容滚入顶栏下方后平滑浮现 `ToolbarVibrancyBackground`（`NSVisualEffectView`, `material: .headerView`, `blendingMode: .withinWindow`）+ `1pt Theme.divider` 细线 + `8pt` 顶部柔化渐变；系统开启「减少透明度」时自动退回不透明 `Theme.canvas` + 细分割线。
+  - **渐进滚动边缘过渡（Scroll Edge Effect）**：通过 `ScrollOffsetPreferenceKey` 追踪滚动偏移（`0 → 14pt` 映射 `scrollEdgeProgress: 0 → 1`）：静止在顶部时顶栏与 `Theme.canvas` 无缝融为一体、**零硬分割线与零阴影**；内容滚入顶栏下方后平滑浮现 `ToolbarVibrancyBackground`（`NSVisualEffectView`, `material: .headerView`, `blendingMode: .withinWindow`）+ `1pt Theme.divider` 细线 + 仅向下投射的 **L3 `.stickyChrome`** 3 层阴影（裁剪于顶栏底缘以下，不向毛玻璃上溢或向侧栏横溢）；系统开启「减少透明度」时自动退回不透明 `Theme.canvas` + 细分割线与阴影。
 - **固定位置侧栏开关（`SidebarToggleNSButton`）**：
   - 尺寸 `26×26 pt`，居中于 `52pt` 顶栏内（与交通灯对齐于 `y = 26pt`），固定于 `.padding(.leading, 82)`（紧邻红黄绿交通灯右侧），通过 AppKit `NonDraggableButton` 覆写 `mouseDownCanMoveWindow = false` 防止点击被窗口拖拽吞掉；悬停底色为 `labelColor` @ 8%（圆角 `6pt`）。
 
@@ -178,21 +197,24 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 | 分段器外/内圆角 | 外 `8pt` / 内 `6pt`（主界面与 Popover 统一） | `MarketPicker` / `MenuBarMarketPicker` |
 | 侧栏选中项 & 输入框圆角 | `7pt`（`.continuous`） | 导航项、`TahoeInputContainer` |
 | 外观缩略图圆角 | 内图 `9pt`，外选中环 `12pt`（`2pt` 线宽） | `AppearanceOptionTile` |
-| 胶囊形状 | `Capsule(style: .continuous)` | 顶部 Toast、「已自定义」微标 |
+| 胶囊形状 | `Capsule(style: .continuous)` | 实体按钮（`.lynxPrimary` / `.lynxSecondary`）、顶部 Toast、「已自定义」微标 |
 
 ---
 
 ## 6. 核心组件库与交互模式（Components & Patterns）
 
 ### 6.1 基础容器与标题
-- **`Card`**：`Theme.panel` 底色 + `10pt` 连续圆角 + `1pt` `Theme.border` 描边（开启「增强对比度」时加深为 `Color.primary.opacity(0.6)`），内部使用 `Divider()` 分隔区块。
+- **`Card`**：`Theme.panel` 底色 + `10pt` 连续圆角 + **L2 `.card`** 3 层克制阴影（施加于内容 `.clipShape` 之外的背景形）+ 深色模式顶部 `1pt` 微高光棱线 + `1pt` `Theme.border` 描边（开启「增强对比度」时加深为 `Color.primary.opacity(0.6)` 并收敛阴影），内部使用 `Divider()` 分隔区块。
 - **`StrategyHeader`**：最小高度 `52pt`，左侧 `strategy.rawValue`（`16pt .semibold`）+ `strategy.title`（`12pt .secondary`），右侧等宽统计摘要（`12pt .secondary`）。
 - **`pageSectionTitle`**：`13pt .semibold .secondary`，`padding(.top, 4)`，置于卡片外左上角。
 - **`EmptyState`**：无冗余大图标，仅居中展示标题（`14pt .medium`）+ 说明（`12pt .secondary`），垂直内边距 `20pt`；无合格候选时附带 `前往监控配置调整参数 →` 快捷链接。
-- **`HoverTextButtonStyle`**：所有 `.borderless` 文字按钮统一采用 `5pt` 圆角 + `Theme.hoverFill` 悬停胶囊底色，明确区分可点击文字与静态说明。
+- **`LynxButtonStyle`（全应用三档胶囊按钮规范）**：替代系统浅色模式下易与禁用态混淆的灰底 `.bordered`，所有实体按钮统一采用 **`Capsule(style: .continuous)` 胶囊形态**（与 `7pt` 矩形输入框和 `10pt` 卡片自然拉开形态区分）+ **`0.5pt` 极细边框** + **轻微上下光泽渐变** + **L1 `.control` 2 层阴影**，自动响应 `@Environment(\.controlSize)`（`.regular` `28pt / 14pt` 水平留白、`.large` `36pt / 20pt`、`.small` `24pt / 11pt`）：
+  - **Primary（`.lynxPrimary`）**：冰川蓝微渐变（Light `#0E75E8 → #0061CE` / Dark `#247EE8 → #1567CC`）+ 顶部 `0.75pt` 柔和内高光 + `0.5pt` 收边 + L1 阴影，用于主操作（如「添加股票」「开始配置」「保存」「下载并安装 OpenD」）；
+  - **Secondary（`.lynxSecondary`）**：浅色模式为**柔白微光泽胶囊（`#FFFFFF → #F5F6F9`）** + `0.5pt` 极细冷灰框（`#141923 @ 16%`）+ 顶部柔和内高光 + L1 阴影（悬停 `#FFFFFF → #EEF0F5` / 框 `24%`，按下反向微凹 `#EAECEF → #F2F3F6` 且阴影压收至 `25%`）；深色模式为抬升石墨渐变 `#36383F → #2A2C31` + `0.5pt` `#FFFFFF @ 14%` 细框 + 顶部高光棱线 + L1 阴影；**禁用态**退回平凹浅灰（Light `#ECEEF1` / Dark `#222326`）+ 弱框 + 零阴影 + `38%` 文字，可点与禁用一眼分明；
+  - **Tertiary（`HoverTextButtonStyle`）**：所有轻量文字按钮统一采用透明常态 + `5pt` 圆角 `Theme.hoverFill` 悬停胶囊底色，零阴影。
 
 ### 6.2 市场切换器（`MarketPicker` & `MenuBarMarketPicker`）
-- 双段分段控件（`美股` / `港股`），轨道 `Theme.segmentTrack` + `1pt` `Theme.divider`，激活滑块 `Theme.segmentActive` + `0.5pt` `Theme.border`，`0.14s easeInOut` 过渡。
+- 双段分段控件（`美股` / `港股`），轨道 `Theme.segmentTrack` + `1pt` `Theme.divider`（L0 凹槽），激活滑块 `Theme.segmentActive` + **L1 `.control`** 2 层触感阴影 + 深色顶部高光 + `0.5pt` `Theme.border`，`0.14s easeInOut` 过渡。
 - 主界面单段最小尺寸 `76×26 pt`（`13pt`）；状态栏 Popover 紧凑尺寸 `48×23 pt`（`12pt`）。
 
 ### 6.3 表单输入与「获焦隐藏底纹词」规范
@@ -220,7 +242,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 - **打开自动选市场**：`.onAppear` 时按 `DefaultMarketSelector`（北京时间 `08:00–20:00` 港股、`20:00–08:00` 美股，单市场关注列表自动跟随）自动定位，允许在面板内手动临时切换。
 
 ### 6.6 轻反馈（Toast）与状态切换模式
-- **顶部胶囊 Toast**（[LynxApp.swift](../Sources/LynxApp/LynxApp.swift#L832-L855)）：悬浮于 `52pt` 一体化顶栏下方 `10pt`（`MainWindowMetrics.toolbarHeight + 10`）处，不遮挡顶栏控件，`Capsule` + `Theme.panel` + `1pt Theme.border` + 轻微阴影，`.allowsHitTesting(false)` 不拦截下方点击，以 `0.18s easeInOut` 顶部滑入/淡出。
+- **顶部胶囊 Toast**（[LynxApp.swift](../Sources/LynxApp/LynxApp.swift#L842-L868)）：悬浮于 `52pt` 一体化顶栏下方 `10pt`（`MainWindowMetrics.toolbarHeight + 10`）处，不遮挡顶栏控件，`Capsule` + `Theme.panel` + `1pt Theme.border` + **L4 `.floating`** 4 层悬浮阴影与深色顶部高光，`.allowsHitTesting(false)` 不拦截下方点击，以 `0.18s easeInOut` 顶部滑入/淡出。
 - **设置项条件显隐**：如「空闲时自动安装更新」关闭时自动折叠隐藏「自动更新时段」子行，减少无效控件噪音；修改偏离默认值时展示「已自定义」胶囊 + `arrow.counterclockwise` 一键恢复图标。
 - **端口/关键字段显式编辑态**：默认以清晰等宽文本（`127.0.0.1 : 11111`）+「编辑」按钮只读展示（不套暗灰假禁用框），点击「编辑」后切入高亮边框输入框（自动获焦全选）并切换为「保存 / 取消」，回车提交、`Esc` 取消，避免误改触发断连。
 - **监控配置表格与设置控件精修**：未启用标的整行文字与输入框降为 `50%` 不透明度（开关保持清晰）；4 个参数输入列宽度 `116pt`；「已覆盖 n 项」采用 `Theme.selection` 淡冰川蓝胶囊徽章；设置页所有右侧 `Picker` / `Button` 统一 `.controlSize(.regular)`；「关闭窗口后留在菜单栏」使用清晰次要状态文案 `已开启`；AI 集成页示例提问附一键复制按钮并弹顶部 Toast。
@@ -264,7 +286,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 ## 9. 可访问性与外观适配（Accessibility & Appearance）
 
 1. **三态外观实时切换**：支持 `浅色 / 深色 / 跟随系统`（`AppearanceOptionTile` 提供 `84×54pt` 实时微缩窗口示意图），同时同步应用至 `NSApp.appearance`、主窗口与菜单栏 Popover（`.preferredColorScheme(...)`）。
-2. **增强对比度（`colorSchemeContrast == .increased`）**：自动加深 `Card` 边框至 `Color.primary.opacity(0.6)`、侧栏分割线至 `Color.primary.opacity(0.45)`。
+2. **增强对比度（`colorSchemeContrast == .increased`）**：自动加深 `Card` 边框至 `Color.primary.opacity(0.6)`、侧栏分割线至 `Color.primary.opacity(0.45)`，并将多层阴影自动收敛至 `35%`、关闭暗色顶部高光棱线以保持清晰边界。
 3. **减少透明度（`accessibilityReduceTransparency`）**：侧栏毛玻璃与滚动时的一体化顶栏毛玻璃分别自动退回不透明 `Theme.sidebar` 与 `Theme.canvas`。
 4. **减弱动态效果（`accessibilityReduceMotion`）**：引导页开场动画退化为 `0.2s` 淡入，去除缩放与位移动效。
 5. **点击热区与无障碍语义完整**：桌面所有纯图标按钮点击热区均保证 `≥ 22×22pt`（关键图标 `24×24pt`–`28×28pt`，符合 Apple HIG `≥ 20pt` 底线）；所有装饰性圆点/图标/单位后缀标记 `.accessibilityHidden(true)`；所有可折叠控件声明 `.accessibilityLabel` 与 `.accessibilityValue("已展开"/"已收起")`；表格日期、排名、筛选原因均提供完整朗读文本；错误与关键路径均开启 `.textSelection(.enabled)` 便于复制排错。
@@ -369,6 +391,7 @@ macOS 桌面基准比 iOS 小 **25%–50%**（iOS `Body` 为 `17pt`，macOS `Bod
 | 设计模块 | 源码位置 |
 | --- | --- |
 | 颜色 Token、窗口壳层、侧栏、矢量图标、Popover、输入容器 | [Sources/LynxApp/LynxApp.swift](../Sources/LynxApp/LynxApp.swift) |
+| 多层阴影合成算法与 5 级海拔层级系统（默认配置） | [Sources/LynxApp/ElevationSystem.swift](../Sources/LynxApp/ElevationSystem.swift) |
 | 几何猞猁 V3 品牌路径坐标 | [Sources/LynxApp/LynxBrandGeometry.swift](../Sources/LynxApp/LynxBrandGeometry.swift) |
 | 期权雷达表格、原生行样式探针与自定义表头 | [Sources/LynxApp/OptionsPage.swift](../Sources/LynxApp/OptionsPage.swift) |
 | 监控配置表、通用筛选折叠卡、添加股票弹窗、说明气泡 | [Sources/LynxApp/ConfigurationPage.swift](../Sources/LynxApp/ConfigurationPage.swift) |

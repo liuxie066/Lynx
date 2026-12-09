@@ -324,10 +324,29 @@ enum Theme {
     static let hoverFill = adaptiveAlpha(light: (0x000000, 0.04), dark: (0xFFFFFF, 0.055))
     static let sidebarDivider = adaptiveAlpha(light: (0x000000, 0.09), dark: (0x000000, 0.45))
     static let inactiveSelection = adaptiveAlpha(light: (0x000000, 0.045), dark: (0xFFFFFF, 0.065))
+    // Refined sculpted macOS capsule button surfaces (visually distinct from 7pt rectangular inputs).
+    static let buttonSecondaryTop = adaptive(light: 0xFFFFFF, dark: 0x36383F)
+    static let buttonSecondaryBottom = adaptive(light: 0xF5F6F9, dark: 0x2A2C31)
+    static let buttonSecondaryHoverTop = adaptive(light: 0xFFFFFF, dark: 0x40434B)
+    static let buttonSecondaryHoverBottom = adaptive(light: 0xEEF0F5, dark: 0x31333A)
+    static let buttonSecondaryPressedTop = adaptive(light: 0xEAECEF, dark: 0x24262A)
+    static let buttonSecondaryPressedBottom = adaptive(light: 0xF2F3F6, dark: 0x2C2E34)
+    static let buttonSecondaryDisabled = adaptive(light: 0xECEEF1, dark: 0x222326)
+    static let buttonSecondaryBorder = adaptiveAlpha(light: (0x141923, 0.16), dark: (0xFFFFFF, 0.14))
+    static let buttonSecondaryBorderHover = adaptiveAlpha(light: (0x141923, 0.24), dark: (0xFFFFFF, 0.20))
+    static let buttonSecondaryBorderPressed = adaptiveAlpha(light: (0x141923, 0.26), dark: (0xFFFFFF, 0.16))
+    static let buttonPrimaryTop = adaptive(light: 0x0E75E8, dark: 0x247EE8)
+    static let buttonPrimaryBottom = adaptive(light: 0x0061CE, dark: 0x1567CC)
+    static let buttonPrimaryHoverTop = adaptive(light: 0x167DF0, dark: 0x2F88F0)
+    static let buttonPrimaryHoverBottom = adaptive(light: 0x0058BF, dark: 0x1B71D6)
+    static let buttonPrimaryPressedTop = adaptive(light: 0x0053B5, dark: 0x125EB8)
+    static let buttonPrimaryPressedBottom = adaptive(light: 0x005DC7, dark: 0x1769C9)
+    static let buttonPrimaryBorder = adaptiveAlpha(light: (0x00387A, 0.22), dark: (0xFFFFFF, 0.16))
     static let inset: CGFloat = 20
     static let gap: CGFloat = 20
     static let cardRadius: CGFloat = 10
     static let contentMaxWidth: CGFloat = 1600
+    static let elevation: ElevationProfile = .lynxDefault
     static let ink = adaptive(light: 0x18191C, dark: 0xF2F3F5)
 
     // Whole-point typography scale aligned with macOS HIG (Body = 13pt, Emphasized = Semibold).
@@ -376,11 +395,17 @@ struct Card<Content: View>: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @ViewBuilder var content: Content
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) { content }
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .clipShape(shape)
+            .background {
+                shape
+                    .fill(Theme.panel)
+                    .lynxElevation(.card)
+            }
+            .lynxTopRimHighlight(.card, in: shape)
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                shape
                     .strokeBorder(contrast == .increased ? Color.primary.opacity(0.6) : Theme.border, lineWidth: 1)
             )
     }
@@ -404,6 +429,155 @@ struct StrategyHeader: View {
                 .monospacedDigit()
         }.padding(.horizontal, Theme.inset).frame(minHeight: 52)
     }
+}
+
+struct LynxButtonStyle: ButtonStyle {
+    enum Variant {
+        case primary
+        case secondary
+    }
+
+    let variant: Variant
+
+    func makeBody(configuration: Configuration) -> some View {
+        LynxButtonBody(variant: variant, configuration: configuration)
+    }
+}
+
+private struct LynxButtonBody: View {
+    let variant: LynxButtonStyle.Variant
+    let configuration: ButtonStyleConfiguration
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ViewState<Bool> private var hovered = false
+
+    private var metrics: (minHeight: CGFloat, horizontalPadding: CGFloat, font: Font) {
+        switch controlSize {
+        case .large:
+            return (36, 20, Theme.Typography.body(.semibold))
+        case .small:
+            return (24, 11, Theme.Typography.secondary(.medium))
+        case .mini:
+            return (20, 9, Theme.Typography.micro(.medium))
+        default:
+            return (28, 14, Theme.Typography.body(.medium))
+        }
+    }
+
+    private var fillGradient: LinearGradient {
+        switch variant {
+        case .primary:
+            if !isEnabled {
+                let muted = Theme.accentProminent.opacity(0.45)
+                return LinearGradient(colors: [muted, muted], startPoint: .top, endPoint: .bottom)
+            }
+            if configuration.isPressed {
+                return LinearGradient(colors: [Theme.buttonPrimaryPressedTop, Theme.buttonPrimaryPressedBottom], startPoint: .top, endPoint: .bottom)
+            }
+            if hovered {
+                return LinearGradient(colors: [Theme.buttonPrimaryHoverTop, Theme.buttonPrimaryHoverBottom], startPoint: .top, endPoint: .bottom)
+            }
+            return LinearGradient(colors: [Theme.buttonPrimaryTop, Theme.buttonPrimaryBottom], startPoint: .top, endPoint: .bottom)
+        case .secondary:
+            if !isEnabled {
+                return LinearGradient(colors: [Theme.buttonSecondaryDisabled, Theme.buttonSecondaryDisabled], startPoint: .top, endPoint: .bottom)
+            }
+            if configuration.isPressed {
+                return LinearGradient(colors: [Theme.buttonSecondaryPressedTop, Theme.buttonSecondaryPressedBottom], startPoint: .top, endPoint: .bottom)
+            }
+            if hovered {
+                return LinearGradient(colors: [Theme.buttonSecondaryHoverTop, Theme.buttonSecondaryHoverBottom], startPoint: .top, endPoint: .bottom)
+            }
+            return LinearGradient(colors: [Theme.buttonSecondaryTop, Theme.buttonSecondaryBottom], startPoint: .top, endPoint: .bottom)
+        }
+    }
+
+    private var borderWidth: CGFloat {
+        contrast == .increased ? 1.0 : 0.5
+    }
+
+    private var borderColor: Color {
+        if contrast == .increased {
+            if !isEnabled { return Theme.divider }
+            return variant == .primary ? Color.white.opacity(0.6) : Color.primary.opacity(0.55)
+        }
+        switch variant {
+        case .primary:
+            return isEnabled ? Theme.buttonPrimaryBorder : .clear
+        case .secondary:
+            if !isEnabled { return Theme.divider }
+            if configuration.isPressed { return Theme.buttonSecondaryBorderPressed }
+            if hovered { return Theme.buttonSecondaryBorderHover }
+            return Theme.buttonSecondaryBorder
+        }
+    }
+
+    private var foregroundColor: Color {
+        switch variant {
+        case .primary:
+            return isEnabled ? .white : Color.white.opacity(0.72)
+        case .secondary:
+            return isEnabled ? Theme.ink : Theme.ink.opacity(0.38)
+        }
+    }
+
+    private var shadowIntensity: Double {
+        guard isEnabled else { return 0 }
+        return configuration.isPressed ? 0.25 : 1.0
+    }
+
+    var body: some View {
+        let m = metrics
+        let shape = Capsule(style: .continuous)
+        configuration.label
+            .font(m.font)
+            .foregroundStyle(foregroundColor)
+            .padding(.horizontal, m.horizontalPadding)
+            .frame(minHeight: m.minHeight)
+            .background {
+                shape
+                    .fill(fillGradient)
+                    .lynxElevation(.control, intensity: shadowIntensity)
+            }
+            .overlay {
+                // Subtle overhead specular bevel along the upper rim of the capsule.
+                if isEnabled && !configuration.isPressed && contrast != .increased {
+                    let topOpacity: Double = {
+                        switch variant {
+                        case .primary: return colorScheme == .dark ? 0.20 : 0.24
+                        case .secondary: return colorScheme == .dark ? 0.14 : 0.75
+                        }
+                    }()
+                    shape
+                        .strokeBorder(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.white.opacity(topOpacity), location: 0.0),
+                                    .init(color: Color.white.opacity(topOpacity * 0.2), location: 0.28),
+                                    .init(color: .clear, location: 0.55)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.75
+                        )
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
+            .contentShape(shape)
+            .onHover { hovered = $0 }
+            .animation(.easeOut(duration: 0.10), value: hovered)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == LynxButtonStyle {
+    static var lynxPrimary: LynxButtonStyle { LynxButtonStyle(variant: .primary) }
+    static var lynxSecondary: LynxButtonStyle { LynxButtonStyle(variant: .secondary) }
 }
 
 struct HoverTextButtonStyle: ButtonStyle {
@@ -786,8 +960,7 @@ struct RootView: View {
                                 Button("添加股票") {
                                     store.requestAddStock()
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Theme.accentProminent)
+                                .buttonStyle(.lynxPrimary)
                                 .controlSize(.regular)
                                 .help("添加关注股票（⌘N）")
                             case .plugins, .ai, .settings:
@@ -815,13 +988,19 @@ struct RootView: View {
                         }
 
                         if scrollEdgeProgress > 0.01 {
-                            LinearGradient(
-                                colors: [Theme.canvas.opacity(0.45 * scrollEdgeProgress), .clear],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(height: 8)
-                            .allowsHitTesting(false)
+                            // Downward-only multi-layer sticky chrome shadow (clipped strictly below the 52pt toolbar
+                            // so it never bleeds upward into the frosted glass or sideways onto the sidebar).
+                            Color.clear
+                                .frame(height: 36)
+                                .overlay(alignment: .top) {
+                                    Rectangle()
+                                        .fill(Theme.panel)
+                                        .frame(height: 8)
+                                        .offset(y: -8)
+                                        .lynxElevation(.stickyChrome, intensity: scrollEdgeProgress)
+                                }
+                                .clipped()
+                                .allowsHitTesting(false)
                         }
                     }
                 }
@@ -829,6 +1008,7 @@ struct RootView: View {
                 .background(CanvasBackground())
                 .overlay(alignment: .top) {
                     if let toast = store.toastMessage {
+                        let toastShape = Capsule(style: .continuous)
                         HStack(spacing: 8) {
                             Image(systemName: "checkmark.circle")
                                 .font(Theme.Typography.body(.medium))
@@ -839,12 +1019,13 @@ struct RootView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
-                        .background(
-                            Capsule(style: .continuous)
+                        .background {
+                            toastShape
                                 .fill(Theme.panel)
-                                .overlay(Capsule(style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
-                                .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
-                        )
+                                .lynxElevation(.floating)
+                                .lynxTopRimHighlight(.floating, in: toastShape)
+                                .overlay(toastShape.strokeBorder(Theme.border, lineWidth: 1))
+                        }
                         .padding(.top, MainWindowMetrics.toolbarHeight + 10)
                         .transition(.move(edge: .top).combined(with: .opacity))
                         .allowsHitTesting(false)
@@ -872,6 +1053,7 @@ struct RootView: View {
         .background(WindowChromeConfigurator())
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(store.preferences.appearance.colorScheme)
+        .environment(\.lynxElevationProfile, Theme.elevation)
         .onAppear {
             let reopen = { openWindow(id: "main") }
             store.openMainWindow = reopen
@@ -947,10 +1129,13 @@ struct MarketPicker: View {
                         .frame(minWidth: 76, minHeight: 26)
                         .background {
                             if selected {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                let thumbShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                thumbShape
                                     .fill(Theme.segmentActive)
+                                    .lynxElevation(.control)
+                                    .lynxTopRimHighlight(.control, in: thumbShape)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        thumbShape
                                             .strokeBorder(Theme.border, lineWidth: 0.5)
                                     )
                             }
@@ -1445,6 +1630,7 @@ struct LynxMenu: View {
         .frame(width: 392)
         .background(Theme.panel)
         .preferredColorScheme(store.preferences.appearance.colorScheme)
+        .environment(\.lynxElevationProfile, Theme.elevation)
         .onAppear {
             let auto = MenuBarPresentation.autoMarket(at: Date(), stocks: store.configuration.stocks)
             autoMarket = auto
@@ -1511,10 +1697,13 @@ private struct MenuBarMarketPicker: View {
                         .frame(minWidth: 48, minHeight: 23)
                         .background {
                             if selected {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                let thumbShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                thumbShape
                                     .fill(Theme.segmentActive)
+                                    .lynxElevation(.control)
+                                    .lynxTopRimHighlight(.control, in: thumbShape)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        thumbShape
                                             .strokeBorder(Theme.border, lineWidth: 0.5)
                                     )
                             } else if hovered {

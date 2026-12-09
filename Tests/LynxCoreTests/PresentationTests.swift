@@ -385,3 +385,77 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(liveStore.openDStatusDisplay.text == "OpenD 插件已停用")
     #expect(liveStore.openDStatusDisplay.tone == .neutral)
 }
+
+@Test func defaultElevationProfileMaintainsMonotonicHierarchyAndEnergyConservation() {
+    let profile = Theme.elevation
+    #expect(profile == .lynxDefault)
+
+    // Level 0 (flat) emits zero shadows and zero rim highlight.
+    #expect(profile.synthesizeLayers(for: .flat, isDark: false).isEmpty)
+    #expect(profile.synthesizeLayers(for: .flat, isDark: true).isEmpty)
+    #expect(profile.topRimOpacity(for: .flat, isDark: true) == 0)
+
+    // Raised tiers strictly increase in maximum vertical reach and blur radius.
+    let raised: [ElevationLevel] = [.control, .card, .stickyChrome, .floating]
+    for isDark in [false, true] {
+        var previousMaxY: CGFloat = 0
+        var previousMaxRadius: CGFloat = 0
+        for level in raised {
+            let layers = profile.synthesizeLayers(for: level, isDark: isDark)
+            let spec = profile.spec(for: level)
+            #expect(layers.count == spec.layerCount)
+            #expect(layers.count >= 2)
+
+            // Within each stack: y and radius strictly expand, while per-layer opacity monotonically softens.
+            for index in 1..<layers.count {
+                #expect(layers[index].y > layers[index - 1].y)
+                #expect(layers[index].radius > layers[index - 1].radius)
+                #expect(layers[index].opacity <= layers[index - 1].opacity)
+            }
+
+            // Exact Porter-Duff composite opacity conservation: 1 - prod(1 - alpha_i) == targetAlpha.
+            let expectedAlpha = isDark ? spec.darkTotalAlpha : spec.lightTotalAlpha
+            let composite = ElevationProfile.compositeOpacity(of: layers)
+            #expect(abs(composite - expectedAlpha) < 1e-9)
+
+            // Across tiers: spatial reach expands strictly from control -> card -> stickyChrome -> floating.
+            let maxY = layers.last?.y ?? 0
+            let maxRadius = layers.last?.radius ?? 0
+            #expect(maxY > previousMaxY)
+            #expect(maxRadius > previousMaxRadius)
+            previousMaxY = maxY
+            previousMaxRadius = maxRadius
+        }
+    }
+}
+
+@Test func elevationProfileAdaptsDarkModeHighContrastAndScrollIntensity() {
+    let profile = Theme.elevation
+
+    // Light tint inherits cool graphite blue hue; dark tint uses pure black with stronger grounding.
+    #expect(profile.lightTint.blue > profile.lightTint.red)
+    #expect(profile.darkTint == .hex(0x000000))
+
+    let lightCard = ElevationProfile.compositeOpacity(of: profile.synthesizeLayers(for: .card, isDark: false))
+    let darkCard = ElevationProfile.compositeOpacity(of: profile.synthesizeLayers(for: .card, isDark: true))
+    #expect(darkCard > lightCard)
+
+    // Dark mode adds subtle top rim highlight on raised bordered surfaces; light mode and high contrast omit it.
+    #expect(profile.topRimOpacity(for: .card, isDark: true) > 0)
+    #expect(profile.topRimOpacity(for: .card, isDark: false) == 0)
+    #expect(profile.topRimOpacity(for: .card, isDark: true, increasedContrast: true) == 0)
+
+    // High contrast scales diffuse shadows down predictably so borders lead.
+    let highContrastCard = ElevationProfile.compositeOpacity(
+        of: profile.synthesizeLayers(for: .card, isDark: false, increasedContrast: true)
+    )
+    #expect(abs(highContrastCard - lightCard * profile.increasedContrastScale) < 1e-9)
+
+    // Sticky toolbar intensity modulates smoothly from 0 (resting flush) to full scrolled shadow.
+    #expect(profile.synthesizeLayers(for: .stickyChrome, isDark: false, intensity: 0).isEmpty)
+    let halfSticky = profile.synthesizeLayers(for: .stickyChrome, isDark: false, intensity: 0.5)
+    let fullSticky = profile.synthesizeLayers(for: .stickyChrome, isDark: false, intensity: 1.0)
+    #expect(halfSticky.count == fullSticky.count)
+    #expect(halfSticky.map(\.radius) == fullSticky.map(\.radius))
+    #expect(abs(ElevationProfile.compositeOpacity(of: halfSticky) - ElevationProfile.compositeOpacity(of: fullSticky) * 0.5) < 1e-9)
+}
