@@ -671,6 +671,8 @@ private final class ClosedCacheAppOpenD: @unchecked Sendable {
     let quotedExec = URL(fileURLWithPath: "/Users/O'Brien/Applications/Lynx.app/Contents/MacOS/Lynx")
     let skillDir = folder.appendingPathComponent("skills/lynx")
     try AgentSkill.codex.install(executable: quotedExec, targetFolder: skillDir)
+    let state = AgentSkill.codex.installationState(targetFolder: skillDir, executablePath: quotedExec.path)
+    #expect(state == .upToDate)
     let status = AgentSkill.codex.installationStatus(targetFolder: skillDir, executablePath: quotedExec.path)
-    #expect(status == "Lynx 技能已安装 · v1")
+    #expect(status == "已安装 · 已是最新")
 }

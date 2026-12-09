@@ -99,17 +99,45 @@ actor ScanCounter {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let executable = URL(fileURLWithPath: "/Applications/Lynx.app/Contents/MacOS/Lynx")
+    let movedExecutable = URL(fileURLWithPath: "/Users/tester/Applications/Lynx.app/Contents/MacOS/Lynx")
     for agent in AgentSkill.allCases {
         let target = folder.appendingPathComponent(agent.rawValue)
-        try agent.install(executable: executable, targetFolder: target)
-        let original = try String(contentsOf: target.appendingPathComponent("SKILL.md"), encoding: .utf8)
+        #expect(agent.installationState(targetFolder: target, executablePath: executable.path) == .notInstalled)
+
+        let firstOutcome = try agent.install(executable: executable, targetFolder: target)
+        #expect(firstOutcome == .installed)
+        #expect(agent.installationState(targetFolder: target, executablePath: executable.path) == .upToDate)
+
+        let skillPath = target.appendingPathComponent("SKILL.md")
+        let original = try String(contentsOf: skillPath, encoding: .utf8)
         #expect(original.contains("--agent") && original.contains("managed-by-lynx-v1"))
         #expect(original.contains("checkAccountCoverage"))
-        try agent.install(executable: executable, targetFolder: target)
+
+        // Re-running install when already up to date is a no-op with clear outcome.
+        let noopOutcome = try agent.install(executable: executable, targetFolder: target)
+        #expect(noopOutcome == .alreadyUpToDate)
+
+        // Detect outdated template content when executable path still matches.
+        let outdatedContent = original.replacingOccurrences(of: "autoUpdateWindow", with: "legacyWindow")
+        try outdatedContent.write(to: skillPath, atomically: true, encoding: .utf8)
+        #expect(agent.installationState(targetFolder: target, executablePath: executable.path) == .needsUpdate(.contentChanged))
+        #expect(agent.installationStatus(targetFolder: target, executablePath: executable.path) == "有可用更新 · 技能内容已更新")
+        let contentUpdateOutcome = try agent.install(executable: executable, targetFolder: target)
+        #expect(contentUpdateOutcome == .updated(.contentChanged))
+        #expect(agent.installationState(targetFolder: target, executablePath: executable.path) == .upToDate)
+
+        // Detect App relocation when executable path changes.
+        #expect(agent.installationState(targetFolder: target, executablePath: movedExecutable.path) == .needsUpdate(.appPathChanged))
+        #expect(agent.installationStatus(targetFolder: target, executablePath: movedExecutable.path) == "有可用更新 · App 位置已变化")
+        let pathUpdateOutcome = try agent.install(executable: movedExecutable, targetFolder: target)
+        #expect(pathUpdateOutcome == .updated(.appPathChanged))
+        #expect(agent.installationState(targetFolder: target, executablePath: movedExecutable.path) == .upToDate)
+
         try Data("keep".utf8).write(to: target.appendingPathComponent("user-note.txt"))
         try agent.uninstall(targetFolder: target)
         #expect(FileManager.default.fileExists(atPath: target.appendingPathComponent("user-note.txt").path))
-        #expect(throws: (any Error).self) { try agent.install(executable: executable, targetFolder: target) }
+        #expect(agent.installationState(targetFolder: target, executablePath: movedExecutable.path) == .unmanagedConflict)
+        #expect(throws: (any Error).self) { try agent.install(executable: movedExecutable, targetFolder: target) }
     }
 }
 
@@ -133,15 +161,15 @@ actor ScanCounter {
 
     let executable = URL(fileURLWithPath: "/Applications/Lynx.app/Contents/MacOS/Lynx")
     try AgentSkill.claude.install(executable: executable, targetFolder: claudeFolder)
-    #expect(AgentSkill.claude.installationStatus(targetFolder: claudeFolder, executablePath: executable.path) == "Lynx 技能已安装 · v1")
+    #expect(AgentSkill.claude.installationStatus(targetFolder: claudeFolder, executablePath: executable.path) == "已安装 · 已是最新")
     #expect(AgentSkill.codex.installationStatus(targetFolder: codexFolder, executablePath: executable.path) == "尚未安装 Lynx 技能")
 
     try AgentSkill.codex.install(executable: executable, targetFolder: codexFolder)
-    #expect(AgentSkill.codex.installationStatus(targetFolder: codexFolder, executablePath: executable.path) == "Lynx 技能已安装 · v1")
+    #expect(AgentSkill.codex.installationStatus(targetFolder: codexFolder, executablePath: executable.path) == "已安装 · 已是最新")
 
     try AgentSkill.claude.uninstall(targetFolder: claudeFolder)
     #expect(AgentSkill.claude.installationStatus(targetFolder: claudeFolder, executablePath: executable.path) == "尚未安装 Lynx 技能")
-    #expect(AgentSkill.codex.installationStatus(targetFolder: codexFolder, executablePath: executable.path) == "Lynx 技能已安装 · v1")
+    #expect(AgentSkill.codex.installationStatus(targetFolder: codexFolder, executablePath: executable.path) == "已安装 · 已是最新")
 
     try AgentSkill.codex.uninstall(targetFolder: codexFolder)
     #expect(AgentSkill.codex.installationStatus(targetFolder: codexFolder, executablePath: executable.path) == "尚未安装 Lynx 技能")

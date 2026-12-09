@@ -182,37 +182,111 @@ extension AppStore {
 
 enum AgentSkill: String, CaseIterable {
     case codex = "Codex", claude = "Claude Code"
-    struct Status {
-        let installed: Bool
+
+    static let managedMarker = "<!-- managed-by-lynx-v1 -->"
+
+    enum UpdateReason: Equatable {
+        case appPathChanged
+        case contentChanged
+
+        var summary: String {
+            switch self {
+            case .appPathChanged: return "App 位置已变化"
+            case .contentChanged: return "技能内容已更新"
+            }
+        }
+    }
+
+    enum InstallationState: Equatable {
+        case notInstalled
+        case upToDate
+        case needsUpdate(UpdateReason)
+        case unmanagedConflict
+
+        var isInstalled: Bool {
+            switch self {
+            case .upToDate, .needsUpdate: return true
+            case .notInstalled, .unmanagedConflict: return false
+            }
+        }
+
+        var needsUpdate: Bool {
+            if case .needsUpdate = self { return true }
+            return false
+        }
+
+        var label: String {
+            switch self {
+            case .notInstalled: return "尚未安装 Lynx 技能"
+            case .upToDate: return "已安装 · 已是最新"
+            case .needsUpdate(let reason): return "有可用更新 · \(reason.summary)"
+            case .unmanagedConflict: return "同名目录已占用，未覆盖"
+            }
+        }
+    }
+
+    enum InstallOutcome: Equatable {
+        case installed
+        case updated(UpdateReason)
+        case alreadyUpToDate
+    }
+
+    struct Status: Equatable {
+        let state: InstallationState
         let installation: String
         let client: String
+
+        var installed: Bool { state.isInstalled }
+        var needsUpdate: Bool { state.needsUpdate }
     }
+
     // Inspect at page/activation/action boundaries, not during every view body update.
-    func status() -> Status {
-        Status(installed: installed, installation: installationStatus, client: clientStatus)
+    func status(targetFolder: URL? = nil, executablePath: String? = Bundle.main.executableURL?.path) -> Status {
+        let folder = targetFolder ?? self.folder
+        let state = installationState(targetFolder: folder, executablePath: executablePath)
+        return Status(state: state, installation: state.label, client: clientStatus)
     }
+
     var folder: URL {
         folder(in: FileManager.default.homeDirectoryForCurrentUser)
     }
+
     func folder(in home: URL) -> URL {
         home.appendingPathComponent(self == .codex ? ".codex/skills/lynx" : ".claude/skills/lynx")
     }
+
     var installed: Bool {
-        (try? String(contentsOf: folder.appendingPathComponent("SKILL.md"), encoding: .utf8))?.contains("<!-- managed-by-lynx-v1 -->") == true
+        (try? String(contentsOf: folder.appendingPathComponent("SKILL.md"), encoding: .utf8))?.contains(Self.managedMarker) == true
     }
+
     var installationStatus: String {
         installationStatus(targetFolder: folder, executablePath: Bundle.main.executableURL?.path)
     }
-    func installationStatus(targetFolder: URL, executablePath: String?) -> String {
+
+    func installationState(targetFolder: URL, executablePath: String?) -> InstallationState {
         let skillFile = targetFolder.appendingPathComponent("SKILL.md")
         let content = (try? String(contentsOf: skillFile, encoding: .utf8)) ?? ""
-        if content.contains("<!-- managed-by-lynx-v1 -->") {
-            guard let execPath = executablePath else { return "技能已安装 · App 位置变化，请更新" }
-            let quoted = "'" + execPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
-            return (content.contains(quoted) || content.contains(execPath)) ? "Lynx 技能已安装 · v1" : "技能已安装 · App 位置变化，请更新"
+        if content.contains(Self.managedMarker) {
+            guard let execPath = executablePath, !execPath.isEmpty else {
+                return .needsUpdate(.appPathChanged)
+            }
+            let expected = Self.renderedSkillMarkdown(executablePath: execPath)
+            if Self.normalizedMarkdown(content) == Self.normalizedMarkdown(expected) {
+                return .upToDate
+            }
+            let quoted = Self.shellQuoted(execPath)
+            let hasMatchingExecutable = content.contains("Executable: \(quoted)") || content.contains("Executable: \(execPath)")
+            return hasMatchingExecutable ? .needsUpdate(.contentChanged) : .needsUpdate(.appPathChanged)
         }
-        return FileManager.default.fileExists(atPath: targetFolder.path) ? "同名目录已占用，未覆盖" : "尚未安装 Lynx 技能"
+        let exists = FileManager.default.fileExists(atPath: targetFolder.path)
+            || (try? FileManager.default.attributesOfItem(atPath: targetFolder.path)) != nil
+        return exists ? .unmanagedConflict : .notInstalled
     }
+
+    func installationStatus(targetFolder: URL, executablePath: String?) -> String {
+        installationState(targetFolder: targetFolder, executablePath: executablePath).label
+    }
+
     var clientStatus: String {
         let name = self == .codex ? "codex" : "claude"
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -220,21 +294,24 @@ enum AgentSkill: String, CaseIterable {
         return paths.filter { !$0.isEmpty }.contains { FileManager.default.isExecutableFile(atPath: $0 + "/" + name) }
             ? "已检测到客户端 CLI；登录状态由客户端管理" : "未在标准路径检测到客户端 CLI；请自行安装并登录"
     }
-    func install(executable: URL, targetFolder: URL? = nil) throws {
-        let folder = targetFolder ?? self.folder
-        let marker = "<!-- managed-by-lynx-v1 -->"
-        let path = folder.appendingPathComponent("SKILL.md")
-        if FileManager.default.fileExists(atPath: folder.path) {
-            guard let text = try? String(contentsOf: path, encoding: .utf8), text.contains(marker) else { throw AnalysisError.message("同名技能目录已存在，未覆盖；请先检查该目录") }
-        }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let quoted = "'" + executable.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let text = """
+
+    static func shellQuoted(_ path: String) -> String {
+        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    static func normalizedMarkdown(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n")
+            .trimmingCharacters(in: .newlines)
+    }
+
+    static func renderedSkillMarkdown(executablePath: String) -> String {
+        let quoted = shellQuoted(executablePath)
+        return """
         ---
         name: lynx
         description: View and configure the running Lynx macOS options monitor. Use for Lynx recommendations, explanations, watch stocks, strategy settings and refresh.
         ---
-        \(marker)
+        \(managedMarker)
         # Lynx
         Use the running App's local command entry; do not edit its saved files or recalculate recommendations.
         Executable: \(quoted)
@@ -245,12 +322,33 @@ enum AgentSkill: String, CaseIterable {
         refresh shares the App task; running is not success. Check status afterward. Every write returns effective configuration; verify it. If a write times out, its result is unknown: inspect status before deciding whether to retry. Notification/startup permission remains a macOS prompt, never bypass it.
         Default mode does not read real accounts or positions; when checkAccountCoverage is explicitly enabled, Lynx performs read-only cash/position coverage checks only (no trading password, unlock, orders, ledger, fees editing, temporary option queries, or OpenD process management). App must be running. Do not install Python or other runtimes. Restart the Agent session after skill installation/update if it is not discovered.
         """
-        try text.write(to: path, atomically: true, encoding: .utf8)
     }
+
+    @discardableResult
+    func install(executable: URL, targetFolder: URL? = nil) throws -> InstallOutcome {
+        let folder = targetFolder ?? self.folder
+        let currentState = installationState(targetFolder: folder, executablePath: executable.path)
+        switch currentState {
+        case .unmanagedConflict:
+            throw AnalysisError.message("同名技能目录已存在，未覆盖；请先检查该目录")
+        case .upToDate:
+            return .alreadyUpToDate
+        case .notInstalled, .needsUpdate:
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let path = folder.appendingPathComponent("SKILL.md")
+            let text = Self.renderedSkillMarkdown(executablePath: executable.path)
+            try text.write(to: path, atomically: true, encoding: .utf8)
+            if case .needsUpdate(let reason) = currentState {
+                return .updated(reason)
+            }
+            return .installed
+        }
+    }
+
     func uninstall(targetFolder: URL? = nil) throws {
         let folder = targetFolder ?? self.folder
         let path = folder.appendingPathComponent("SKILL.md")
-        guard let text = try? String(contentsOf: path, encoding: .utf8), text.contains("<!-- managed-by-lynx-v1 -->") else { throw AnalysisError.message("该技能不是 Lynx 管理的文件，未删除") }
+        guard let text = try? String(contentsOf: path, encoding: .utf8), text.contains(Self.managedMarker) else { throw AnalysisError.message("该技能不是 Lynx 管理的文件，未删除") }
         try FileManager.default.removeItem(at: path)
         if (try FileManager.default.contentsOfDirectory(atPath: folder.path)).isEmpty { try FileManager.default.removeItem(at: folder) }
     }
