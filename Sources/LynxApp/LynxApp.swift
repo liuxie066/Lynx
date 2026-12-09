@@ -925,6 +925,7 @@ struct RootView: View {
             }
         }
         .focused($focusedPage, equals: page)
+        .focusEffectDisabled()
         .accessibilityLabel(page.rawValue)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
