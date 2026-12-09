@@ -63,7 +63,7 @@ Lynx.app/Contents/MacOS/Lynx --agent '{"command":"strategy.set","arguments":{"ma
 
 能力：list、status、recommendations、explain、watch.add、watch.remove、strategy.set、strategy.reset、settings.set、refresh。参数均为字符串，布尔值 true / false；市场 us / hk，方向 CSP / CC；settings.set 支持 port、refreshMinutes、recommendationNotifications、connectionNotifications、launchAtLogin、appearance（light / dark / system）、futuPluginEnabled 与 checkAccountCoverage。具体参数由随 App 管理的 SKILL.md 说明。主动刷新返回任务启动 / 共用状态，不能当作扫描成功。
 
-Codex 技能放在用户 .agents/skills/lynx，Claude Code 放在 .claude/skills/lynx。仅用户点击安装 / 更新后写入。卸载只删除带 Lynx 管理标记的技能文件，不覆盖其他技能或客户端配置；存在非托管同名目录时拒绝。技能记录 App 可执行路径，移动 App 后应更新。客户端检测只检查标准 CLI 路径，不检查账户或登录。
+Codex 技能放在用户 .codex/skills/lynx，Claude Code 放在 .claude/skills/lynx。仅用户点击安装 / 更新后写入。卸载只删除带 Lynx 管理标记的技能文件，不覆盖其他技能或客户端配置；存在非托管同名目录时拒绝。技能记录 App 可执行路径，移动 App 后应更新。客户端检测只检查标准 CLI 路径，不检查账户或登录。
 
 ## OpenD 验证
 

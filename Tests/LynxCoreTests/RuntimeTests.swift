@@ -112,6 +112,40 @@ actor ScanCounter {
         #expect(throws: (any Error).self) { try agent.install(executable: executable, targetFolder: target) }
     }
 }
+
+@Test @MainActor func claudeCodeAndCodexSkillsInstallAndUninstallIndependentlyWhenClaudeSymlinksAgents() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let agentsSkills = home.appendingPathComponent(".agents/skills")
+    let claudeDir = home.appendingPathComponent(".claude")
+    try FileManager.default.createDirectory(at: agentsSkills, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(
+        at: claudeDir.appendingPathComponent("skills"),
+        withDestinationURL: agentsSkills
+    )
+
+    let claudeFolder = AgentSkill.claude.folder(in: home)
+    let codexFolder = AgentSkill.codex.folder(in: home)
+    #expect(claudeFolder.path.hasSuffix("/.claude/skills/lynx"))
+    #expect(codexFolder.path.hasSuffix("/.codex/skills/lynx"))
+    #expect(claudeFolder.resolvingSymlinksInPath() != codexFolder.resolvingSymlinksInPath())
+
+    let executable = URL(fileURLWithPath: "/Applications/Lynx.app/Contents/MacOS/Lynx")
+    try AgentSkill.claude.install(executable: executable, targetFolder: claudeFolder)
+    #expect(AgentSkill.claude.installationStatus(targetFolder: claudeFolder, executablePath: executable.path) == "Lynx 技能已安装 · v1")
+    #expect(AgentSkill.codex.installationStatus(targetFolder: codexFolder, executablePath: executable.path) == "尚未安装 Lynx 技能")
+
+    try AgentSkill.codex.install(executable: executable, targetFolder: codexFolder)
+    #expect(AgentSkill.codex.installationStatus(targetFolder: codexFolder, executablePath: executable.path) == "Lynx 技能已安装 · v1")
+
+    try AgentSkill.claude.uninstall(targetFolder: claudeFolder)
+    #expect(AgentSkill.claude.installationStatus(targetFolder: claudeFolder, executablePath: executable.path) == "尚未安装 Lynx 技能")
+    #expect(AgentSkill.codex.installationStatus(targetFolder: codexFolder, executablePath: executable.path) == "Lynx 技能已安装 · v1")
+
+    try AgentSkill.codex.uninstall(targetFolder: codexFolder)
+    #expect(AgentSkill.codex.installationStatus(targetFolder: codexFolder, executablePath: executable.path) == "尚未安装 Lynx 技能")
+}
 @Test @MainActor func sleepingPreventsNewRefreshAndWakeDoesNotQueueDuplicates() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
