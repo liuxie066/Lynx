@@ -606,11 +606,11 @@ struct AIPage: View {
                                     .foregroundStyle(Theme.ink)
                                 HStack(spacing: 5) {
                                     Circle()
-                                        .fill(installed ? Theme.success : Color.secondary.opacity(0.5))
+                                        .fill(statusDotColor(for: status?.state))
                                         .frame(width: 6, height: 6)
                                     Text(status?.installation ?? "正在检查技能…")
                                         .font(Theme.Typography.secondary(.medium))
-                                        .foregroundStyle(installed ? Theme.success : .secondary)
+                                        .foregroundStyle(statusTextColor(for: status?.state))
                                 }
                             }
                             Text("安装 Lynx 技能后，在 \(agent.rawValue) 中用自然语言操作本地 App。")
@@ -621,31 +621,38 @@ struct AIPage: View {
                                 .foregroundStyle(.tertiary)
                         }
                         Spacer(minLength: 16)
-                        HStack(spacing: 10) {
+                        HStack(spacing: 8) {
                             if installed {
-                                Button("卸载", role: .destructive) {
-                                    do { try agent.uninstall(); store.skillMessage = "已卸载 \(agent.rawValue) 的 Lynx 技能" }
-                                    catch { store.skillMessage = error.localizedDescription }; reloadStatuses()
+                                DestructiveIconButton(
+                                    symbol: "trash",
+                                    help: "卸载 \(agent.rawValue) 的 Lynx 技能",
+                                    accessibilityLabel: "卸载 \(agent.rawValue) 的 Lynx 技能"
+                                ) {
+                                    uninstallSkill(for: agent)
                                 }
-                                .buttonStyle(HoverTextButtonStyle())
-                                .font(Theme.Typography.secondary())
-                                .foregroundStyle(Theme.error)
                                 .disabled(store.preview || status == nil)
                             }
-                            Button(installed ? "更新技能" : "安装 Lynx 技能") {
-                                do {
-                                    guard let executable = Bundle.main.executableURL else { return }
-                                    try agent.install(executable: executable)
-                                    store.skillMessage = "已写入 \(agent.rawValue) 技能；重开 Agent 会话后可发现。请保持 App 运行。"
-                                } catch { store.skillMessage = error.localizedDescription }; reloadStatuses()
-                            }
-                            .buttonStyle(.lynxSecondary)
-                            .controlSize(.regular)
-                            .disabled(store.preview || status == nil)
+                            skillActionButton(for: agent, status: status)
                         }
                     }
                     .padding(.horizontal, Theme.inset)
                     .padding(.vertical, 18)
+                }
+                if let feedback = store.skillFeedback {
+                    Divider()
+                    HStack(spacing: 8) {
+                        Image(systemName: feedbackSymbol(for: feedback.tone))
+                            .font(Theme.Typography.secondary(.medium))
+                            .foregroundStyle(feedbackColor(for: feedback.tone))
+                        Text(feedback.message)
+                            .font(Theme.Typography.secondary())
+                            .foregroundStyle(feedback.tone == .error ? Theme.error : .secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.horizontal, Theme.inset)
+                    .padding(.vertical, 12)
+                    .background(Rectangle().fill(Theme.subtle))
                 }
             }
         }
@@ -679,11 +686,141 @@ struct AIPage: View {
                     Divider()
                     Text("Agent 通过本机入口操作正在运行的 App。默认不读取真实账户、持仓或交易，不修改费用；开启「资金与持仓覆盖校验」后仅进行只读查询。系统通知权限仍由你在 macOS 中批准。")
                         .font(Theme.Typography.secondary()).foregroundStyle(.secondary)
-                    if let message = store.skillMessage {
-                        Text(message).font(Theme.Typography.secondary()).foregroundStyle(Theme.ink).textSelection(.enabled)
-                    }
                 }.padding(Theme.inset).frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func skillActionButton(for agent: AgentSkill, status: AgentSkill.Status?) -> some View {
+        switch status?.state {
+        case .upToDate:
+            Button("检查更新") { checkSkillUpdate(for: agent) }
+                .buttonStyle(.lynxSecondary)
+                .controlSize(.regular)
+                .disabled(store.preview)
+        case .needsUpdate:
+            Button("更新技能") { installOrUpdateSkill(for: agent) }
+                .buttonStyle(.lynxPrimary)
+                .controlSize(.regular)
+                .disabled(store.preview)
+        case .notInstalled, .unmanagedConflict, nil:
+            Button("安装 Lynx 技能") { installOrUpdateSkill(for: agent) }
+                .buttonStyle(.lynxSecondary)
+                .controlSize(.regular)
+                .disabled(store.preview || status == nil)
+        }
+    }
+
+    private func installOrUpdateSkill(for agent: AgentSkill) {
+        do {
+            guard let executable = Bundle.main.executableURL else { return }
+            let outcome = try agent.install(executable: executable)
+            switch outcome {
+            case .installed:
+                store.skillFeedback = SkillFeedback(
+                    message: "已安装 \(agent.rawValue) 技能；重开 Agent 会话后可发现，请保持 App 运行。",
+                    tone: .success
+                )
+                store.showToast("已安装 \(agent.rawValue) 的 Lynx 技能")
+            case .updated:
+                store.skillFeedback = SkillFeedback(
+                    message: "已更新 \(agent.rawValue) 技能；重开 Agent 会话后生效，请保持 App 运行。",
+                    tone: .success
+                )
+                store.showToast("已更新 \(agent.rawValue) 的 Lynx 技能")
+            case .alreadyUpToDate:
+                let checkedAt = Date().formatted(date: .omitted, time: .shortened)
+                store.skillFeedback = SkillFeedback(
+                    message: "\(agent.rawValue) 技能已是最新（\(checkedAt) 检查），无需更新。",
+                    tone: .success
+                )
+                store.showToast("\(agent.rawValue) 技能已是最新，无需更新")
+            }
+        } catch {
+            store.skillFeedback = SkillFeedback(message: error.localizedDescription, tone: .error)
+            store.showToast(error.localizedDescription, tone: .error)
+        }
+        reloadStatuses()
+    }
+
+    private func checkSkillUpdate(for agent: AgentSkill) {
+        reloadStatuses()
+        let checkedAt = Date().formatted(date: .omitted, time: .shortened)
+        switch statuses[agent]?.state {
+        case .upToDate:
+            store.skillFeedback = SkillFeedback(
+                message: "\(agent.rawValue) 技能已是最新（\(checkedAt) 检查），无需更新。",
+                tone: .success
+            )
+            store.showToast("\(agent.rawValue) 技能已是最新，无需更新")
+        case .needsUpdate(let reason):
+            store.skillFeedback = SkillFeedback(
+                message: "检测到 \(agent.rawValue) 技能有可用更新（\(reason.summary)），请点击「更新技能」。",
+                tone: .warning
+            )
+            store.showToast("发现 \(agent.rawValue) 技能有可用更新", tone: .warning)
+        case .notInstalled:
+            store.skillFeedback = SkillFeedback(
+                message: "未找到 \(agent.rawValue) 的 Lynx 技能文件，请重新安装。",
+                tone: .warning
+            )
+            store.showToast("\(agent.rawValue) 技能已缺失，请重新安装", tone: .warning)
+        case .unmanagedConflict:
+            store.skillFeedback = SkillFeedback(
+                message: "\(agent.rawValue) 同名技能目录已被非 Lynx 文件占用，未覆盖。",
+                tone: .warning
+            )
+            store.showToast("\(agent.rawValue) 同名目录已被占用", tone: .warning)
+        case nil:
+            break
+        }
+    }
+
+    private func uninstallSkill(for agent: AgentSkill) {
+        do {
+            try agent.uninstall()
+            store.skillFeedback = SkillFeedback(
+                message: "已卸载 \(agent.rawValue) 的 Lynx 技能。",
+                tone: .success
+            )
+            store.showToast("已卸载 \(agent.rawValue) 的 Lynx 技能")
+        } catch {
+            store.skillFeedback = SkillFeedback(message: error.localizedDescription, tone: .error)
+            store.showToast(error.localizedDescription, tone: .error)
+        }
+        reloadStatuses()
+    }
+
+    private func statusDotColor(for state: AgentSkill.InstallationState?) -> Color {
+        switch state {
+        case .upToDate: return Theme.success
+        case .needsUpdate, .unmanagedConflict: return Theme.warning
+        case .notInstalled, nil: return Color.secondary.opacity(0.5)
+        }
+    }
+
+    private func statusTextColor(for state: AgentSkill.InstallationState?) -> Color {
+        switch state {
+        case .upToDate: return Theme.success
+        case .needsUpdate, .unmanagedConflict: return Theme.warning
+        case .notInstalled, nil: return .secondary
+        }
+    }
+
+    private func feedbackSymbol(for tone: FeedbackTone) -> String {
+        switch tone {
+        case .success: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .error: return "xmark.circle.fill"
+        }
+    }
+
+    private func feedbackColor(for tone: FeedbackTone) -> Color {
+        switch tone {
+        case .success: return Theme.success
+        case .warning: return Theme.warning
+        case .error: return Theme.error
         }
     }
 
@@ -711,6 +848,35 @@ struct AIPage: View {
     }
     private func reloadStatuses() {
         statuses = Dictionary(uniqueKeysWithValues: AgentSkill.allCases.map { ($0, $0.status()) })
+    }
+}
+
+private struct DestructiveIconButton: View {
+    let symbol: String
+    let help: String
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
+    @ViewState<Bool> private var hovered = false
+
+    var body: some View {
+        Button(role: .destructive, action: action) {
+            Image(systemName: symbol)
+                .font(Theme.Typography.body())
+                .foregroundStyle(hovered && isEnabled ? Theme.error : .secondary)
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(hovered && isEnabled ? Theme.errorBackground : .clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.45)
+        .onHover { hovered = $0 }
+        .help(help)
+        .accessibilityLabel(accessibilityLabel)
     }
 }
 

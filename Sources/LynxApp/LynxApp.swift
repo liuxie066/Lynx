@@ -1010,9 +1010,9 @@ struct RootView: View {
                     if let toast = store.toastMessage {
                         let toastShape = Capsule(style: .continuous)
                         HStack(spacing: 8) {
-                            Image(systemName: "checkmark.circle")
+                            Image(systemName: toastSymbol(for: store.toastTone))
                                 .font(Theme.Typography.body(.medium))
-                                .foregroundStyle(Theme.success)
+                                .foregroundStyle(toastColor(for: store.toastTone))
                             Text(toast)
                                 .font(Theme.Typography.body(.medium))
                                 .foregroundStyle(Theme.ink)
@@ -1069,6 +1069,22 @@ struct RootView: View {
             minWidth: MainWindowMetrics.minOuterSize.width,
             minHeight: MainWindowMetrics.minSafeAreaHeight
         )
+    }
+
+    private func toastSymbol(for tone: FeedbackTone) -> String {
+        switch tone {
+        case .success: return "checkmark.circle"
+        case .warning: return "exclamationmark.triangle"
+        case .error: return "xmark.circle"
+        }
+    }
+
+    private func toastColor(for tone: FeedbackTone) -> Color {
+        switch tone {
+        case .success: return Theme.success
+        case .warning: return Theme.warning
+        case .error: return Theme.error
+        }
     }
 
     private func navigationButton(_ page: Page) -> some View {

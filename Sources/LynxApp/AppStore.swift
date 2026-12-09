@@ -6,6 +6,17 @@ import ServiceManagement
 import LynxCore
 #endif
 
+enum FeedbackTone: Equatable {
+    case success
+    case warning
+    case error
+}
+
+struct SkillFeedback: Equatable {
+    let message: String
+    let tone: FeedbackTone
+}
+
 enum OnboardingStep { case welcome, openD, defaultStocks }
 
 @MainActor final class AppStore: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
@@ -53,11 +64,13 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     @Published var notificationStatus = "默认关闭"
     @Published var launchAtLogin = false
     @Published var integrationMessage: String?
-    @Published var skillMessage: String?
+    @Published var skillFeedback: SkillFeedback?
+    var skillMessage: String? { skillFeedback?.message }
     @Published var isAddingStock = false
     @Published var updateState: AppUpdateState = .idle
     @Published var stagedUpdate: StagedAppUpdate?
     @Published var toastMessage: String?
+    @Published var toastTone: FeedbackTone = .success
     @Published var pendingAddStockSheet = false
     let preview: Bool
     let file: ConfigurationFile
@@ -954,8 +967,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     func preference<T>(_ key: WritableKeyPath<Preferences, T>) -> Binding<T> {
         Binding { self.preferences[keyPath: key] } set: { value in var pref = self.preferences; pref[keyPath: key] = value; self.setPreferences(pref) }
     }
-    func showToast(_ message: String) {
+    func showToast(_ message: String, tone: FeedbackTone = .success) {
         toastTask?.cancel()
+        toastTone = tone
         toastMessage = message
         toastTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(2.2)) } catch { return }
