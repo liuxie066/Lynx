@@ -85,7 +85,7 @@ struct OptionsToolbarControls: View {
 
             let hasEnabledStocks = store.configuration.stocks.contains { $0.csp.enabled || $0.cc.enabled }
             Button(store.refreshing ? "刷新中…" : "立即刷新") { store.refresh() }
-                .buttonStyle(.bordered)
+                .buttonStyle(.lynxSecondary)
                 .controlSize(.regular)
                 .disabled(store.refreshing || store.preview || !store.futuPluginEnabled || !store.canSave || !hasEnabledStocks)
                 .help("刷新两个市场的行情（⌘R）")
@@ -496,7 +496,7 @@ struct OptionsCard: View {
     @ViewBuilder private func emptyState(stocks: [WatchStock], record: MarketRecord) -> some View {
         if stocks.isEmpty {
             EmptyState(symbol: "slider.horizontal.3", title: "尚无已启用标的", detail: "添加关注股票，并开启 \(strategy.rawValue) 后开始分析。")
-            Button("前往监控配置") { store.page = .configuration }.buttonStyle(.bordered)
+            Button("前往监控配置") { store.page = .configuration }.buttonStyle(.lynxSecondary)
                 .frame(maxWidth: .infinity).padding(.bottom, 24)
         } else if store.refreshing {
             EmptyState(symbol: "arrow.clockwise", title: "正在获取行情", detail: "完成后会在这里显示合格合约。你可以继续浏览其他页面。")

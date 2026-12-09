@@ -62,7 +62,7 @@ struct OnboardingView: View {
                 }.opacity(reveal(elapsed, from: 0.92))
                 VStack(spacing: 12) {
                     Button("开始配置") { store.enterOnboardingOpenD() }
-                        .buttonStyle(.borderedProminent).tint(Theme.accentProminent)
+                        .buttonStyle(.lynxPrimary)
                         .controlSize(.large).keyboardShortcut(.defaultAction)
                     Button("跳过，直接进入") { store.skipOnboarding() }
                         .buttonStyle(.borderless).foregroundStyle(.secondary)
@@ -124,10 +124,11 @@ struct OnboardingView: View {
             PluginsPage(onboarding: true)
             HStack {
                 Button("上一步") { store.onboardingStep = .welcome }
+                    .buttonStyle(.lynxSecondary)
                 Spacer()
-                Button("跳过此步") { store.onboardingStep = .defaultStocks }.buttonStyle(.borderless)
+                Button("跳过此步") { store.onboardingStep = .defaultStocks }.buttonStyle(HoverTextButtonStyle()).foregroundStyle(.secondary)
                 Button("下一步") { store.onboardingStep = .defaultStocks }
-                    .buttonStyle(.borderedProminent).tint(Theme.accentProminent)
+                    .buttonStyle(.lynxPrimary)
             }
         }
     }
@@ -198,10 +199,11 @@ struct OnboardingView: View {
             }
             HStack {
                 Button("上一步") { store.enterOnboardingOpenD() }
+                    .buttonStyle(.lynxSecondary)
                 Spacer()
-                Button("跳过，直接进入") { store.skipOnboarding() }.buttonStyle(.borderless)
+                Button("跳过，直接进入") { store.skipOnboarding() }.buttonStyle(HoverTextButtonStyle()).foregroundStyle(.secondary)
                 Button("导入并开始") { store.completeOnboarding(selectedIDs: selectedIDs) }
-                    .buttonStyle(.borderedProminent).tint(Theme.accentProminent)
+                    .buttonStyle(.lynxPrimary)
             }
             if store.checking {
                 Text("连接检查仍在进行，完成引导后可在期权雷达页手动刷新。")

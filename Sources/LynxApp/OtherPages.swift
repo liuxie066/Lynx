@@ -134,7 +134,7 @@ struct PluginsPage: View {
                 } else if !store.futuPluginEnabled {
                     Text("富途 / moomoo 插件已停用").font(Theme.Typography.title())
                     Button("启用插件") { store.setFutuPluginEnabled(true) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.lynxPrimary)
                     Text("也可以跳过此步，稍后在插件页配置。").foregroundStyle(.secondary)
                 } else {
                     openDInstallSection
@@ -161,12 +161,11 @@ struct PluginsPage: View {
                 HStack(spacing: 10) {
                     let versionSuffix = store.openDLatestRelease.map { " (\($0.version))" } ?? ""
                     Button("下载并安装 OpenD\(versionSuffix)") { store.startOpenDInstall() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.accentProminent)
+                        .buttonStyle(.lynxPrimary)
                         .controlSize(.regular)
                         .disabled(store.preview || !store.futuPluginEnabled)
                     Button("选择已有位置…") { pickExistingOpenDApp() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.lynxSecondary)
                         .controlSize(.regular)
                         .disabled(store.preview)
                     Button("moomoo 官方下载页 ↗") {
@@ -222,7 +221,7 @@ struct PluginsPage: View {
                             Button("更新到 \(latest.version)") {
                                 store.startOpenDInstall()
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.lynxSecondary)
                             .controlSize(.small)
                             .disabled(store.preview || !store.futuPluginEnabled)
                         } else if store.openDLatestRelease != nil {
@@ -264,8 +263,7 @@ struct PluginsPage: View {
                                 .foregroundStyle(.secondary)
                             Spacer(minLength: 12)
                             Button("打开 Futu OpenD") { store.launchOpenDApp() }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Theme.accentProminent)
+                                .buttonStyle(.lynxPrimary)
                                 .controlSize(.regular)
                                 .disabled(store.preview || !store.futuPluginEnabled)
                         }
@@ -438,12 +436,11 @@ struct PluginsPage: View {
                     }
                     .frame(width: 224)
                     Button("保存") { store.commitPortEditing() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.accentProminent)
+                        .buttonStyle(.lynxPrimary)
                         .controlSize(.regular)
                         .disabled(!store.futuPluginEnabled || !store.validPort || store.checking || store.refreshing)
                     Button("取消") { store.cancelPortEditing() }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.lynxSecondary)
                         .controlSize(.regular)
                 } else {
                     Text("127.0.0.1 : \(store.portText)")
@@ -455,7 +452,7 @@ struct PluginsPage: View {
                         store.beginPortEditing()
                         if store.isEditingPort { portFocusTrigger += 1 }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.lynxSecondary)
                     .controlSize(.regular)
                     .disabled(!store.futuPluginEnabled || store.checking || store.refreshing)
                 }
@@ -553,7 +550,7 @@ struct PluginsPage: View {
                         }
                         Spacer()
                         Button("检查账户") { store.checkCoverageAccounts() }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.lynxSecondary)
                             .controlSize(.regular)
                             .disabled(!store.futuPluginEnabled || store.checkingCoverageAccounts || store.preview)
                     }
@@ -642,7 +639,7 @@ struct AIPage: View {
                                     store.skillMessage = "已写入 \(agent.rawValue) 技能；重开 Agent 会话后可发现。请保持 App 运行。"
                                 } catch { store.skillMessage = error.localizedDescription }; reloadStatuses()
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.lynxSecondary)
                             .controlSize(.regular)
                             .disabled(store.preview || status == nil)
                         }
@@ -780,6 +777,7 @@ struct SettingsPage: View {
                 Divider()
                 settingRow("新手引导", detail: "重新查看配置与默认标的；保留已有参数。") {
                     Button("重新打开") { store.reopenOnboarding() }
+                        .buttonStyle(.lynxSecondary)
                         .disabled(!store.canSave)
                 }
                 Divider()
@@ -915,11 +913,11 @@ struct SettingsPage: View {
             ProgressView().controlSize(.small)
         case .readyToInstall:
             Button("立即重启更新") { store.installStagedUpdateNow() }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accentProminent)
+                .buttonStyle(.lynxPrimary)
                 .disabled(store.preview)
         case .idle, .upToDate, .failed:
             Button("检查更新") { store.checkForAppUpdates(manual: true) }
+                .buttonStyle(.lynxSecondary)
                 .disabled(store.preview)
         }
     }
@@ -953,12 +951,19 @@ private struct AppearanceOptionTile: View {
 
     var body: some View {
         Button(action: action) {
+            let thumbShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
             VStack(spacing: 8) {
                 previewThumbnail
                     .frame(width: 84, height: 54)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .clipShape(thumbShape)
+                    .background {
+                        thumbShape
+                            .fill(Theme.panel)
+                            .lynxElevation(.control)
+                    }
+                    .lynxTopRimHighlight(.control, in: thumbShape)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        thumbShape
                             .strokeBorder(Theme.border, lineWidth: 1)
                     )
                     .padding(3)

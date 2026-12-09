@@ -305,12 +305,12 @@ struct ConfigurationPage: View {
                 Button("取消", role: .cancel) {
                     cancelAddStock()
                 }
+                .buttonStyle(.lynxSecondary)
                 .keyboardShortcut(.cancelAction)
                 Button(resolving ? "识别中…" : "添加") {
                     submitAddStock()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accentProminent)
+                .buttonStyle(.lynxPrimary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(resolving || symbol.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
