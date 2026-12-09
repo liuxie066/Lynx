@@ -75,6 +75,8 @@ private func respond(_ client: Int32, request: OpenDFrame, json: String, wrongNu
     }
 }
 
+@Suite(.serialized, .loopbackGate)
+struct OpenDIntegrationTests {
 @Test func fragmentedHandshakeDiscardsPrivateFields() async throws {
     let server = try FakeOpenD()
     let serving = server.serve { client in
@@ -145,4 +147,5 @@ private func respond(_ client: Int32, request: OpenDFrame, json: String, wrongNu
     #expect(report.snapshots[2].optionExData?.contractMultiplier == 50)
     #expect(report.snapshots[1].optionExData?.openInterest == nil)
     try await serving.value
+}
 }

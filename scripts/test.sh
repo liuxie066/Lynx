@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 lynx_swift_bin=$(dirname "$(xcrun --find swiftc)")
 lynx_testing_plugin="$lynx_swift_bin/../lib/swift/host/plugins/testing/libTestingMacros.dylib"
 if [[ -f "$lynx_testing_plugin" ]]; then
-  swift test -Xswiftc -load-plugin-library -Xswiftc "$lynx_testing_plugin"
+  swift test -Xswiftc -load-plugin-library -Xswiftc "$lynx_testing_plugin" "$@"
 else
-  swift test
+  swift test "$@"
 fi

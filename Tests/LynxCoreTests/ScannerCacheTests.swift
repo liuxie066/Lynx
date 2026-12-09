@@ -76,7 +76,7 @@ private func respond(_ client: Int32, request: OpenDFrame, json: String, wrongNu
 }
 
 // Each helper call runs on the same serial worker, as in a market scan.
-@Suite(.serialized)
+@Suite(.serialized, .loopbackGate)
 struct ScannerCacheTests {
 @Test func earningsCacheSharesRawOwnersAndUnknownDates() async throws {
     let server = try CacheOpenD()

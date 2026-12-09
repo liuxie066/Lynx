@@ -424,7 +424,7 @@ private final class ClosedCacheAppOpenD: @unchecked Sendable {
     }
 }
 
-@Test @MainActor func realClosedMarketRefreshDoesNotCreateQFQCache() async throws {
+@Test(.loopbackGate) @MainActor func realClosedMarketRefreshDoesNotCreateQFQCache() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let server = try ClosedCacheAppOpenD()
@@ -443,7 +443,7 @@ private final class ClosedCacheAppOpenD: @unchecked Sendable {
     #expect(store.storageError == nil && store.historyError == nil)
 }
 
-@Test @MainActor func marketStateNoneZeroTreatedAsClosedNotConnectionError() async throws {
+@Test(.loopbackGate) @MainActor func marketStateNoneZeroTreatedAsClosedNotConnectionError() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }
     let server = try ClosedCacheAppOpenD()

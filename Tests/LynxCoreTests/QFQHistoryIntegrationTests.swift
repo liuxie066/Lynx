@@ -111,7 +111,7 @@ private func qfqLoad(_ session: BrokerSession) throws -> [String: Double] {
                               sessions: qfqSessions, expiries: [qfqExpiry], calendarEnd: qfqExpiry)
 }
 
-@Suite(.serialized)
+@Suite(.serialized, .loopbackGate)
 struct QFQHistoryIntegrationTests {
     @Test func coldHistoryFiltersRawBarsAndPreservesRV() async throws {
         let server = try QFQServer()

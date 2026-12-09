@@ -94,7 +94,7 @@ private func recoveryMarketState(_ client: Int32, state: Int) throws {
                       s2c: "{\"marketInfoList\":[{\"security\":{\"market\":11,\"code\":\"AAPL\"},\"marketState\":\(state)}]}")
 }
 
-@Suite(.serialized)
+@Suite(.serialized, .loopbackGate)
 struct ScannerPerfStabilityTests {
 @Test(arguments: [QuoteProtocol.marketState, .staticInfo, .snapshot, .expiration, .chain, .calendar, .history, .earnings])
 func readOnlyProtocolsRecoverOnFreshConnection(proto: QuoteProtocol) async throws {

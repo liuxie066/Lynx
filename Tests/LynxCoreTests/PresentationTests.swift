@@ -294,12 +294,16 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     )
     window.isReleasedWhenClosed = false
     defer {
+        window.contentViewController = nil
         window.contentView = nil
         window.close()
     }
     let hosting = NSHostingController(rootView: RootView().environmentObject(store))
+    hosting.sizingOptions = [.minSize]
     window.contentViewController = hosting
     WindowChromeConfigurator.apply(to: window)
+    _ = hosting.view.fittingSize
+    hosting.view.layoutSubtreeIfNeeded()
     window.updateConstraintsIfNeeded()
     window.layoutIfNeeded()
     #expect(window.minSize == MainWindowMetrics.minOuterSize)
