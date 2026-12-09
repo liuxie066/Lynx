@@ -137,7 +137,7 @@
 ### 5.2 智能体技能安装、更新与卸载
 | 编号 | 用户操作 | 期望的结果 | 不期望的结果 |
 | --- | --- | --- | --- |
-| AI-02 | 进入页面或 App 激活时查看 `Claude Code` 与 `Codex` 卡片状态 | 实时检查 CLI 与对应技能目录（`~/.claude/skills/lynx`、`~/.agents/skills/lynx`）及托管标记（`<!-- managed-by-lynx-v1 -->`），准确区分 4 态：`尚未安装 Lynx 技能`、`Lynx 技能已安装 · v1`、`技能已安装 · App 位置变化，请更新`、`同名目录已占用，未覆盖` | 移动 `Lynx.app` 位置后不提示需要更新；把用户自定义的非托管同名目录误判为已安装 |
+| AI-02 | 进入页面或 App 激活时查看 `Claude Code` 与 `Codex` 卡片状态 | 实时检查 CLI 与对应技能目录（`~/.claude/skills/lynx`、`~/.codex/skills/lynx`）及托管标记（`<!-- managed-by-lynx-v1 -->`），准确区分 4 态：`尚未安装 Lynx 技能`、`Lynx 技能已安装 · v1`、`技能已安装 · App 位置变化，请更新`、`同名目录已占用，未覆盖` | 移动 `Lynx.app` 位置后不提示需要更新；把用户自定义的非托管同名目录误判为已安装 |
 | AI-03 | 点击「安装 Lynx 技能」「更新技能」「卸载」（含同名非托管目录冲突） | 安装写入带托管标记的 `SKILL.md`（包含 `logs`、`checkAccountCoverage`、`autoInstallUpdatesOnIdle`、`autoUpdateWindow` 等最新参数说明）并提示“重开 Agent 会话后可发现，请保持 App 运行”；更新仅刷新托管文件；遇到同名非托管目录拒绝覆盖；卸载仅删除 Lynx 托管文件并在目录为空时清理目录，不破坏其他技能或客户端配置 | 强行覆盖用户已有非托管同名目录；卸载误删其他技能或清空整个 skills 目录；生成的 `SKILL.md` 与当前支持的命令脱节 |
 
 ### 5.3 本地 Agent 入口（`Lynx --agent`）查询与配置

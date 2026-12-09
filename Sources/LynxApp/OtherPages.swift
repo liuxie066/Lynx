@@ -627,7 +627,7 @@ struct AIPage: View {
                         HStack(spacing: 10) {
                             if installed {
                                 Button("卸载", role: .destructive) {
-                                    do { try agent.uninstall(); store.skillMessage = "已卸载 Lynx 技能" }
+                                    do { try agent.uninstall(); store.skillMessage = "已卸载 \(agent.rawValue) 的 Lynx 技能" }
                                     catch { store.skillMessage = error.localizedDescription }; reloadStatuses()
                                 }
                                 .buttonStyle(HoverTextButtonStyle())
@@ -639,7 +639,7 @@ struct AIPage: View {
                                 do {
                                     guard let executable = Bundle.main.executableURL else { return }
                                     try agent.install(executable: executable)
-                                    store.skillMessage = "技能已写入；重开 Agent 会话后可发现。请保持 App 运行。"
+                                    store.skillMessage = "已写入 \(agent.rawValue) 技能；重开 Agent 会话后可发现。请保持 App 运行。"
                                 } catch { store.skillMessage = error.localizedDescription }; reloadStatuses()
                             }
                             .buttonStyle(.bordered)

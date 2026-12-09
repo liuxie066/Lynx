@@ -192,7 +192,10 @@ enum AgentSkill: String, CaseIterable {
         Status(installed: installed, installation: installationStatus, client: clientStatus)
     }
     var folder: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(self == .codex ? ".agents/skills/lynx" : ".claude/skills/lynx")
+        folder(in: FileManager.default.homeDirectoryForCurrentUser)
+    }
+    func folder(in home: URL) -> URL {
+        home.appendingPathComponent(self == .codex ? ".codex/skills/lynx" : ".claude/skills/lynx")
     }
     var installed: Bool {
         (try? String(contentsOf: folder.appendingPathComponent("SKILL.md"), encoding: .utf8))?.contains("<!-- managed-by-lynx-v1 -->") == true
