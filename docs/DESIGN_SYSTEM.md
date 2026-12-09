@@ -46,7 +46,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 | --- | --- | --- | --- |
 | `Theme.border` | `#000000` @ 9% | `#FFFFFF` @ 10% | 卡片外边框（`1pt`）、激活分段滑块描边（`0.5pt`） |
 | `Theme.divider` | `#000000` @ 7% | `#FFFFFF` @ 8% | 顶栏底线、行间水平分割线、Popover 分区细线、禁用输入边框 |
-| `Theme.sidebarDivider` | `#000000` @ 9% | `#000000` @ 45% | 侧栏右侧垂直分割线（`1pt`） |
+| `Theme.sidebarDivider` | `#000000` @ 8% | `#FFFFFF` @ 8% | 侧栏右侧垂直分割线（`1pt`，与标题栏底线同色同宽形成统一网格） |
 | `Theme.controlBorder` | `#000000` @ 14% | `#FFFFFF` @ 15% | 输入框常态边界 |
 | `Theme.segmentTrack` | `#000000` @ 5.5% | `#FFFFFF` @ 7% | 分段切换器轨道底色、轻量胶囊标签底色 |
 | `Theme.segmentActive` | `#FFFFFF` | `#323438` | 分段切换器激活项滑块底色 |
@@ -154,11 +154,11 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 - **一体化浮层顶栏（`WindowChromeConfigurator` + Unified Toolbar）**：
   - `.windowStyle(.hiddenTitleBar)` + `WindowChromeConfigurator.apply(to:)` 在窗口挂载与更新周期持续维持 `NSToolbar(identifier: "LynxChromeToolbar")`（强制 `displayMode = .iconOnly`、`allowsUserCustomization = false`、`autosavesConfiguration = false`、`showsBaselineSeparator = false`，防止 macOS 默认 `.iconAndLabel` 撑高至 `66pt`）、`toolbarStyle = .unified`、`titleVisibility = .hidden`、`titlebarAppearsTransparent = true`、`titlebarSeparatorStyle = .none`、`isMovableByWindowBackground = true`，使交通灯中心精准落于 `y = 26pt`（`52pt` 顶栏垂直正中）。
   - 仅在首次挂窗时异步执行 `window?.makeFirstResponder(nil)`，避免冷启动时输入框意外出现蓝色焦点环。
-  - **页面级操作融入顶栏**：主窗口采用 `ZStack(alignment: .top)` 将 `ScrollView` 延伸至 `52pt` 顶栏下方，取消旧版「标题栏 + 页面二级操作条」双层冗余结构：
-    - `期权雷达`：左锚 `[期权雷达]` + `[美股 | 港股]`，右锚 `OptionsToolbarControls`（行情状态簇 + 刷新间隔 + `立即刷新`）；
-    - `监控配置`：左锚 `[监控配置]` + `[美股 | 港股]`，右锚 `#176ED6` 主按钮 `添加股票`（`⌘N`）；
-    - `插件 / AI 集成 / 设置`：保持纯净左锚页标题，零多余控件。
-  - **渐进滚动边缘过渡（Scroll Edge Effect）**：通过 `ScrollOffsetPreferenceKey` 追踪滚动偏移（`0 → 14pt` 映射 `scrollEdgeProgress: 0 → 1`）：静止在顶部时顶栏与 `Theme.canvas` 无缝融为一体、**零硬分割线与零阴影**；内容滚入顶栏下方后平滑浮现 `ToolbarVibrancyBackground`（`NSVisualEffectView`, `material: .headerView`, `blendingMode: .withinWindow`）+ `1pt Theme.divider` 细线 + 仅向下投射的 **L3 `.stickyChrome`** 3 层阴影（裁剪于顶栏底缘以下，不向毛玻璃上溢或向侧栏横溢）；系统开启「减少透明度」时自动退回不透明 `Theme.canvas` + 细分割线与阴影。
+  - **独立固定标题栏 + 下方独立滚动区（五页统一）**：右侧主区采用严格的 `VStack(spacing: 0)` 两段结构——上方为固定不参与滚动的 `52pt` 纯净页标题栏 + 与侧边栏竖线同色同宽的常驻 `1pt` 极细通透分隔线（附 `1pt` 极轻微收边）；下方为独立 `ScrollView`（系统滚动条严格止步于分隔线下方，标题栏上划滚轮不穿透内容区）：
+    - `期权雷达`：内容区首行左锚 `[美股 | 港股]` 胶囊切换器，右锚 `OptionsToolbarControls`（行情状态簇 + 刷新间隔 + `立即刷新`）；
+    - `监控配置`：内容区首行左锚 `[美股 | 港股]` 胶囊切换器，右锚 `#176ED6` 主按钮 `添加股票`（`⌘N`）；
+    - `插件 / AI 集成 / 设置`：独立固定标题栏 + 统一分隔线，下方直接呈现页面分区卡片。
+  - **渐进滚动边缘阴影（Scroll Edge Shadow）**：通过 `ScrollOffsetPreferenceKey` 追踪下方 `ScrollView` 的滚动偏移（`0 → 14pt` 映射 `scrollEdgeProgress: 0 → 1`），静止时仅展示干净的 `1pt` 细分隔线；内容向上滚入分隔线下方时，在分隔线正下方平滑浮现仅向下投射的 **L3 `.stickyChrome`** 3 层阴影（严格裁剪于分隔线以下，不向标题栏上溢或向侧栏横溢）。
 - **固定位置侧栏开关（`SidebarToggleNSButton`）**：
   - 尺寸 `26×26 pt`，居中于 `52pt` 顶栏内（与交通灯对齐于 `y = 26pt`），固定于 `.padding(.leading, 82)`（紧邻红黄绿交通灯右侧），通过 AppKit `NonDraggableButton` 覆写 `mouseDownCanMoveWindow = false` 防止点击被窗口拖拽吞掉；悬停底色为 `labelColor` @ 8%（圆角 `6pt`）。
 
@@ -166,13 +166,13 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 
 ```
 ┌──────────────────┬─────────────────────────────────────────────────────────┐
-│ ● ● ●  [◧]       │  52pt 一体化浮层顶栏（页标题 + [美股|港股] + 右侧主操作） │
-├──────────────────┤  ↑ 静止时零分割线；滚动时渐显毛玻璃 + 1pt divider       │
+│ ● ● ●  [◧]       │  52pt 固定页标题栏（全五页统一，不参与滚动）              │
+│                  ├─────────────────────────────────────────────────────────┤ ← 1pt 细分隔线（与侧栏竖线同色同宽）
 │  216pt 毛玻璃    │  ┌───────────────────────────────────────────────────┐  │
-│  Sidebar         │  │  ScrollView (horizontal: 30, top: 52+12, bot: 32) │  │
+│  Sidebar         │  │  独立 ScrollView (horizontal: 30, top: 16, bot: 32)│  │
 │  [期权雷达] 31pt │  │  maxWidth: 1600pt (全五页统一宽度，切页零跳变)   │  │
-│  [监控配置] 31pt │  │  卡片间距 Theme.gap = 20pt                         │  │
-│  [插件]     31pt │  │  卡片内边距 Theme.inset = 20pt，圆角 10pt          │  │
+│  [监控配置] 31pt │  │  期权/配置首行：[美股|港股] + 右侧状态/主操作    │  │
+│  [插件]     31pt │  │  卡片间距 Theme.gap = 20pt，内边距 20pt，圆角 10pt│  │
 │  [AI 集成]  31pt │  └───────────────────────────────────────────────────┘  │
 │  ──────────────  │                                                         │
 │  [设置]     31pt │                                                         │
@@ -189,12 +189,12 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 
 | 类别 | 规范值 | 应用位置 |
 | --- | --- | --- |
-| 页面外边距 | 水平 `30pt`，上 `52 + 12pt`（含浮层顶栏），下 `32pt` | 主内容 `ScrollView` |
+| 页面外边距 | 水平 `30pt`，上 `16pt`（位于 `52pt` 固定标题栏与 `1pt` 分隔线之下），下 `32pt` | 主内容 `ScrollView` |
 | 区块 / 卡片间距 | `Theme.gap = 20pt`；分区标题与卡片间距 `8–10pt` | 卡片间、分组间 |
 | 卡片内边距 | `Theme.inset = 20pt`（水平）；垂直 `15–18pt` | `Card`、`settingRow`、`StrategyHeader` |
 | Popover 内边距 | 水平 `16pt`，垂直 `7–13pt` | `LynxMenu` |
 | 卡片圆角 | `Theme.cardRadius = 10pt`（`.continuous`） | `Card`、告警横幅 |
-| 分段器外/内圆角 | 外 `8pt` / 内 `6pt`（主界面与 Popover 统一） | `MarketPicker` / `MenuBarMarketPicker` |
+| 分段器外/内形态 | `Capsule(style: .continuous)`（主界面 `28pt` 高与右侧胶囊按钮齐平，Popover `26pt` 高） | `MarketPicker` / `MenuBarMarketPicker` |
 | 侧栏选中项 & 输入框圆角 | `7pt`（`.continuous`） | 导航项、`TahoeInputContainer` |
 | 外观缩略图圆角 | 内图 `9pt`，外选中环 `12pt`（`2pt` 线宽） | `AppearanceOptionTile` |
 | 胶囊形状 | `Capsule(style: .continuous)` | 实体按钮（`.lynxPrimary` / `.lynxSecondary`）、顶部 Toast、「已自定义」微标 |
@@ -214,8 +214,9 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
   - **Tertiary（`HoverTextButtonStyle`）**：所有轻量文字按钮统一采用透明常态 + `5pt` 圆角 `Theme.hoverFill` 悬停胶囊底色，零阴影。
 
 ### 6.2 市场切换器（`MarketPicker` & `MenuBarMarketPicker`）
-- 双段分段控件（`美股` / `港股`），轨道 `Theme.segmentTrack` + `1pt` `Theme.divider`（L0 凹槽），激活滑块 `Theme.segmentActive` + **L1 `.control`** 2 层触感阴影 + 深色顶部高光 + `0.5pt` `Theme.border`，`0.14s easeInOut` 过渡。
-- 主界面单段最小尺寸 `76×26 pt`（`13pt`）；状态栏 Popover 紧凑尺寸 `48×23 pt`（`12pt`）。
+- 共享同一套胶囊分段组件（`MarketSegmentedControl`），轨道采用 `Capsule` + `Theme.segmentTrack` + `0.5pt` 柔和细框（L0 凹槽），激活滑块采用 `Capsule` + `Theme.segmentActive` + **L1 `.control`** 2 层触感阴影 + 顶部柔和内高光 + `0.5pt` `Theme.buttonSecondaryBorder`。
+- 使用 `matchedGeometryEffect` 实现滑块物理平移动效（`.spring(response: 0.24, dampingFraction: 0.86)`，自动尊重 `accessibilityReduceMotion`），支持未选中项 `Theme.hoverFill` 悬停反馈、窗口失焦降对比（`controlActiveState == .inactive`）与增强对比度适配。
+- 主界面总高 `28pt`（单段最小 `62×24 pt`、`13pt`、带 `⌥⌘1` / `⌥⌘2` 悬浮提示）；置于「期权雷达」与「监控配置」内容区首行操作条左侧，与右侧页面状态/操作按钮（「开市状态 + 立即刷新」或「添加股票」）同行对齐，顶部 `52pt` 标题栏保持独立单行页面标题，底边采用与侧栏竖线同色同宽的 `1pt` 极细通透分隔线（附 `1pt` 极轻微收边，滚动时渐显 `stickyChrome` 阴影）；状态栏 Popover 紧凑总高 `26pt`（单段最小 `48×22 pt`、`12pt`，外层保留自动时段切换提示）。
 
 ### 6.3 表单输入与「获焦隐藏底纹词」规范
 - **`TahoeInputContainer`**：统一圆角 `7pt`、`padding(.horizontal, 9)`、高度 `32pt`（表格/网格）或 `34–36pt`（端口/弹窗）；常态边框 `1pt Theme.controlBorder`，高亮/已覆盖或警告态边框加粗为 `1.25pt`（`Theme.accent` / `Theme.warning`），禁用态切至 `Theme.subtle` + `Theme.divider`。
@@ -236,7 +237,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 
 ### 6.5 状态栏快捷监控面板（`LynxMenu`）
 - 采用 `.menuBarExtraStyle(.window)`，固定宽度 **`392pt`**，统一 `Theme.panel` 底色，**零嵌套卡片**，采用「单行聚焦顶栏 + Top 3 核心榜单 + 原生菜单行底栏」极简三段式结构：
-  1. **单行聚焦顶栏**：顶部 `14pt`、底部 `12pt`、水平 `16pt`；左侧 `[美股 | 港股]` 紧凑切换（外 `8pt` / 内 `6pt` 圆角、`0.14s` 过渡 + 未选中项 `Theme.hoverFill` 悬停，自动/手动时段说明收进 `.help()` 悬浮提示），右侧状态徽章（含时间或刷新进度）+ 紧凑 `26×26pt` `arrow.clockwise` 刷新图标按钮；移除低频「刷新间隔」与常驻 OpenD 版本号噪音，仅在 OpenD 断连或异常时在顶栏下方条件浮现紧凑告警条与「重检」按钮。
+  1. **单行聚焦顶栏**：顶部 `14pt`、底部 `12pt`、水平 `16pt`；左侧 `[美股 | 港股]` 紧凑胶囊切换（总高 `26pt`、滑块物理平移 + 未选中项 `Theme.hoverFill` 悬停，自动/手动时段说明收进 `.help()` 悬浮提示），右侧状态徽章（含时间或刷新进度）+ 紧凑 `26×26pt` `arrow.clockwise` 刷新图标按钮；移除低频「刷新间隔」与常驻 OpenD 版本号噪音，仅在 OpenD 断连或异常时在顶栏下方条件浮现紧凑告警条与「重检」按钮。
   2. **主体双区（CSP Top 3 & CC Top 3）**：复用 `OptionPresentation` 排序与币种，每行左侧 `#排名（11pt .semibold Theme.accent）+ 标的（13pt .semibold）/名称 + 到期/行权/净权（11pt）`，右侧突出持有期收益率（`15pt .semibold`）+ 次行年化（`11pt .secondary`）+ 轻量化 `chevron.right` 跳转提示；同组行间采用左缩进 `42pt`（对齐标的代码）、右缩进 `16pt` 的细分隔线，与通栏分区线拉开层级；悬停统一使用 `Theme.hoverFill`，点击直达主窗口「期权雷达」页并定位对应市场；无推荐时居中显示 **`暂无推荐标的`**（`12pt`，`padding(.vertical, 16)`）。
   3. **原生菜单行底栏（`MenuBarActionRow`）**：外边距 `8pt / 6pt`、行高 `30pt`、圆角 `6pt`，包含 `打开 Lynx 主窗口（⌘0）` 与 `退出 Lynx（⌘Q）` 两条标准 macOS 菜单项（左侧图标 + 清晰正文、右侧淡色快捷键提示、整行 `Theme.hoverFill` 悬停高亮，消除操作歧义）。
 - **打开自动选市场**：`.onAppear` 时按 `DefaultMarketSelector`（北京时间 `08:00–20:00` 港股、`20:00–08:00` 美股，单市场关注列表自动跟随）自动定位，允许在面板内手动临时切换。
@@ -255,7 +256,8 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 
 | 场景 | 时长 / 曲线 | 实现细节 |
 | --- | --- | --- |
-| 分段切换 / 日志展开 | `0.14s easeInOut` | `MarketPicker`、安装日志折叠 |
+| 市场分段切换 | `.spring(response: 0.24, dampingFraction: 0.86)` | `MarketPicker` / `MenuBarMarketPicker` 滑块物理平移（`matchedGeometryEffect`），减弱动态效果时关闭动画 |
+| 安装日志展开 | `0.14s easeInOut` | 安装日志折叠 |
 | 边栏收起展开 / 卡片折叠 / 开关显隐 | `0.16s easeInOut` | `sidebarVisible`、`UniversalFilterCard`、`ConfigurationRow`、自动更新时段行 |
 | 数值刷新滚轮过渡 | 系统默认弹簧 | 期权雷达核心收益/权利金/行权价/时间戳及菜单栏收益率采用 `.contentTransition(.numericText())`，自动尊重 `accessibilityReduceMotion` |
 | 顶部 Toast 进出 | `0.18s easeInOut` | `.move(edge: .top).combined(with: .opacity)` |

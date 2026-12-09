@@ -322,7 +322,7 @@ enum Theme {
     static let selectionBorder = adaptiveAlpha(light: (0x0067D9, 0.16), dark: (0x5EA3FF, 0.24))
     static let sidebarSelection = adaptiveAlpha(light: (0x000000, 0.065), dark: (0xFFFFFF, 0.10))
     static let hoverFill = adaptiveAlpha(light: (0x000000, 0.04), dark: (0xFFFFFF, 0.055))
-    static let sidebarDivider = adaptiveAlpha(light: (0x000000, 0.09), dark: (0x000000, 0.45))
+    static let sidebarDivider = adaptiveAlpha(light: (0x000000, 0.08), dark: (0xFFFFFF, 0.08))
     static let inactiveSelection = adaptiveAlpha(light: (0x000000, 0.045), dark: (0xFFFFFF, 0.065))
     // Refined sculpted macOS capsule button surfaces (visually distinct from 7pt rectangular inputs).
     static let buttonSecondaryTop = adaptive(light: 0xFFFFFF, dark: 0x36383F)
@@ -715,21 +715,6 @@ private struct SidebarToggleNSButton: NSViewRepresentable {
     }
 }
 
-private struct ToolbarVibrancyBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .headerView
-        view.blendingMode = .withinWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {
-        view.material = .headerView
-        view.blendingMode = .withinWindow
-        view.state = .followsWindowActiveState
-    }
-}
-
 private struct ScrollOffsetPreferenceKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -796,6 +781,7 @@ struct RootView: View {
     @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var focusedPage: Page?
     @ViewState<Page?> private var hoveredPage = nil
@@ -888,108 +874,108 @@ struct RootView: View {
 
                 let activePage = store.page ?? .options
                 let scrollEdgeProgress = Double(min(1, max(0, (-scrollOffset) / 14)))
-                ZStack(alignment: .top) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            GeometryReader { proxy in
-                                Color.clear.preference(
-                                    key: ScrollOffsetPreferenceKey.self,
-                                    value: proxy.frame(in: .named("LynxContentScroll")).minY
-                                )
-                            }
-                            .frame(height: 0)
-
-                            VStack(alignment: .leading, spacing: Theme.gap) {
-                                if let error = store.storageError ?? store.historyError {
-                                    Label(error, systemImage: "exclamationmark.triangle")
-                                        .font(Theme.Typography.secondary())
-                                        .foregroundStyle(Theme.warning)
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 10)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-
-                                switch activePage {
-                                case .options: OptionsPage()
-                                case .configuration: ConfigurationPage()
-                                case .plugins: PluginsPage()
-                                case .ai: AIPage()
-                                case .settings: SettingsPage()
-                                }
-                            }
-                            .padding(.horizontal, 30)
-                            .padding(.top, MainWindowMetrics.toolbarHeight + 12)
-                            .padding(.bottom, 32)
-                            .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .coordinateSpace(name: "LynxContentScroll")
-                    .onPreferenceChange(ScrollOffsetPreferenceKey.self) { value in
-                        scrollOffset = value
-                    }
-                    .onChange(of: store.page) { _, _ in
-                        scrollOffset = 0
-                    }
-
-                    // Unified floating 52pt toolbar with progressive scroll edge transition.
-                    VStack(spacing: 0) {
-                        HStack(alignment: .center, spacing: 14) {
-                            if !store.sidebarVisible {
-                                Rectangle()
-                                    .fill(Theme.divider)
-                                    .frame(width: 1, height: 14)
-                            }
-                            Text(activePage.rawValue)
-                                .font(Theme.Typography.title())
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(1)
-
-                            if activePage == .options || activePage == .configuration {
-                                MarketPicker()
-                                    .padding(.leading, 4)
-                            }
-
-                            Spacer(minLength: 16)
-
-                            switch activePage {
-                            case .options:
-                                OptionsToolbarControls()
-                            case .configuration:
-                                Button("添加股票") {
-                                    store.requestAddStock()
-                                }
-                                .buttonStyle(.lynxPrimary)
-                                .controlSize(.regular)
-                                .help("添加关注股票（⌘N）")
-                            case .plugins, .ai, .settings:
-                                EmptyView()
-                            }
-                        }
-                        .padding(.leading, store.sidebarVisible ? 30 : 118)
-                        .padding(.trailing, 30)
-                        .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
-                        .frame(maxWidth: .infinity, minHeight: MainWindowMetrics.toolbarHeight, maxHeight: MainWindowMetrics.toolbarHeight)
-                        .background {
-                            ZStack {
-                                Theme.canvas.opacity(reduceTransparency ? 1 : (1 - 0.25 * scrollEdgeProgress))
-                                if !reduceTransparency && scrollEdgeProgress > 0.01 {
-                                    ToolbarVibrancyBackground()
-                                        .opacity(scrollEdgeProgress)
-                                }
-                            }
-                        }
-                        .overlay(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    // Fixed 52pt title bar (physically separated from ScrollView across all 5 pages).
+                    HStack(alignment: .center, spacing: 14) {
+                        if !store.sidebarVisible {
                             Rectangle()
                                 .fill(Theme.divider)
+                                .frame(width: 1, height: 14)
+                        }
+                        Text(activePage.rawValue)
+                            .font(Theme.Typography.title())
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+
+                        Spacer(minLength: 16)
+                    }
+                    .padding(.leading, store.sidebarVisible ? 30 : 118)
+                    .padding(.trailing, 30)
+                    .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: MainWindowMetrics.toolbarHeight, maxHeight: MainWindowMetrics.toolbarHeight)
+                    .background(Theme.canvas)
+
+                    // Persistent 1pt hairline divider matched to sidebarDivider (+ subtle 1pt edge anchor).
+                    VStack(spacing: 0) {
+                        Rectangle()
+                            .fill(contrast == .increased ? Color.primary.opacity(0.45) : Theme.divider)
+                            .frame(height: 1)
+                        if contrast != .increased {
+                            Rectangle()
+                                .fill(colorScheme == .dark ? Color.black.opacity(0.18) : Color.white.opacity(0.60))
                                 .frame(height: 1)
-                                .opacity(scrollEdgeProgress)
+                        }
+                    }
+
+                    // Independent scroll region clipped strictly below the title bar & divider.
+                    ZStack(alignment: .top) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 0) {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(
+                                        key: ScrollOffsetPreferenceKey.self,
+                                        value: proxy.frame(in: .named("LynxContentScroll")).minY
+                                    )
+                                }
+                                .frame(height: 0)
+
+                                VStack(alignment: .leading, spacing: Theme.gap) {
+                                    if let error = store.storageError ?? store.historyError {
+                                        Label(error, systemImage: "exclamationmark.triangle")
+                                            .font(Theme.Typography.secondary())
+                                            .foregroundStyle(Theme.warning)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 10)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(Theme.warningBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    }
+
+                                    if activePage == .options || activePage == .configuration {
+                                        HStack(alignment: .center, spacing: 14) {
+                                            MarketPicker()
+                                            Spacer(minLength: 16)
+                                            switch activePage {
+                                            case .options:
+                                                OptionsToolbarControls()
+                                            case .configuration:
+                                                Button("添加股票") {
+                                                    store.requestAddStock()
+                                                }
+                                                .buttonStyle(.lynxPrimary)
+                                                .controlSize(.regular)
+                                                .help("添加关注股票（⌘N）")
+                                            case .plugins, .ai, .settings:
+                                                EmptyView()
+                                            }
+                                        }
+                                        .padding(.bottom, -4)
+                                    }
+
+                                    switch activePage {
+                                    case .options: OptionsPage()
+                                    case .configuration: ConfigurationPage()
+                                    case .plugins: PluginsPage()
+                                    case .ai: AIPage()
+                                    case .settings: SettingsPage()
+                                    }
+                                }
+                                .padding(.horizontal, 30)
+                                .padding(.top, 16)
+                                .padding(.bottom, 32)
+                                .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
+                                .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .coordinateSpace(name: "LynxContentScroll")
+                        .onPreferenceChange(ScrollOffsetPreferenceKey.self) { value in
+                            scrollOffset = value
+                        }
+                        .onChange(of: store.page) { _, _ in
+                            scrollOffset = 0
                         }
 
                         if scrollEdgeProgress > 0.01 {
-                            // Downward-only multi-layer sticky chrome shadow (clipped strictly below the 52pt toolbar
-                            // so it never bleeds upward into the frosted glass or sideways onto the sidebar).
+                            // Downward-only multi-layer sticky chrome shadow strictly below the divider.
                             Color.clear
                                 .frame(height: 36)
                                 .overlay(alignment: .top) {
@@ -1003,6 +989,7 @@ struct RootView: View {
                                 .allowsHitTesting(false)
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(CanvasBackground())
@@ -1133,41 +1120,167 @@ struct MarketPicker: View {
     @EnvironmentObject private var store: AppStore
 
     var body: some View {
+        MarketSegmentedControl(
+            selection: $store.market,
+            size: .regular,
+            showShortcutTooltips: true,
+            accessibilityLabelText: "市场"
+        )
+    }
+}
+
+private struct MarketSegmentedControl: View {
+    enum Size {
+        case regular
+        case compact
+
+        var trackHeight: CGFloat {
+            switch self {
+            case .regular: return 28
+            case .compact: return 26
+            }
+        }
+
+        var thumbMinHeight: CGFloat {
+            switch self {
+            case .regular: return 24
+            case .compact: return 22
+            }
+        }
+
+        var segmentMinWidth: CGFloat {
+            switch self {
+            case .regular: return 62
+            case .compact: return 48
+            }
+        }
+
+        var horizontalPadding: CGFloat {
+            switch self {
+            case .regular: return 14
+            case .compact: return 10
+            }
+        }
+
+        func font(selected: Bool) -> Font {
+            switch self {
+            case .regular: return Theme.Typography.body(selected ? .semibold : .medium)
+            case .compact: return Theme.Typography.secondary(selected ? .semibold : .medium)
+            }
+        }
+    }
+
+    @Binding var selection: Market
+    let size: Size
+    let showShortcutTooltips: Bool
+    let accessibilityLabelText: String
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var thumbNamespace
+    @ViewState<Market?> private var hoveredMarket = nil
+
+    private var isInactive: Bool {
+        size == .regular && controlActiveState == .inactive
+    }
+
+    private var switchAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86)
+    }
+
+    var body: some View {
+        let trackShape = Capsule(style: .continuous)
+        let thumbShape = Capsule(style: .continuous)
+
         HStack(spacing: 2) {
-            ForEach(Market.allCases) { market in
-                let selected = store.market == market
-                Button {
-                    withAnimation(.easeInOut(duration: 0.14)) { store.market = market }
-                } label: {
-                    Text(market.title)
-                        .font(Theme.Typography.body(selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? Theme.ink : .secondary)
-                        .frame(minWidth: 76, minHeight: 26)
-                        .background {
-                            if selected {
-                                let thumbShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                thumbShape
-                                    .fill(Theme.segmentActive)
-                                    .lynxElevation(.control)
-                                    .lynxTopRimHighlight(.control, in: thumbShape)
-                                    .overlay(
-                                        thumbShape
-                                            .strokeBorder(Theme.border, lineWidth: 0.5)
-                                    )
-                            }
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(market.title)
-                .accessibilityAddTraits(selected ? .isSelected : [])
+            ForEach(Array(Market.allCases.enumerated()), id: \.element.id) { index, market in
+                segmentButton(market: market, index: index, thumbShape: thumbShape)
             }
         }
         .padding(2)
-        .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.divider, lineWidth: 1))
+        .frame(height: size.trackHeight)
+        .background(Theme.segmentTrack, in: trackShape)
+        .overlay(
+            trackShape.strokeBorder(
+                contrast == .increased ? Color.primary.opacity(0.45) : Theme.divider.opacity(0.65),
+                lineWidth: contrast == .increased ? 1.0 : 0.5
+            )
+        )
+        .animation(switchAnimation, value: selection)
+        .animation(.easeOut(duration: 0.10), value: hoveredMarket)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("市场")
+        .accessibilityLabel(accessibilityLabelText)
+    }
+
+    @ViewBuilder
+    private func segmentButton(market: Market, index: Int, thumbShape: Capsule) -> some View {
+        let selected = selection == market
+        let hovered = hoveredMarket == market
+        let button = Button {
+            withAnimation(switchAnimation) {
+                selection = market
+            }
+        } label: {
+            Text(market.title)
+                .font(size.font(selected: selected))
+                .foregroundStyle(selected || hovered ? Theme.ink : .secondary)
+                .padding(.horizontal, size.horizontalPadding)
+                .frame(minWidth: size.segmentMinWidth, minHeight: size.thumbMinHeight)
+                .background {
+                    if selected {
+                        thumbShape
+                            .fill(isInactive ? Theme.inactiveSelection : Theme.segmentActive)
+                            .lynxElevation(.control, intensity: isInactive ? 0.35 : 1.0)
+                            .overlay {
+                                if !isInactive && contrast != .increased {
+                                    let topOpacity: Double = colorScheme == .dark ? 0.14 : 0.85
+                                    thumbShape
+                                        .strokeBorder(
+                                            LinearGradient(
+                                                stops: [
+                                                    .init(color: Color.white.opacity(topOpacity), location: 0.0),
+                                                    .init(color: Color.white.opacity(topOpacity * 0.2), location: 0.30),
+                                                    .init(color: .clear, location: 0.60)
+                                                ],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            ),
+                                            lineWidth: 0.75
+                                        )
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .overlay(
+                                thumbShape.strokeBorder(
+                                    contrast == .increased ? Color.primary.opacity(0.55) : Theme.buttonSecondaryBorder,
+                                    lineWidth: contrast == .increased ? 1.0 : 0.5
+                                )
+                            )
+                            .matchedGeometryEffect(id: "marketSegmentThumb", in: thumbNamespace)
+                    } else if hovered {
+                        thumbShape.fill(Theme.hoverFill)
+                    }
+                }
+                .contentShape(thumbShape)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering in
+            if isHovering {
+                hoveredMarket = market
+            } else if hoveredMarket == market {
+                hoveredMarket = nil
+            }
+        }
+        .accessibilityLabel(market.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+
+        if showShortcutTooltips {
+            button.help("\(market.title)（⌥⌘\(index + 1)）")
+        } else {
+            button
+        }
     }
 }
 
@@ -1695,57 +1808,14 @@ private struct MenuBarActionRow: View {
 
 private struct MenuBarMarketPicker: View {
     @Binding var selection: Market
-    @ViewState<Market?> private var hoveredMarket = nil
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(Market.allCases) { market in
-                let selected = selection == market
-                let hovered = hoveredMarket == market
-                Button {
-                    withAnimation(.easeInOut(duration: 0.14)) {
-                        selection = market
-                    }
-                } label: {
-                    Text(market.title)
-                        .font(Theme.Typography.secondary(selected ? .semibold : .medium))
-                        .foregroundStyle(selected || hovered ? Theme.ink : .secondary)
-                        .frame(minWidth: 48, minHeight: 23)
-                        .background {
-                            if selected {
-                                let thumbShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                thumbShape
-                                    .fill(Theme.segmentActive)
-                                    .lynxElevation(.control)
-                                    .lynxTopRimHighlight(.control, in: thumbShape)
-                                    .overlay(
-                                        thumbShape
-                                            .strokeBorder(Theme.border, lineWidth: 0.5)
-                                    )
-                            } else if hovered {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Theme.hoverFill)
-                            }
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .onHover { isHovering in
-                    if isHovering {
-                        hoveredMarket = market
-                    } else if hoveredMarket == market {
-                        hoveredMarket = nil
-                    }
-                }
-                .accessibilityLabel(market.title)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(Theme.segmentTrack, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.divider, lineWidth: 1))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("状态栏市场切换")
+        MarketSegmentedControl(
+            selection: $selection,
+            size: .compact,
+            showShortcutTooltips: false,
+            accessibilityLabelText: "状态栏市场切换"
+        )
     }
 }
 
