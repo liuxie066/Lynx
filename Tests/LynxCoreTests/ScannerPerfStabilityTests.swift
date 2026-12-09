@@ -19,6 +19,8 @@ private final class RecoveryServer: @unchecked Sendable {
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
         guard bound == 0, listen(listener, 4) == 0 else { close(listener); throw OpenDError.transport(errno) }
+        var noSignal: Int32 = 1
+        _ = setsockopt(listener, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let named = withUnsafeMutablePointer(to: &address) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &length) }
@@ -42,8 +44,15 @@ private final class RecoveryServer: @unchecked Sendable {
         var ready = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
         #expect(poll(&ready, 1, 150) == 0)
     }
+    // Socket responders run on GCD, independently of cooperative Swift executor capacity.
     func serve(_ operation: @escaping @Sendable (RecoveryServer) throws -> Void) -> Task<Void, Error> {
-        Task.detached { try operation(self) }
+        let finished = AsyncThrowingStream<Void, Error> { continuation in
+            DispatchQueue.global().async {
+                do { try operation(self); continuation.finish() }
+                catch { continuation.finish(throwing: error) }
+            }
+        }
+        return Task { for try await _ in finished { } }
     }
 }
 private func recoveryRead(_ client: Int32, count: Int) throws -> Data {
@@ -85,7 +94,7 @@ private func recoveryMarketState(_ client: Int32, state: Int) throws {
                       s2c: "{\"marketInfoList\":[{\"security\":{\"market\":11,\"code\":\"AAPL\"},\"marketState\":\(state)}]}")
 }
 
-@Suite(.serialized)
+@Suite(.serialized, .loopbackGate)
 struct ScannerPerfStabilityTests {
 @Test(arguments: [QuoteProtocol.marketState, .staticInfo, .snapshot, .expiration, .chain, .calendar, .history, .earnings])
 func readOnlyProtocolsRecoverOnFreshConnection(proto: QuoteProtocol) async throws {

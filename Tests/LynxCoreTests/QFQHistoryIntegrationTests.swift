@@ -16,6 +16,8 @@ private final class QFQServer: @unchecked Sendable {
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
         guard bound == 0, listen(fd, 4) == 0 else { close(fd); throw OpenDError.transport(errno) }
+        var noSignal: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
         var size = socklen_t(MemoryLayout<sockaddr_in>.size)
         let named = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &size) } }
         guard named == 0 else { close(fd); throw OpenDError.transport(errno) }
@@ -109,7 +111,7 @@ private func qfqLoad(_ session: BrokerSession) throws -> [String: Double] {
                               sessions: qfqSessions, expiries: [qfqExpiry], calendarEnd: qfqExpiry)
 }
 
-@Suite(.serialized)
+@Suite(.serialized, .loopbackGate)
 struct QFQHistoryIntegrationTests {
     @Test func coldHistoryFiltersRawBarsAndPreservesRV() async throws {
         let server = try QFQServer()
