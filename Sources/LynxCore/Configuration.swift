@@ -15,6 +15,7 @@ public enum Strategy: String, CaseIterable, Identifiable, Sendable, Codable {
     case csp = "CSP", cc = "CC"
     public var id: Self { self }
     public var title: String { self == .csp ? "现金担保卖出看跌" : "备兑卖出看涨" }
+    public var requiredStrikeLabel: String { self == .csp ? "最高行权价" : "最低行权价" }
 }
 
 // Text preserves incomplete edits. No unverified OM defaults are supplied.
@@ -37,6 +38,13 @@ public struct StrategySettings: Codable, Equatable, Sendable {
         maxAbsoluteDelta = ""
         overrides = nil
         advanced = nil
+    }
+
+    public func canEnable(for strategy: Strategy) -> Bool {
+        let raw = (strategy == .csp ? maxStrike : minStrike)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Double(raw), value.isFinite, value > 0 else { return false }
+        return true
     }
 
     public func validationMessage(for strategy: Strategy) -> String? {

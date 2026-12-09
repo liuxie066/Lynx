@@ -246,7 +246,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 - **顶部胶囊 Toast**（[LynxApp.swift](../Sources/LynxApp/LynxApp.swift#L842-L868)）：悬浮于 `52pt` 一体化顶栏下方 `10pt`（`MainWindowMetrics.toolbarHeight + 10`）处，不遮挡顶栏控件，`Capsule` + `Theme.panel` + `1pt Theme.border` + **L4 `.floating`** 4 层悬浮阴影与深色顶部高光，`.allowsHitTesting(false)` 不拦截下方点击，以 `0.18s easeInOut` 顶部滑入/淡出。
 - **设置项条件显隐**：如「空闲时自动安装更新」关闭时自动折叠隐藏「自动更新时段」子行，减少无效控件噪音；修改偏离默认值时展示「已自定义」胶囊 + `arrow.counterclockwise` 一键恢复图标。
 - **端口/关键字段显式编辑态**：默认以清晰等宽文本（`127.0.0.1 : 11111`）+「编辑」按钮只读展示（不套暗灰假禁用框），点击「编辑」后切入高亮边框输入框（自动获焦全选）并切换为「保存 / 取消」，回车提交、`Esc` 取消，避免误改触发断连。
-- **监控配置表格与设置控件精修**：未启用标的整行文字与输入框降为 `50%` 不透明度（开关保持清晰）；4 个参数输入列宽度 `116pt`；「已覆盖 n 项」采用 `Theme.selection` 淡冰川蓝胶囊徽章；设置页所有右侧 `Picker` / `Button` 统一 `.controlSize(.regular)`；「关闭窗口后留在菜单栏」使用清晰次要状态文案 `已开启`；AI 集成页示例提问附一键复制按钮并弹顶部 Toast。
+- **监控配置表格与设置控件精修**：未启用标的整行文字与输入框降为浅色 `55%` / 深色 `68%` 不透明度（获焦或警告高亮的输入框自动恢复 `100%`）；4 个参数输入列宽度 `116pt`；必填行权价为空或非正数时开关不可开启（原生禁用态，深色模式辅助 `60%` 不透明度区分未锁定态，点击自动聚焦必填输入框并在行底单出口线性图标提示），填完有效正数后即刻解锁由用户手动开启，已开启标的在失焦/提交时若必填为空自动关闭；每行右侧采用「定宽删除图标（`DestructiveIconButton`）+ `10pt` + 右对齐 `自定义 >` / `已覆盖 n 项 >`（`Theme.selection` 淡冰川蓝胶囊）」对齐上方通用配置卡右缘，点击删除弹 macOS 原生 `.alert` 二次确认并明确提示同时移除 CSP 与 CC 配置；移除策略卡底部冗余解释文案；设置页所有右侧 `Picker` / `Button` 统一 `.controlSize(.regular)`；「关闭窗口后留在菜单栏」使用清晰次要状态文案 `已开启`；AI 集成页示例提问附一键复制按钮并弹顶部 Toast。
 
 ---
 
@@ -291,7 +291,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 2. **增强对比度（`colorSchemeContrast == .increased`）**：自动加深 `Card` 边框至 `Color.primary.opacity(0.6)`、侧栏分割线至 `Color.primary.opacity(0.45)`，并将多层阴影自动收敛至 `35%`、关闭暗色顶部高光棱线以保持清晰边界。
 3. **减少透明度（`accessibilityReduceTransparency`）**：侧栏毛玻璃与滚动时的一体化顶栏毛玻璃分别自动退回不透明 `Theme.sidebar` 与 `Theme.canvas`。
 4. **减弱动态效果（`accessibilityReduceMotion`）**：引导页开场动画退化为 `0.2s` 淡入，去除缩放与位移动效。
-5. **点击热区与无障碍语义完整**：桌面所有纯图标按钮点击热区均保证 `≥ 22×22pt`（关键图标 `24×24pt`–`28×28pt`，符合 Apple HIG `≥ 20pt` 底线）；所有装饰性圆点/图标/单位后缀标记 `.accessibilityHidden(true)`；所有可折叠控件声明 `.accessibilityLabel` 与 `.accessibilityValue("已展开"/"已收起")`；表格日期、排名、筛选原因均提供完整朗读文本；错误与关键路径均开启 `.textSelection(.enabled)` 便于复制排错。
+5. **点击热区、悬停提示与无障碍语义完整**：桌面所有纯图标按钮点击热区均保证 `≥ 22×22pt`（关键图标 `24×24pt`–`28×28pt`，符合 Apple HIG `≥ 20pt` 底线），且**所有不带可见文案的图标按钮均必须提供 `.help(...)` 悬停提示**（包括删除标的、参数说明 `info.circle`、折叠展开 `chevron`、边栏开关、刷新与恢复默认图标）；所有装饰性圆点/图标/单位后缀标记 `.accessibilityHidden(true)`；所有可折叠控件声明 `.accessibilityLabel` 与 `.accessibilityValue("已展开"/"已收起")`；表格日期、排名、筛选原因均提供完整朗读文本；错误与关键路径均开启 `.textSelection(.enabled)` 便于复制排错。
 
 ---
 

@@ -54,6 +54,30 @@ import Testing
     #expect(throws: ConfigurationError.self) { try WatchStock(market: .us, code: "AAPL;rm") }
 }
 
+@Test func strategyCanEnableRequiresPositiveRequiredStrike() {
+    var csp = StrategySettings()
+    #expect(!csp.canEnable(for: .csp))
+    csp.minStrike = "100"
+    #expect(!csp.canEnable(for: .csp))
+    for invalid in ["", "   ", "0", "-10", "abc", "nan", "inf"] {
+        csp.maxStrike = invalid
+        #expect(!csp.canEnable(for: .csp))
+    }
+    csp.maxStrike = " 130.5 "
+    #expect(csp.canEnable(for: .csp))
+
+    var cc = StrategySettings()
+    #expect(!cc.canEnable(for: .cc))
+    cc.maxStrike = "200"
+    #expect(!cc.canEnable(for: .cc))
+    for invalid in ["", "   ", "0", "-5", "xyz"] {
+        cc.minStrike = invalid
+        #expect(!cc.canEnable(for: .cc))
+    }
+    cc.minStrike = "190"
+    #expect(cc.canEnable(for: .cc))
+}
+
 @Test func configurationRoundTripAndCorruptionPreservation() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }

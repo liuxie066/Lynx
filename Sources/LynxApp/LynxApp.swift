@@ -1288,6 +1288,7 @@ private struct MarketSegmentedControl: View {
     var inactivePlaceholder: String = "" {
         didSet { updatePlaceholderVisibility() }
     }
+    var onFocusChange: ((Bool) -> Void)?
     private var isFocused = false
 
     override func becomeFirstResponder() -> Bool {
@@ -1295,6 +1296,7 @@ private struct MarketSegmentedControl: View {
         if accepted {
             isFocused = true
             updatePlaceholderVisibility()
+            onFocusChange?(true)
         }
         return accepted
     }
@@ -1303,6 +1305,7 @@ private struct MarketSegmentedControl: View {
         super.textDidEndEditing(notification)
         isFocused = false
         updatePlaceholderVisibility()
+        onFocusChange?(false)
     }
 
     func updatePlaceholderVisibility() {
@@ -1367,9 +1370,11 @@ struct RoundedInput: NSViewRepresentable {
     var focusTrigger = 0
     var onSubmit: (() -> Void)? = nil
     var onCancel: (() -> Void)? = nil
+    var onFocusChange: ((Bool) -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSTextField {
         let field = FocusAwareTextField()
+        field.onFocusChange = onFocusChange
         field.isBezeled = !borderless
         field.isBordered = false
         field.drawsBackground = !borderless
@@ -1392,6 +1397,7 @@ struct RoundedInput: NSViewRepresentable {
         context.coordinator.parent = self
         if let focusAware = field as? FocusAwareTextField {
             focusAware.inactivePlaceholder = placeholder
+            focusAware.onFocusChange = onFocusChange
         } else {
             field.placeholderString = placeholder
         }
