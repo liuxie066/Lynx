@@ -136,6 +136,7 @@ struct PluginsPage: View {
                     Text("富途 / moomoo 插件已停用").font(Theme.Typography.title())
                     Button("启用插件") { store.setFutuPluginEnabled(true) }
                         .buttonStyle(.lynxPrimary)
+                        .controlSize(.regular)
                     Text("也可以跳过此步，稍后在数据源页配置。").foregroundStyle(.secondary)
                 } else {
                     openDInstallSection
@@ -223,7 +224,7 @@ struct PluginsPage: View {
                                 store.startOpenDInstall()
                             }
                             .buttonStyle(.lynxSecondary)
-                            .controlSize(.small)
+                            .controlSize(.regular)
                             .disabled(store.preview || !store.futuPluginEnabled)
                         } else if store.openDLatestRelease != nil {
                             Text("已是最新").font(Theme.Typography.secondary()).foregroundStyle(.secondary)
@@ -334,7 +335,7 @@ struct PluginsPage: View {
                 }
                 .foregroundStyle(.secondary)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(HoverTextButtonStyle())
             if installLogExpanded {
                 ScrollView {
                     Text(store.openDInstallLogs.joined(separator: "\n"))
@@ -530,20 +531,17 @@ struct PluginsPage: View {
                                 .monospacedDigit()
                                 .foregroundStyle(Theme.ink)
                         } else if store.coverageAccounts.count > 1 {
-                            Picker(
-                                "实盘账户",
+                            LynxDropdown(
+                                title: "实盘账户",
                                 selection: Binding(
                                     get: { store.coverageAccountID ?? "" },
                                     set: { store.setCoverageAccountID($0.isEmpty ? nil : $0) }
-                                )
-                            ) {
-                                Text("请选择实盘账户").tag("")
-                                ForEach(store.coverageAccounts) { acc in
-                                    Text(acc.maskedLabel).tag(acc.id)
-                                }
-                            }
-                            .labelsHidden()
-                            .frame(maxWidth: 380)
+                                ),
+                                options: [LynxDropdownOption(value: "", label: "请选择实盘账户")]
+                                    + store.coverageAccounts.map { LynxDropdownOption(value: $0.id, label: $0.maskedLabel) },
+                                placeholderValue: "",
+                                maxWidth: 380
+                            )
                         } else {
                             Text(store.isOpenDConnected ? "未检测到支持港/美股的实盘账户" : "请先启动并登录 OpenD")
                                 .font(Theme.Typography.secondary())
@@ -913,9 +911,17 @@ struct SettingsPage: View {
             pageSectionTitle("自动刷新")
             Card {
                 settingRow("刷新间隔", detail: "两个市场共用间隔，分别判断开休市。") {
-                    Picker("刷新间隔", selection: store.preference(\.refreshMinutes)) {
-                        Text("关闭").tag(0); Text("10 分钟").tag(10); Text("30 分钟").tag(30); Text("1 小时").tag(60)
-                    }.frame(width: 130).labelsHidden().controlSize(.regular)
+                    LynxDropdown(
+                        title: "刷新间隔",
+                        selection: store.preference(\.refreshMinutes),
+                        options: [
+                            LynxDropdownOption(value: 0, label: "关闭"),
+                            LynxDropdownOption(value: 10, label: "10 分钟"),
+                            LynxDropdownOption(value: 30, label: "30 分钟"),
+                            LynxDropdownOption(value: 60, label: "1 小时")
+                        ],
+                        fixedWidth: 130
+                    )
                 }
                 footer("休市自动跳过；睡眠期间不刷新，唤醒后到期仅补一次。")
             }
@@ -945,6 +951,7 @@ struct SettingsPage: View {
                 settingRow("新手引导", detail: "重新查看配置与默认标的；保留已有参数。") {
                     Button("重新打开") { store.reopenOnboarding() }
                         .buttonStyle(.lynxSecondary)
+                        .controlSize(.regular)
                         .disabled(!store.canSave)
                 }
                 Divider()
@@ -993,7 +1000,7 @@ struct SettingsPage: View {
                                     .font(Theme.Typography.secondary(.medium))
                                     .foregroundStyle(.secondary)
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(HoverTextButtonStyle(horizontalPadding: 5, verticalPadding: 4))
                             .help("恢复默认更新设置")
                             .accessibilityLabel("恢复默认更新设置")
                         }
@@ -1016,20 +1023,18 @@ struct SettingsPage: View {
                 if store.preferences.autoInstallUpdatesOnIdle {
                     Divider()
                     settingRow("自动更新时段", detail: "按本机时间（\(TimeZone.current.identifier)）计算，仅在时段内且空闲无任务时自动重启更新。") {
-                        Picker("自动更新时段", selection: Binding(
-                            get: { store.preferences.autoUpdateWindow },
-                            set: { window in
-                                store.preference(\.autoUpdateWindow).wrappedValue = window
-                                if store.canSave { store.showToast("已更新自动更新时段") }
-                            }
-                        )) {
-                            ForEach(AutoUpdateWindow.allCases) { window in
-                                Text(window.title).tag(window)
-                            }
-                        }
-                        .frame(width: 210)
-                        .labelsHidden()
-                        .controlSize(.regular)
+                        LynxDropdown(
+                            title: "自动更新时段",
+                            selection: Binding(
+                                get: { store.preferences.autoUpdateWindow },
+                                set: { window in
+                                    store.preference(\.autoUpdateWindow).wrappedValue = window
+                                    if store.canSave { store.showToast("已更新自动更新时段") }
+                                }
+                            ),
+                            options: AutoUpdateWindow.allCases.map { LynxDropdownOption(value: $0, label: $0.title) },
+                            fixedWidth: 210
+                        )
                     }
                 }
                 if case let .failed(message) = store.updateState {
@@ -1081,10 +1086,12 @@ struct SettingsPage: View {
         case .readyToInstall:
             Button("立即重启更新") { store.installStagedUpdateNow() }
                 .buttonStyle(.lynxPrimary)
+                .controlSize(.regular)
                 .disabled(store.preview)
         case .idle, .upToDate, .failed:
             Button("检查更新") { store.checkForAppUpdates(manual: true) }
                 .buttonStyle(.lynxSecondary)
+                .controlSize(.regular)
                 .disabled(store.preview)
         }
     }

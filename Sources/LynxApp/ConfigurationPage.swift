@@ -466,7 +466,7 @@ private struct UniversalFilterCard: View {
                         .frame(width: 24, height: 26)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
                 .help("\(expanded ? "收起" : "展开")\(market.title)筛选门槛")
                 .accessibilityLabel("\(expanded ? "收起" : "展开")\(market.title)通用配置")
                 .accessibilityValue(expanded ? "已展开" : "已收起")

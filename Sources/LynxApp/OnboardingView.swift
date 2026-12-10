@@ -65,7 +65,7 @@ struct OnboardingView: View {
                         .buttonStyle(.lynxPrimary)
                         .controlSize(.large).keyboardShortcut(.defaultAction)
                     Button("跳过，直接进入") { store.skipOnboarding() }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary)
+                        .buttonStyle(HoverTextButtonStyle()).foregroundStyle(.secondary)
                         .font(Theme.Typography.secondary())
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
