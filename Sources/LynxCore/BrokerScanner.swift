@@ -624,7 +624,7 @@ final class BrokerSession {
             } else if eligible.isEmpty {
                 return AccountCoverageSnapshot(market: market, accountLabel: "未找到实盘账户", unavailableReason: "未找到支持\(market.title)的实盘证券账户")
             } else {
-                return AccountCoverageSnapshot(market: market, accountLabel: "多个实盘账户", unavailableReason: "检测到多个\(market.title)实盘账户，请在插件页指定校验账户")
+                return AccountCoverageSnapshot(market: market, accountLabel: "多个实盘账户", unavailableReason: "检测到多个\(market.title)实盘账户，请在数据源页指定校验账户")
             }
 
             let header = TrdHeaderPayload(trdEnv: 1, accID: chosen.accID, trdMarket: market.trdMarketCode)

@@ -35,7 +35,7 @@ struct PluginsPage: View {
         Group {
         if onboarding { onboardingContent } else {
         VStack(alignment: .leading, spacing: 10) {
-            pageSectionTitle("券商插件")
+            pageSectionTitle("券商数据源")
 
             Card {
                 HStack(spacing: 14) {
@@ -136,7 +136,7 @@ struct PluginsPage: View {
                     Text("富途 / moomoo 插件已停用").font(Theme.Typography.title())
                     Button("启用插件") { store.setFutuPluginEnabled(true) }
                         .buttonStyle(.lynxPrimary)
-                    Text("也可以跳过此步，稍后在插件页配置。").foregroundStyle(.secondary)
+                    Text("也可以跳过此步，稍后在数据源页配置。").foregroundStyle(.secondary)
                 } else {
                     openDInstallSection
                     Divider()
@@ -588,7 +588,7 @@ struct AIPage: View {
         ("解释结果", "排序、筛选原因、数据时间与有效参数"),
         ("管理关注股票", "增删标的，名称在内部解析"),
         ("修改策略参数", "独立开关 CSP / CC、修改或恢复参数"),
-        ("配置 App", "连接、插件、外观、刷新、通知与登录启动"),
+        ("配置 App", "连接、数据源、外观、刷新、通知与登录启动"),
         ("查看状态与刷新", "共用 App 单轮任务，不重复取数")
     ]
     var body: some View {
@@ -960,7 +960,7 @@ struct SettingsPage: View {
             pageSectionTitle("数据与费用")
             Card {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("配置与最近结果只保存在本机，不做云同步。行情来自已启用的券商插件；CNY 费用门槛使用腾讯公开汇率。")
+                    Text("配置与最近结果只保存在本机，不做云同步。行情来自已启用的券商数据源；CNY 费用门槛使用腾讯公开汇率。")
                     Text("当前费用模型依据 Futu HK 的港美期权费率估算；其他 moomoo 地区尚未核验。费用随 App 更新，不提供手工修改。")
                     if let message = store.integrationMessage { Text(message).foregroundStyle(Theme.warning) }
                 }.font(Theme.Typography.secondary()).padding(Theme.inset)
