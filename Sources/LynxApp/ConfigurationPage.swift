@@ -619,13 +619,23 @@ private struct UniversalDecimalField: View {
     }
 }
 
-private enum ConfigTableLayout {
-    static let spacing: CGFloat = 18
-    static let symbolWidth: CGFloat = 124
-    static let enabledWidth: CGFloat = 56
+enum ConfigTableLayout {
+    static let spacing: CGFloat = 14
+    static let symbolWidth: CGFloat = 108
+    static let enabledWidth: CGFloat = 48
     static let inputWidth: CGFloat = 116
-    static let actionWidth: CGFloat = 130
-    static let customizeWidth: CGFloat = 92
+    static let deleteWidth: CGFloat = 28
+    static let actionSpacing: CGFloat = 8
+    static let customizeWidth: CGFloat = 96
+    static let actionWidth: CGFloat = deleteWidth + actionSpacing + customizeWidth
+
+    static var minimumRowWidth: CGFloat {
+        symbolWidth + enabledWidth + inputWidth * 4 + actionWidth + spacing * 6
+    }
+
+    static var minimumPageWidth: CGFloat {
+        minimumRowWidth + Theme.inset * 2 + 60
+    }
 }
 
 private struct ConfigurationHeader: View {
@@ -734,7 +744,7 @@ private struct ConfigurationRow: View {
                 parameter("最高行权价", text: $settings.maxStrike, showGuidedHint: showGuidedHint)
                 parameter("最短 DTE", text: $settings.minDTE, showGuidedHint: showGuidedHint)
                 parameter("最长 DTE", text: $settings.maxDTE, showGuidedHint: showGuidedHint)
-                HStack(spacing: 10) {
+                HStack(spacing: ConfigTableLayout.actionSpacing) {
                     DestructiveIconButton(
                         symbol: "trash",
                         help: "删除关注标的 \(code)",
@@ -747,6 +757,8 @@ private struct ConfigurationRow: View {
                         HStack(spacing: 4) {
                             Text(count > 0 ? "已覆盖 \(count) 项" : "自定义")
                                 .font(Theme.Typography.secondary(count > 0 ? .semibold : .regular))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                             Image(systemName: expanded ? "chevron.down" : "chevron.right")
                                 .font(Theme.Typography.disclosureChevron)
                         }
