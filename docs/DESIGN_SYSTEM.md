@@ -211,7 +211,8 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 - **`LynxButtonStyle`（全应用三档胶囊按钮规范）**：替代系统浅色模式下易与禁用态混淆的灰底 `.bordered`，所有实体按钮统一采用 **`Capsule(style: .continuous)` 胶囊形态**（与 `7pt` 矩形输入框和 `10pt` 卡片自然拉开形态区分）+ **`0.5pt` 极细边框** + **轻微上下光泽渐变** + **L1 `.control` 2 层阴影**，自动响应 `@Environment(\.controlSize)`（`.regular` `28pt / 14pt` 水平留白、`.large` `36pt / 20pt`、`.small` `24pt / 11pt`）：
   - **Primary（`.lynxPrimary`）**：冰川蓝微渐变（Light `#0E75E8 → #0061CE` / Dark `#247EE8 → #1567CC`）+ 顶部 `0.75pt` 柔和内高光 + `0.5pt` 收边 + L1 阴影，用于主操作（如「添加股票」「开始配置」「保存」「下载并安装 OpenD」）；
   - **Secondary（`.lynxSecondary`）**：浅色模式为**柔白微光泽胶囊（`#FFFFFF → #F5F6F9`）** + `0.5pt` 极细冷灰框（`#141923 @ 16%`）+ 顶部柔和内高光 + L1 阴影（悬停 `#FFFFFF → #EEF0F5` / 框 `24%`，按下反向微凹 `#EAECEF → #F2F3F6` 且阴影压收至 `25%`）；深色模式为抬升石墨渐变 `#36383F → #2A2C31` + `0.5pt` `#FFFFFF @ 14%` 细框 + 顶部高光棱线 + L1 阴影；**禁用态**退回平凹浅灰（Light `#ECEEF1` / Dark `#222326`）+ 弱框 + 零阴影 + `38%` 文字，可点与禁用一眼分明；
-  - **Tertiary（`HoverTextButtonStyle`）**：所有轻量文字按钮统一采用透明常态 + `5pt` 圆角 `Theme.hoverFill` 悬停胶囊底色，零阴影。
+  - **Tertiary（`HoverTextButtonStyle`）**：所有轻量文字按钮与独立图标按钮统一采用透明常态 + `6pt` 圆角 `Theme.hoverFill` 悬停底色，零阴影（与 `DestructiveIconButton` 保持一致的 `6pt` 圆角）；全站实体按钮统一显式声明 `.controlSize(.regular)`（仅欢迎页主入口使用 `.large`）。
+- **`LynxDropdown`（全站轻质幽灵下拉选择器）**：替代系统浅色模式下灰底偏深的原生 `NSPopUpButton`（统一应用于数据源页「实盘账户」、设置页「刷新间隔」与「自动更新时段」）。基于 SwiftUI `Menu` + `.pickerStyle(.inline)` 保留原生 macOS 弹出菜单与左侧对勾选中态，触发器采用 `7pt` 连续圆角 + 极轻幽灵底色（`Theme.ghostDropdownFill`：Light `#000000 @ 3.5%` / Dark `#FFFFFF @ 5.5%`）+ `0.75pt` 极淡收边（`Theme.ghostDropdownBorder`）+ 零阴影 + `10pt` `chevron.up.chevron.down`；悬停时平滑提亮至 `Theme.ghostDropdownHoverFill` / `Theme.ghostDropdownHoverBorder`；未选择占位文案使用 `.secondary`，开启「增强对比度」时自动强化为 `1pt` 主色边框。
 
 ### 6.2 市场切换器（`MarketPicker` & `MenuBarMarketPicker`）
 - 共享同一套胶囊分段组件（`MarketSegmentedControl`），轨道采用 `Capsule` + `Theme.segmentTrack` + `0.5pt` 柔和细框（L0 凹槽），激活滑块采用 `Capsule` + `Theme.segmentActive` + **L1 `.control`** 2 层触感阴影 + 顶部柔和内高光 + `0.5pt` `Theme.buttonSecondaryBorder`。

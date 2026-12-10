@@ -341,6 +341,11 @@ enum Theme {
     static let buttonPrimaryPressedTop = adaptive(light: 0x0053B5, dark: 0x125EB8)
     static let buttonPrimaryPressedBottom = adaptive(light: 0x005DC7, dark: 0x1769C9)
     static let buttonPrimaryBorder = adaptiveAlpha(light: (0x00387A, 0.22), dark: (0xFFFFFF, 0.16))
+    // Lightweight ghost dropdown surfaces (airy normal tint, clear hover lift, zero shadow).
+    static let ghostDropdownFill = adaptiveAlpha(light: (0x000000, 0.035), dark: (0xFFFFFF, 0.055))
+    static let ghostDropdownHoverFill = adaptiveAlpha(light: (0x000000, 0.065), dark: (0xFFFFFF, 0.095))
+    static let ghostDropdownBorder = adaptiveAlpha(light: (0x141923, 0.06), dark: (0xFFFFFF, 0.08))
+    static let ghostDropdownHoverBorder = adaptiveAlpha(light: (0x141923, 0.13), dark: (0xFFFFFF, 0.16))
     static let inset: CGFloat = 20
     static let gap: CGFloat = 20
     static let cardRadius: CGFloat = 10
@@ -590,12 +595,91 @@ struct HoverTextButtonStyle: ButtonStyle {
             .padding(.horizontal, horizontalPadding)
             .padding(.vertical, verticalPadding)
             .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(isEnabled && (hovered || configuration.isPressed) ? Theme.hoverFill : .clear)
             )
             .opacity(configuration.isPressed ? 0.78 : (isEnabled ? 1 : 0.45))
-            .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .onHover { hovered = $0 }
+    }
+}
+
+struct LynxDropdownOption<Value: Hashable>: Identifiable {
+    let value: Value
+    let label: String
+    var id: Value { value }
+}
+
+struct LynxDropdown<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let options: [LynxDropdownOption<Value>]
+    var placeholderValue: Value? = nil
+    var fixedWidth: CGFloat? = nil
+    var maxWidth: CGFloat? = nil
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ViewState<Bool> private var hovered = false
+
+    private var selectedLabel: String {
+        options.first(where: { $0.value == selection })?.label ?? ""
+    }
+
+    private var isPlaceholder: Bool {
+        placeholderValue.map { $0 == selection } ?? false
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let fillColor = isEnabled && hovered ? Theme.ghostDropdownHoverFill : Theme.ghostDropdownFill
+        let borderColor: Color = {
+            if contrast == .increased {
+                return isEnabled ? Color.primary.opacity(0.5) : Theme.divider
+            }
+            return isEnabled && hovered ? Theme.ghostDropdownHoverBorder : Theme.ghostDropdownBorder
+        }()
+
+        Menu {
+            Picker(title, selection: $selection) {
+                ForEach(options) { option in
+                    Text(option.label).tag(option.value)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 8) {
+                Text(selectedLabel)
+                    .font(Theme.Typography.body(isPlaceholder ? .regular : .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(isPlaceholder ? .secondary : Theme.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if fixedWidth != nil {
+                    Spacer(minLength: 4)
+                }
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isEnabled && hovered ? Theme.ink : .secondary)
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 8)
+            .frame(minHeight: 28)
+            .frame(width: fixedWidth, alignment: .leading)
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .background(shape.fill(fillColor))
+            .overlay(shape.strokeBorder(borderColor, lineWidth: contrast == .increased ? 1.0 : 0.75))
+            .contentShape(shape)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.45)
+        .onHover { hovered = $0 }
+        .animation(.easeOut(duration: 0.10), value: hovered)
+        .accessibilityLabel(title)
+        .accessibilityValue(selectedLabel)
     }
 }
 
