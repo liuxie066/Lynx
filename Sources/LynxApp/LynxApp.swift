@@ -1104,17 +1104,19 @@ struct RootView: View {
                 .animation(.easeInOut(duration: 0.18), value: store.toastMessage)
             }
 
-            // Pinned sidebar toggle right beside the green traffic light (52pt unified titlebar, aligned on y = 26pt).
+            // Sidebar toggle right-aligned in the 216pt sidebar (x = 180pt, flush with the 206pt nav-pill right edge) when expanded,
+            // sliding smoothly back beside the green traffic light (x = 82pt) when collapsed.
             if !store.showingOnboarding {
             SidebarToggleNSButton(
                 helpText: store.sidebarVisible ? "隐藏边栏（⌥⌘S）" : "显示边栏（⌥⌘S）",
                 accessibilityTitle: store.sidebarVisible ? "隐藏边栏" : "显示边栏"
             ) {
-                withAnimation(.easeInOut(duration: 0.16)) { store.sidebarVisible.toggle() }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { store.sidebarVisible.toggle() }
             }
             .frame(width: 26, height: 26)
             .frame(height: MainWindowMetrics.toolbarHeight, alignment: .center)
-            .padding(.leading, 82)
+            .padding(.leading, store.sidebarVisible ? 180 : 82)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: store.sidebarVisible)
             }
 
             }
