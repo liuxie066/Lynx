@@ -459,3 +459,29 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(halfSticky.map(\.radius) == fullSticky.map(\.radius))
     #expect(abs(ElevationProfile.compositeOpacity(of: halfSticky) - ElevationProfile.compositeOpacity(of: fullSticky) * 0.5) < 1e-9)
 }
+
+@Test @MainActor func configurationPageFitsMinimumWindowWithoutHorizontalOverflow() {
+    let sidebarWidth: CGFloat = 216
+    let legacyScrollbarWidth: CGFloat = 15
+    let availableAtMinWindow = MainWindowMetrics.minOuterSize.width - sidebarWidth
+    let availableWithLegacyScrollbar = availableAtMinWindow - legacyScrollbarWidth
+
+    // ConfigTableLayout must fit inside the 1180pt minimum window even with a 15pt persistent scrollbar,
+    // preventing centered ScrollView overflow from shifting the page's left margin relative to other tabs.
+    #expect(ConfigTableLayout.minimumPageWidth <= availableWithLegacyScrollbar)
+
+    // Verify real SwiftUI layout of ConfigurationPage at the tightest viewport width (949pt).
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lynx-config-width-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = AppStore(preview: true, configurationURL: dir.appendingPathComponent("configuration.json"))
+    store.page = .configuration
+    let view = VStack(alignment: .leading, spacing: Theme.gap) {
+        ConfigurationPage()
+    }
+    .padding(.horizontal, 30)
+    .environmentObject(store)
+    let hosting = NSHostingView(rootView: view)
+    hosting.frame = NSRect(x: 0, y: 0, width: availableWithLegacyScrollbar, height: 800)
+    hosting.layoutSubtreeIfNeeded()
+    #expect(hosting.fittingSize.width <= availableWithLegacyScrollbar)
+}
