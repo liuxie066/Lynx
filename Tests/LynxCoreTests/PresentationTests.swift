@@ -110,7 +110,7 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(Page.primaryPages == [.options, .configuration, .plugins, .ai])
     #expect(Page.options.rawValue == "期权雷达")
     #expect(Page.configuration.rawValue == "监控配置")
-    #expect(Page.plugins.rawValue == "插件")
+    #expect(Page.plugins.rawValue == "数据源")
     #expect(Page.ai.rawValue == "AI 集成")
     #expect(Page.settings.rawValue == "设置")
 }

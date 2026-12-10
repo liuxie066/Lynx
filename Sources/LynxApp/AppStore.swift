@@ -812,7 +812,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     func resolveAndAdd(_ query: String, market: Market) async throws -> WatchStock {
         guard canSave else { throw AnalysisError.message(storageError ?? "配置文件已损坏，暂不修改") }
-        guard futuPluginEnabled else { throw AnalysisError.message("富途 / moomoo 插件未启用，请先在插件页启用") }
+        guard futuPluginEnabled else { throw AnalysisError.message("富途 / moomoo 插件未启用，请先在数据源页启用") }
         let stock = try await resolve(configuration.port, market, query)
         try Task.checkCancellation()
         try insertStock(stock)
@@ -837,7 +837,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         if preview {
             stock = try WatchStock(market: market, code: query)
         } else {
-            guard futuPluginEnabled else { throw AnalysisError.message("富途 / moomoo 插件未启用，请先在插件页启用") }
+            guard futuPluginEnabled else { throw AnalysisError.message("富途 / moomoo 插件未启用，请先在数据源页启用") }
             stock = try await resolve(configuration.port, market, query)
             try Task.checkCancellation()
         }
@@ -1138,7 +1138,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     func refresh(manual: Bool = true, now: Date = Date()) {
         guard !preview, !sleeping, !refreshing, !checking, canSave else { return }
         guard futuPluginEnabled else {
-            if manual { progress = "富途 / moomoo 插件未启用，请在插件页启用" }
+            if manual { progress = "富途 / moomoo 插件未启用，请在数据源页启用" }
             return
         }
         let interval = preferences.refreshMinutes

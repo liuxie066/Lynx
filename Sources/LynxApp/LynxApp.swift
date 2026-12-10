@@ -195,7 +195,7 @@ struct LynxApp: App {
 }
 
 enum Page: String, CaseIterable, Identifiable {
-    case options = "期权雷达", configuration = "监控配置", plugins = "插件", ai = "AI 集成", settings = "设置"
+    case options = "期权雷达", configuration = "监控配置", plugins = "数据源", ai = "AI 集成", settings = "设置"
     var id: Self { self }
     static let primaryPages: [Page] = [.options, .configuration, .plugins, .ai]
 }
@@ -244,16 +244,15 @@ struct SidebarPageIcon: View {
                 context.stroke(circlePath(cx: 10.4, cy: 10.8, r: 2.0), with: shading, style: strokeStyle)
 
             case .plugins:
-                var plug = Path()
-                plug.move(to: pt(5.8, 2.2)); plug.addLine(to: pt(5.8, 5.2))
-                plug.move(to: pt(10.2, 2.2)); plug.addLine(to: pt(10.2, 5.2))
-                plug.move(to: pt(3.8, 5.2))
-                plug.addLine(to: pt(12.2, 5.2))
-                plug.addLine(to: pt(12.2, 7.6))
-                plug.addArc(center: pt(8, 7.6), radius: 4.2 * scale, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
-                plug.closeSubpath()
-                plug.move(to: pt(8, 11.8)); plug.addLine(to: pt(8, 14.2))
-                context.stroke(plug, with: shading, style: strokeStyle)
+                var pulse = Path()
+                pulse.move(to: pt(2.0, 9.4))
+                pulse.addLine(to: pt(4.6, 9.4))
+                pulse.addLine(to: pt(6.5, 3.8))
+                pulse.addLine(to: pt(9.2, 12.2))
+                pulse.addLine(to: pt(11.1, 6.8))
+                pulse.addLine(to: pt(12.6, 6.8))
+                context.stroke(pulse, with: shading, style: strokeStyle)
+                context.fill(circlePath(cx: 13.5, cy: 6.8, r: 1.25), with: shading)
 
             case .ai:
                 let rect = CGRect(x: ox + 2.0 * scale, y: oy + 2.6 * scale, width: 12.0 * scale, height: 10.8 * scale)
