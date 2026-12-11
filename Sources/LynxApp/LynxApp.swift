@@ -604,6 +604,34 @@ struct HoverTextButtonStyle: ButtonStyle {
     }
 }
 
+private struct MaxWidthLayout: Layout {
+    let maxWidth: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let clampedWidth: CGFloat?
+        if let maxWidth {
+            clampedWidth = proposal.width.map { min($0, maxWidth) } ?? maxWidth
+        } else {
+            clampedWidth = proposal.width
+        }
+        let size = subview.sizeThatFits(ProposedViewSize(width: clampedWidth, height: proposal.height))
+        if let maxWidth {
+            return CGSize(width: min(size.width, maxWidth), height: size.height)
+        }
+        return size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
 struct LynxDropdownOption<Value: Hashable>: Identifiable {
     let value: Value
     let label: String
@@ -630,6 +658,12 @@ struct LynxDropdown<Value: Hashable>: View {
         placeholderValue.map { $0 == selection } ?? false
     }
 
+    private var resolvedFixedWidth: CGFloat? {
+        fixedWidth.map { width in
+            maxWidth.map { min(width, $0) } ?? width
+        }
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         let fillColor = isEnabled && hovered ? Theme.ghostDropdownHoverFill : Theme.ghostDropdownFill
@@ -649,25 +683,26 @@ struct LynxDropdown<Value: Hashable>: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
-            HStack(spacing: 8) {
-                Text(selectedLabel)
-                    .font(Theme.Typography.body(isPlaceholder ? .regular : .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(isPlaceholder ? .secondary : Theme.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if fixedWidth != nil {
-                    Spacer(minLength: 4)
+            MaxWidthLayout(maxWidth: resolvedFixedWidth == nil ? maxWidth : nil) {
+                HStack(spacing: 8) {
+                    Text(selectedLabel)
+                        .font(Theme.Typography.body(isPlaceholder ? .regular : .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(isPlaceholder ? .secondary : Theme.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if resolvedFixedWidth != nil {
+                        Spacer(minLength: 4)
+                    }
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(isEnabled && hovered ? Theme.ink : .secondary)
                 }
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(isEnabled && hovered ? Theme.ink : .secondary)
+                .padding(.leading, 10)
+                .padding(.trailing, 8)
+                .frame(minHeight: 28)
+                .frame(width: resolvedFixedWidth, alignment: .leading)
             }
-            .padding(.leading, 10)
-            .padding(.trailing, 8)
-            .frame(minHeight: 28)
-            .frame(width: fixedWidth, alignment: .leading)
-            .frame(maxWidth: maxWidth, alignment: .leading)
             .background(shape.fill(fillColor))
             .overlay(shape.strokeBorder(borderColor, lineWidth: contrast == .increased ? 1.0 : 0.75))
             .contentShape(shape)

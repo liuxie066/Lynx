@@ -485,3 +485,64 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     hosting.layoutSubtreeIfNeeded()
     #expect(hosting.fittingSize.width <= availableWithLegacyScrollbar)
 }
+
+@Test @MainActor func lynxDropdownHugsContentUpToMaxWidthAndPreservesFixedWidth() {
+    func measuredWidth<V: View>(_ view: V, containerWidth: CGFloat = 600) -> CGFloat {
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = NSRect(x: 0, y: 0, width: containerWidth, height: 60)
+        hosting.layoutSubtreeIfNeeded()
+        return hosting.fittingSize.width
+    }
+
+    let shortOptions = [
+        LynxDropdownOption(value: "", label: "请选择实盘账户"),
+        LynxDropdownOption(value: "1", label: "富途香港 · 美股/港股 · 保证金 (***7973) · 有资产"),
+        LynxDropdownOption(value: "2", label: "富途香港 · 美股/港股/新加坡/日本 · 融资融券保证金综合实盘账户 (***7973) · 有资产")
+    ]
+
+    let placeholderWidth = measuredWidth(
+        LynxDropdown(
+            title: "实盘账户",
+            selection: .constant(""),
+            options: shortOptions,
+            placeholderValue: "",
+            maxWidth: 380
+        )
+    )
+    let accountWidth = measuredWidth(
+        LynxDropdown(
+            title: "实盘账户",
+            selection: .constant("1"),
+            options: shortOptions,
+            placeholderValue: "",
+            maxWidth: 380
+        )
+    )
+    let longWidth = measuredWidth(
+        LynxDropdown(
+            title: "实盘账户",
+            selection: .constant("2"),
+            options: shortOptions,
+            placeholderValue: "",
+            maxWidth: 380
+        )
+    )
+    let fixedWidth = measuredWidth(
+        LynxDropdown(
+            title: "刷新间隔",
+            selection: .constant(10),
+            options: [LynxDropdownOption(value: 10, label: "10 分钟")],
+            fixedWidth: 130
+        )
+    )
+
+    // Short and medium labels must hug content rather than expanding to the full 380pt maxWidth.
+    #expect(placeholderWidth < 180)
+    #expect(accountWidth > placeholderWidth)
+    #expect(accountWidth < 350)
+    // Overflowing labels must clamp at maxWidth instead of growing unbounded.
+    #expect(longWidth <= 380.5)
+    #expect(longWidth >= 375)
+    // Fixed-width dropdowns keep their exact declared width.
+    #expect(abs(fixedWidth - 130) <= 1.0)
+}

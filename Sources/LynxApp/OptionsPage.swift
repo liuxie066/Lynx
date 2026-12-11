@@ -94,18 +94,8 @@ struct OptionsToolbarControls: View {
 }
 
 struct OptionsPage: View {
-    @EnvironmentObject private var store: AppStore
-
     var body: some View {
         ForEach(Strategy.allCases) { strategy in OptionsCard(strategy: strategy) }
-        Text(
-            store.checkAccountCoverage
-                ? "手续费为估算，以实际账户收费为准。已开启实盘资金与持仓覆盖校验（只读查询，自动扣除已有空头期权占用）。"
-                : "手续费为估算，以实际账户收费为准。仅做一手期权行情分析，不验证真实账户资金或持仓。"
-        )
-        .font(Theme.Typography.secondary())
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
