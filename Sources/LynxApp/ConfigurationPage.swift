@@ -138,45 +138,11 @@ struct ConfigurationPage: View {
                 .padding(.top, 4)
 
             ForEach(Strategy.allCases) { strategy in
-                Card {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(strategy.rawValue)
-                            .font(Theme.Typography.cardHeroTitle)
-                            .foregroundStyle(Theme.ink)
-                        Text(strategy.title)
-                            .font(Theme.Typography.secondary())
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 16)
-                        Text(store.market.currency)
-                            .font(Theme.Typography.secondary())
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, Theme.inset)
-                    .frame(minHeight: 52)
-                    Divider()
-                    ConfigurationHeader(strategy: strategy)
-                    if store.stocks.isEmpty {
-                        EmptyState(symbol: "plus.circle", title: "还没有关注股票", detail: "添加股票并设定行权价，DTE 自动按市场默认填入。")
-                    }
-                    let stocks = store.stocks
-                    ForEach(Array(stocks.enumerated()), id: \.element.id) { index, stock in
-                        ConfigurationRow(
-                            code: stock.code,
-                            name: stock.name,
-                            market: stock.market,
-                            strategy: strategy,
-                            defaults: marketDefaults,
-                            settings: store.settings(stockID: stock.id, strategy: strategy),
-                            onRequestRemove: { pendingDeleteStock = stock }
-                        )
-                        .contextMenu {
-                            Button("删除关注标的…", role: .destructive) { pendingDeleteStock = stock }
-                        }
-                        if index < stocks.count - 1 {
-                            Divider()
-                        }
-                    }
-                }
+                ConfigurationStrategyCard(
+                    strategy: strategy,
+                    marketDefaults: marketDefaults,
+                    onRequestRemove: { pendingDeleteStock = $0 }
+                )
             }
         }
         .sheet(isPresented: $adding) {
@@ -619,14 +585,233 @@ private struct UniversalDecimalField: View {
     }
 }
 
+enum ConfigStockFilter: String, CaseIterable, Identifiable {
+    case all
+    case enabled
+    case missingStrike
+    case customized
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .enabled: return "已启用"
+        case .missingStrike: return "待补行权价"
+        case .customized: return "已自定义"
+        }
+    }
+
+    func matches(_ stock: WatchStock, strategy: Strategy) -> Bool {
+        let settings = stock[strategy]
+        switch self {
+        case .all: return true
+        case .enabled: return settings.enabled
+        case .missingStrike: return !settings.canEnable(for: strategy)
+        case .customized: return settings.overrideCount > 0
+        }
+    }
+
+    static func filter(
+        stocks: [WatchStock],
+        strategy: Strategy,
+        filter: ConfigStockFilter,
+        query: String
+    ) -> [WatchStock] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return stocks.filter { stock in
+            guard filter.matches(stock, strategy: strategy) else { return false }
+            guard !trimmed.isEmpty else { return true }
+            if stock.code.lowercased().contains(trimmed) { return true }
+            if let name = stock.name?.lowercased(), name.contains(trimmed) { return true }
+            return false
+        }
+    }
+}
+
+private struct ConfigurationStrategyCard: View {
+    @EnvironmentObject private var store: AppStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let strategy: Strategy
+    let marketDefaults: MarketFilterDefaults
+    let onRequestRemove: (WatchStock) -> Void
+    @ViewState<ConfigStockFilter> private var filter = .all
+    @ViewState<String> private var searchText = ""
+
+    var body: some View {
+        let allStocks = store.stocks
+        let filteredStocks = ConfigStockFilter.filter(
+            stocks: allStocks,
+            strategy: strategy,
+            filter: filter,
+            query: searchText
+        )
+        let enabledCount = allStocks.filter { $0[strategy].enabled }.count
+
+        Card {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(strategy.rawValue)
+                    .font(Theme.Typography.cardHeroTitle)
+                    .foregroundStyle(Theme.ink)
+                Text(strategy.title)
+                    .font(Theme.Typography.secondary())
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 16)
+                Text("\(enabledCount) / \(allStocks.count) 已启用 · \(store.market.currency)")
+                    .font(Theme.Typography.secondary())
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, Theme.inset)
+            .frame(minHeight: 52)
+            Divider()
+
+            if !allStocks.isEmpty {
+                filterToolbar(stocks: allStocks)
+                Divider()
+            }
+
+            ConfigurationHeader(strategy: strategy)
+            if allStocks.isEmpty {
+                EmptyState(symbol: "plus.circle", title: "还没有关注股票", detail: "添加股票并设定行权价，DTE 自动按市场默认填入。")
+            } else if filteredStocks.isEmpty {
+                VStack(spacing: 8) {
+                    Text("没有符合条件的标的")
+                        .font(Theme.Typography.body(.medium))
+                        .foregroundStyle(Theme.ink)
+                    Button("清除筛选") {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.14)) {
+                            filter = .all
+                            searchText = ""
+                        }
+                    }
+                    .buttonStyle(HoverTextButtonStyle())
+                    .font(Theme.Typography.secondary(.medium))
+                    .foregroundStyle(Theme.accent)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 22)
+            } else {
+                ForEach(Array(filteredStocks.enumerated()), id: \.element.id) { index, stock in
+                    ConfigurationRow(
+                        code: stock.code,
+                        name: stock.name,
+                        market: stock.market,
+                        strategy: strategy,
+                        defaults: marketDefaults,
+                        settings: store.settings(stockID: stock.id, strategy: strategy),
+                        onRequestRemove: { onRequestRemove(stock) }
+                    )
+                    .contextMenu {
+                        Button("删除关注标的…", role: .destructive) { onRequestRemove(stock) }
+                    }
+                    if index < filteredStocks.count - 1 {
+                        Divider()
+                    }
+                }
+            }
+        }
+        .onChange(of: store.market) { _, _ in
+            filter = .all
+            searchText = ""
+        }
+    }
+
+    private func filterPillButton(item: ConfigStockFilter, count: Int) -> some View {
+        let active = filter == item
+        let pillShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let labelColor: Color = active ? Theme.ink : .secondary
+        let countColor: Color = active ? Theme.accent : Color.secondary.opacity(0.65)
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.14)) {
+                filter = item
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(item.title)
+                    .font(Theme.Typography.secondary(active ? .medium : .regular))
+                    .foregroundStyle(labelColor)
+                Text("\(count)")
+                    .font(Theme.Typography.micro(active ? .semibold : .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(countColor)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background {
+                if active {
+                    pillShape
+                        .fill(Theme.segmentActive)
+                        .lynxElevation(.control)
+                        .overlay(pillShape.strokeBorder(Theme.buttonSecondaryBorder, lineWidth: 0.5))
+                }
+            }
+            .contentShape(pillShape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(item.title)，\(count) 个标的")
+    }
+
+    private func filterToolbar(stocks: [WatchStock]) -> some View {
+        let trackShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return HStack(spacing: 12) {
+            HStack(spacing: 2) {
+                ForEach(ConfigStockFilter.allCases) { item in
+                    let count = stocks.filter { item.matches($0, strategy: strategy) }.count
+                    filterPillButton(item: item, count: count)
+                }
+            }
+            .padding(2)
+            .background {
+                trackShape
+                    .fill(Theme.segmentTrack)
+                    .overlay(trackShape.strokeBorder(Theme.border, lineWidth: 0.5))
+            }
+
+            Spacer(minLength: 12)
+
+            TahoeInputContainer(height: 28) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                    FocusHidingTextField(
+                        placeholder: "筛选代码或名称…",
+                        text: $searchText,
+                        alignment: .leading,
+                        monospacedDigits: false
+                    )
+                        .font(Theme.Typography.secondary())
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("清空搜索")
+                        .accessibilityLabel("清空搜索")
+                    }
+                }
+            }
+            .frame(width: 196)
+        }
+        .padding(.horizontal, Theme.inset)
+        .padding(.vertical, 10)
+    }
+}
+
 enum ConfigTableLayout {
-    static let spacing: CGFloat = 14
+    static let spacing: CGFloat = 12
     static let symbolWidth: CGFloat = 108
     static let enabledWidth: CGFloat = 48
     static let inputWidth: CGFloat = 116
     static let deleteWidth: CGFloat = 28
     static let actionSpacing: CGFloat = 8
-    static let customizeWidth: CGFloat = 96
+    static let customizeWidth: CGFloat = 120
     static let actionWidth: CGFloat = deleteWidth + actionSpacing + customizeWidth
 
     static var minimumRowWidth: CGFloat {
@@ -685,7 +870,8 @@ private struct ConfigurationRow: View {
     @ViewState<String?> private var focusedField = nil
 
     var body: some View {
-        let count = settings.overrideCount
+        let labels = settings.overriddenLabels
+        let count = labels.count
         let canEnable = settings.canEnable(for: strategy)
         let isSwitchLocked = !settings.enabled && !canEnable
         let requiredFieldTitle = strategy.requiredStrikeLabel
@@ -755,24 +941,31 @@ private struct ConfigurationRow: View {
                         withAnimation(.easeInOut(duration: 0.16)) { expanded.toggle() }
                     } label: {
                         HStack(spacing: 4) {
-                            Text(count > 0 ? "已覆盖 \(count) 项" : "自定义")
-                                .font(Theme.Typography.secondary(count > 0 ? .semibold : .regular))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
+                            if labels.isEmpty {
+                                Text("自定义")
+                                    .font(Theme.Typography.secondary(.regular))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            } else {
+                                ViewThatFits(in: .horizontal) {
+                                    overrideChipsRow(labels: labels, maxVisible: 2)
+                                    overrideChipsRow(labels: labels, maxVisible: 1)
+                                    Text("已覆盖 \(count) 项")
+                                        .font(Theme.Typography.secondary(.semibold))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+                            }
                             Image(systemName: expanded ? "chevron.down" : "chevron.right")
                                 .font(Theme.Typography.disclosureChevron)
+                                .foregroundStyle(count > 0 ? Theme.accent : .secondary)
                         }
-                        .padding(.horizontal, count > 0 ? 8 : 0)
-                        .padding(.vertical, count > 0 ? 3 : 0)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(count > 0 ? Theme.selection : .clear)
-                        )
                     }
-                    .buttonStyle(HoverTextButtonStyle(horizontalPadding: count > 0 ? 0 : 6, verticalPadding: count > 0 ? 0 : 3))
+                    .buttonStyle(HoverTextButtonStyle(horizontalPadding: count > 0 ? 4 : 6, verticalPadding: 3))
                     .frame(width: ConfigTableLayout.customizeWidth, alignment: .trailing)
                     .foregroundStyle(count > 0 ? Theme.accent : .secondary)
-                    .accessibilityLabel("\(code) \(strategy.rawValue) 自定义筛选门槛")
+                    .help(labels.isEmpty ? "展开自定义筛选门槛" : "已覆盖：\(labels.joined(separator: "、"))")
+                    .accessibilityLabel("\(code) \(strategy.rawValue) 自定义筛选门槛\(labels.isEmpty ? "" : "，已覆盖 \(labels.joined(separator: "、"))")")
                     .accessibilityValue(expanded ? "已展开" : "已收起")
                 }
                 .frame(width: ConfigTableLayout.actionWidth, alignment: .trailing)
@@ -838,6 +1031,36 @@ private struct ConfigurationRow: View {
         .onDisappear {
             if settings.enabled && !settings.canEnable(for: strategy) {
                 settings.enabled = false
+            }
+        }
+    }
+
+    private func overrideChipsRow(labels: [String], maxVisible: Int) -> some View {
+        let shown = Array(labels.prefix(maxVisible))
+        let overflow = max(0, labels.count - shown.count)
+        let chipShape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        return HStack(spacing: 4) {
+            ForEach(shown, id: \.self) { label in
+                Text(label)
+                    .font(Theme.Typography.micro(.medium))
+                    .foregroundStyle(Theme.accent)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(chipShape.fill(Theme.selection))
+                    .overlay(chipShape.strokeBorder(Theme.selectionBorder, lineWidth: 0.5))
+            }
+            if overflow > 0 {
+                Text("+\(overflow)")
+                    .font(Theme.Typography.micro(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(chipShape.fill(Theme.segmentTrack))
             }
         }
     }

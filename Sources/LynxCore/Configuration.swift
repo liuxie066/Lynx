@@ -34,6 +34,17 @@ public struct StrategySettings: Codable, Equatable, Sendable {
         (!maxAbsoluteDelta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 1 : 0) + (overrides?.count ?? 0)
     }
 
+    public var overriddenLabels: [String] {
+        var labels: [String] = []
+        if !maxAbsoluteDelta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { labels.append("Delta") }
+        if overrides?.maxSpread != nil { labels.append("价差") }
+        if overrides?.minAnnualYield != nil { labels.append("年化") }
+        if overrides?.minNetPremiumCNY != nil { labels.append("权利金") }
+        if overrides?.minIVRV != nil { labels.append("IV/RV") }
+        if overrides?.minIVMinusRV != nil { labels.append("IV−RV") }
+        return labels
+    }
+
     public mutating func clearOverrides() {
         maxAbsoluteDelta = ""
         overrides = nil

@@ -1,5 +1,75 @@
 import Foundation
 
+public enum ScreeningReasonCategory: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
+    case delta
+    case annualYield
+    case netPremium
+    case spread
+    case ivrv
+    case dte
+    case strike
+    case earnings
+    case coverage
+    case liquidity
+    case dataGap
+    case other
+
+    public var title: String {
+        switch self {
+        case .delta: return "绝对 Delta 超过上限"
+        case .annualYield: return "年化收益率低于门槛"
+        case .netPremium: return "每手净权利金低于门槛"
+        case .spread: return "买卖价差比例超限"
+        case .ivrv: return "波动率溢价（IV / RV）不足"
+        case .dte: return "到期日（DTE）超出区间"
+        case .strike: return "行权价超出有效区间"
+        case .earnings: return "到期前临近财报"
+        case .coverage: return "实盘资金 / 持仓覆盖不足"
+        case .liquidity: return "无有效买价 / 盘口报价缺失"
+        case .dataGap: return "行情或基础数据不完整"
+        case .other: return "其他筛选原因"
+        }
+    }
+
+    public static func classify(_ detail: String) -> ScreeningReasonCategory {
+        let text = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.contains("Delta") { return .delta }
+        if text.contains("年化收益率") { return .annualYield }
+        if text.contains("净权利金") || text.contains("扣费后权利金") { return .netPremium }
+        if text.contains("买卖价差") { return .spread }
+        if text.contains("IV/RV") || text.contains("IV−RV") || text.contains("IV-RV") { return .ivrv }
+        if text.contains("DTE") { return .dte }
+        if text.contains("行权价超出") { return .strike }
+        if text.contains("财报") { return .earnings }
+        if text.contains("覆盖") || text.contains("可用现金") || text.contains("正股") || text.contains("Short Put") || text.contains("Short Call") {
+            return .coverage
+        }
+        if text.contains("有效买") || text.contains("买卖报价") { return .liquidity }
+        if text.contains("缺失") || text.contains("不可用") || text.contains("过期") || text.contains("无效") || text.contains("不完整") || text.contains("冲突") {
+            return .dataGap
+        }
+        return .other
+    }
+}
+
+public struct ScreeningReasonStockHit: Equatable, Sendable, Identifiable {
+    public let stockID: String
+    public let stockCode: String
+    public let incomplete: Bool
+    public let hasCandidates: Bool
+    public let hitCount: Int
+    public let groups: [ScreeningReasonGroup]
+    public var id: String { stockID }
+}
+
+public struct ScreeningReasonBucket: Equatable, Sendable, Identifiable {
+    public let category: ScreeningReasonCategory
+    public let hitCount: Int
+    public let stocks: [ScreeningReasonStockHit]
+    public var id: ScreeningReasonCategory { category }
+    public var title: String { category.title }
+}
+
 public struct ScreeningReasonGroup: Equatable, Sendable, Identifiable {
     public let subject: String?
     public let details: [String]
@@ -77,6 +147,67 @@ public struct StockResult: Codable, Equatable, Sendable, Identifiable {
 
     public static func consolidateReasons(_ reasons: [String]) -> [String] {
         groupReasons(reasons).map(\.formattedLine)
+    }
+
+    public static func reasonBuckets(from stockResults: [StockResult]) -> [ScreeningReasonBucket] {
+        struct StockAccumulator {
+            let stockID: String
+            let stockCode: String
+            let incomplete: Bool
+            let hasCandidates: Bool
+            var hitCount = 0
+            var groups: [ScreeningReasonGroup] = []
+        }
+
+        var byCategory: [ScreeningReasonCategory: [String: StockAccumulator]] = [:]
+        for stockResult in stockResults {
+            let grouped = stockResult.groupedReasons
+            for group in grouped {
+                var detailsByCategory: [ScreeningReasonCategory: [String]] = [:]
+                for detail in group.details {
+                    let category = ScreeningReasonCategory.classify(detail)
+                    detailsByCategory[category, default: []].append(detail)
+                }
+                for (category, matchedDetails) in detailsByCategory {
+                    var stockMap = byCategory[category, default: [:]]
+                    var acc = stockMap[stockResult.stock.id] ?? StockAccumulator(
+                        stockID: stockResult.stock.id,
+                        stockCode: stockResult.stock.code,
+                        incomplete: stockResult.incomplete,
+                        hasCandidates: !stockResult.candidates.isEmpty
+                    )
+                    acc.hitCount += 1
+                    acc.groups.append(ScreeningReasonGroup(subject: group.subject, details: matchedDetails))
+                    stockMap[stockResult.stock.id] = acc
+                    byCategory[category] = stockMap
+                }
+            }
+        }
+
+        let orderIndex = Dictionary(uniqueKeysWithValues: ScreeningReasonCategory.allCases.enumerated().map { ($1, $0) })
+        return byCategory.map { category, stockMap in
+            let hits = stockMap.values
+                .map {
+                    ScreeningReasonStockHit(
+                        stockID: $0.stockID,
+                        stockCode: $0.stockCode,
+                        incomplete: $0.incomplete,
+                        hasCandidates: $0.hasCandidates,
+                        hitCount: $0.hitCount,
+                        groups: $0.groups
+                    )
+                }
+                .sorted { lhs, rhs in
+                    if lhs.hitCount != rhs.hitCount { return lhs.hitCount > rhs.hitCount }
+                    return lhs.stockCode < rhs.stockCode
+                }
+            let totalHits = hits.reduce(0) { $0 + $1.hitCount }
+            return ScreeningReasonBucket(category: category, hitCount: totalHits, stocks: hits)
+        }
+        .sorted { lhs, rhs in
+            if lhs.hitCount != rhs.hitCount { return lhs.hitCount > rhs.hitCount }
+            return (orderIndex[lhs.category] ?? 0) < (orderIndex[rhs.category] ?? 0)
+        }
     }
 }
 public struct MarketResult: Codable, Equatable, Sendable {
