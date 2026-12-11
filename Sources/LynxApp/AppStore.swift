@@ -25,14 +25,20 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     @Published var onboardingReopenedFromSettings = false
     @Published var onboardingError: String?
     @Published var configuration = AppConfiguration()
-    @Published var market: Market = .us
+    @Published var market: Market = .us {
+        didSet {
+            if market != oldValue { inspectedOption = nil }
+        }
+    }
     @Published var page: Page? = .options {
         didSet {
+            if page != oldValue { inspectedOption = nil }
             if page == .options && started {
                 applyScheduledMarketSwitchIfNeeded()
             }
         }
     }
+    @Published var inspectedOption: OptionDisplayRow? = nil
     @Published var sidebarVisible = true
     @Published var storageError: String?
     @Published var historyError: String?

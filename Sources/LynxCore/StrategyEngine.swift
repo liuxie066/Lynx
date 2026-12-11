@@ -214,6 +214,8 @@ public struct Candidate: Codable, Equatable, Sendable, Identifiable {
     public let distance: Double
     public let collateral: Double
     public let spread: Double
+    public var coverageSummary: String? = nil
+    public var coverageMaxContracts: Int? = nil
     public var id: String { evidence.id }
     public var explanation: String {
         let direction = evidence.strategy == .csp ? "接货净折价" : "行权价高于现价的比例"
@@ -380,12 +382,16 @@ public enum AccountCoverageEngine {
             return CoverageEvaluation(accepted: false, reason: "\(native) 现金不足且外币（\(skippedPositive.joined(separator: "/"))）缺少有效汇率", maxNewContracts: 0, isDataUnavailable: true)
         }
         let freeNative = max(0, totalNative)
-        if freeNative >= required {
-            let contracts = Int(floor(freeNative / required))
-            return CoverageEvaluation(accepted: true, reason: "资金可覆盖 \(contracts) 手", maxNewContracts: contracts)
-        }
         let reqText = required.formatted(.number.precision(.fractionLength(0...2)))
         let freeText = freeNative.formatted(.number.precision(.fractionLength(0...2)))
+        if freeNative >= required {
+            let contracts = Int(floor(freeNative / required))
+            return CoverageEvaluation(
+                accepted: true,
+                reason: "资金可覆盖 \(contracts) 手（扣除已有 Short Put 后可用 \(native) \(freeText)，需 \(native) \(reqText)）",
+                maxNewContracts: contracts
+            )
+        }
         return CoverageEvaluation(
             accepted: false,
             reason: "账户可用现金不足覆盖 1 手 CSP（需 \(native) \(reqText)，扣除已有 Short Put 后可用 \(native) \(freeText)）",
@@ -424,7 +430,11 @@ public enum AccountCoverageEngine {
         let available = eligible - locked
         let contracts = available / multiplier
         if contracts >= 1 {
-            return CoverageEvaluation(accepted: true, reason: "正股可覆盖 \(contracts) 手", maxNewContracts: contracts)
+            return CoverageEvaluation(
+                accepted: true,
+                reason: "正股可覆盖 \(contracts) 手（扣除已有 Short Call 后可用 \(available) 股，需 \(multiplier) 股）",
+                maxNewContracts: contracts
+            )
         }
         return CoverageEvaluation(
             accepted: false,

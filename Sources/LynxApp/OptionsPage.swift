@@ -120,6 +120,19 @@ struct OptionDisplayRow: Identifiable, Equatable {
     var name: String? = nil
     var childIndex = 0
     var isExpanded = false
+    var strategy: Strategy = .csp
+    var dte: Int? = nil
+    var bid: Double? = nil
+    var ask: Double? = nil
+    var sellLimit: Double? = nil
+    var fee: Double? = nil
+    var spreadValue: Double? = nil
+    var deltaValue: Double? = nil
+    var openInterest: Int? = nil
+    var ivValue: Double? = nil
+    var rvValue: Double? = nil
+    var coverageSummary: String? = nil
+    var coverageMaxContracts: Int? = nil
     // Format only cells requested by Table, rather than every off-screen contract.
     private func money(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...2))) }
     private func percent(_ value: Double) -> String { value.formatted(.percent.precision(.fractionLength(2))) }
@@ -131,6 +144,33 @@ struct OptionDisplayRow: Identifiable, Equatable {
     var distance: String { percent(distanceValue) }
     var collateral: String { cash.map(money) ?? shares.map { "\($0) 股" } ?? "不可用" }
     var currencySymbol: String { stockID.lowercased().hasPrefix("hk.") ? "HK$" : "$" }
+    var normalizedContractCode: String { StockResult.normalizeReasonSubject(id) }
+    var expiryDetailLabel: String {
+        if let dte { return "\(expiry) (\(dte) DTE)" }
+        return expiry
+    }
+    var quoteDetailLabel: String {
+        guard let bid, let ask else { return "不可用" }
+        let pair = "\(currencySymbol)\(money(bid)) / \(currencySymbol)\(money(ask))"
+        if let sellLimit {
+            return "\(pair)（限价 \(currencySymbol)\(money(sellLimit))）"
+        }
+        return pair
+    }
+    var spreadLabel: String { spreadValue.map(percent) ?? "不可用" }
+    var feeLabel: String { fee.map { currencySymbol + money($0) } ?? "不可用" }
+    var deltaLabel: String {
+        deltaValue.map { String(format: "%.2f", $0) } ?? "不可用"
+    }
+    var openInterestLabel: String {
+        openInterest.map { $0.formatted(.number) } ?? "不可用"
+    }
+    var ivLabel: String? { ivValue.map { String(format: "%.1f%%", $0 * 100) } }
+    var rvLabel: String? { rvValue.map { String(format: "%.1f%%", $0 * 100) } }
+    var ivrvRatio: Double? {
+        guard let iv = ivValue, let rv = rvValue, rv > 0 else { return nil }
+        return iv / rv
+    }
     var expiryLabel: String {
         let parts = expiry.split(separator: "-")
         guard parts.count == 3, let month = Int(parts[1]), let day = Int(parts[2]) else { return expiry }
@@ -184,7 +224,11 @@ enum OptionPresentation {
                     change: offset > 0 ? "—" : changes[candidate.id] ?? "—", stockID: e.stockID, explanation: candidate.explanation,
                     rank: offset == 0 && rank < 3 ? rank + 1 : nil, otherCount: offset == 0 ? max(0, candidates.count - 1) : 0,
                     name: groups[e.stockID]?.stock.name, childIndex: offset,
-                    isExpanded: offset == 0 && expanded.contains(best.evidence.stockID))
+                    isExpanded: offset == 0 && expanded.contains(best.evidence.stockID),
+                    strategy: strategy, dte: e.dte, bid: e.bid, ask: e.ask, sellLimit: candidate.sellLimit,
+                    fee: candidate.fee, spreadValue: candidate.spread, deltaValue: e.delta,
+                    openInterest: e.openInterest, ivValue: e.iv, rvValue: e.rv,
+                    coverageSummary: candidate.coverageSummary, coverageMaxContracts: candidate.coverageMaxContracts)
             }
         }
     }
@@ -204,19 +248,27 @@ struct OptionsCard: View {
     @ViewState<Set<String>> private var expanded = []
     @ViewState<String?> private var hoveredRowID = nil
     @ViewState<Bool> private var reasonsExpanded = false
+    @ViewState<ScreeningReasonCategory?> private var selectedReasonCategory = nil
 
     // Presentation fixtures are isolated behind --preview and never become live results.
     private func fixture(stock: WatchStock, index: Int, child: Bool) -> OptionDisplayRow {
         let rank: Int? = (!child && index < 3) ? index + 1 : nil
-        return OptionDisplayRow(id: stock.id + (child ? "-child" : ""), symbol: stock.code, child: child,
-                         spot: [189.50, 135.20, 338.40][index % 3], expiry: child ? "2026-12-25" : "2026-12-18",
-                         strikeValue: strategy == .csp ? 180 : 200, premiumValue: child ? 152 : 235,
+        let expiry = child ? "2026-12-25" : "2026-12-18"
+        let strike: Double = strategy == .csp ? 180 : 200
+        let contractID = "\(stock.market.rawValue.uppercased()).\(stock.code)\(child ? "261225" : "261218")\(strategy == .csp ? "P" : "C")\(Int(strike * 1000))"
+        return OptionDisplayRow(id: contractID, symbol: stock.code, child: child,
+                         spot: [189.50, 135.20, 338.40][index % 3], expiry: expiry,
+                         strikeValue: strike, premiumValue: child ? 152 : 235,
                          holdingYield: child ? 0.0084 : 0.0131, annualYield: child ? 0.121 : 0.19,
                          distanceValue: 0.0501, cash: strategy == .csp ? 18000 : nil, shares: 100,
                          change: child ? "—" : ["持平", "新增", "上升 1 位"][index % 3], stockID: stock.id,
                          explanation: child ? "离线预览示例 · 同标的其他合格候选" : "离线预览示例 · 按持有期净收益率 0.2% 分档排序",
                          rank: rank, otherCount: child ? 0 : 1, name: stock.name, childIndex: child ? 1 : 0,
-                         isExpanded: !child && expanded.contains(stock.id))
+                         isExpanded: !child && expanded.contains(stock.id),
+                         strategy: strategy, dte: child ? 35 : 28, bid: child ? 1.54 : 2.36, ask: child ? 1.60 : 2.44,
+                         sellLimit: child ? 1.57 : 2.40, fee: 4.82, spreadValue: child ? 0.0382 : 0.0333,
+                         deltaValue: strategy == .csp ? -0.27 : 0.24, openInterest: 4820,
+                         ivValue: 0.284, rvValue: 0.211)
     }
     var body: some View {
         let stocks = store.stocks.filter { $0[strategy].enabled }
@@ -246,56 +298,14 @@ struct OptionsCard: View {
                 let reasonStocks = result.stocks.filter { $0.strategy == strategy && !$0.reasons.isEmpty }
                 if !reasonStocks.isEmpty {
                     Divider()
-                    DisclosureGroup(isExpanded: $reasonsExpanded) {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            ForEach(reasonStocks) { stock in
-                                VStack(alignment: .leading, spacing: 5) {
-                                    HStack(spacing: 6) {
-                                        Text(stock.stock.code)
-                                            .font(Theme.Typography.secondary(.semibold))
-                                            .foregroundStyle(Theme.ink)
-                                        Text(stock.incomplete ? "数据不完整" : stock.candidates.isEmpty ? "无合格候选" : "其他合约筛选原因")
-                                            .font(Theme.Typography.secondary())
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    ForEach(stock.groupedReasons) { group in
-                                        Text(formattedReason(group))
-                                            .textSelection(.enabled)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 10)
-                    } label: {
-                        Text("查看 \(reasonStocks.count) 个标的的筛选与排除原因")
-                            .font(Theme.Typography.secondary())
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, Theme.inset)
-                    .padding(.vertical, 12)
+                    ScreeningReasonsSection(
+                        reasonStocks: reasonStocks,
+                        expanded: $reasonsExpanded,
+                        selectedCategory: $selectedReasonCategory
+                    )
                 }
             }
         }
-    }
-    private func formattedReason(_ group: ScreeningReasonGroup) -> AttributedString {
-        var line = AttributedString()
-        if let subject = group.subject {
-            var code = AttributedString(subject)
-            code.font = Theme.Typography.mono(12, weight: .medium)
-            code.foregroundColor = Theme.ink
-            line.append(code)
-            var sep = AttributedString("：")
-            sep.font = Theme.Typography.secondary()
-            sep.foregroundColor = .secondary
-            line.append(sep)
-        }
-        var detail = AttributedString(group.details.joined(separator: "；"))
-        detail.font = Theme.Typography.secondary()
-        detail.foregroundColor = .secondary
-        line.append(detail)
-        return line
     }
     private func optionsTable(_ rows: [OptionDisplayRow]) -> some View {
         let scrollable = rows.count > OptionPresentation.maxUnscrolledRows
@@ -365,7 +375,10 @@ struct OptionsCard: View {
         let highlight = row.change == "新增" || row.change.hasPrefix("上升")
         let expandable = !row.child && row.otherCount > 0
         let rowExpanded = row.isExpanded || expanded.contains(row.stockID)
-        let rowBg: Color = hoveredRowID == row.id ? Theme.hoverFill : (row.child ? Theme.subtle : Theme.panel)
+        let isInspected = store.inspectedOption?.id == row.id
+        let rowBg: Color = isInspected
+            ? Theme.selection
+            : (hoveredRowID == row.id ? Theme.hoverFill : (row.child ? Theme.subtle : Theme.panel))
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -463,7 +476,13 @@ struct OptionsCard: View {
             }
         }
         .onTapGesture {
-            if expandable { toggleExpand(row.stockID) }
+            withAnimation(.easeOut(duration: 0.18)) {
+                if store.inspectedOption?.id == row.id {
+                    store.inspectedOption = nil
+                } else {
+                    store.inspectedOption = row
+                }
+            }
         }
     }
 
@@ -503,6 +522,458 @@ struct OptionsCard: View {
                 .padding(.bottom, 16)
         } else {
             EmptyState(symbol: "chart.xyaxis.line", title: "等待首次行情", detail: "登录本机 OpenD 后点击刷新，查看符合条件的合约。")
+        }
+    }
+}
+
+private struct ScreeningReasonsSection: View {
+    let reasonStocks: [StockResult]
+    @Binding var expanded: Bool
+    @Binding var selectedCategory: ScreeningReasonCategory?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ViewState<ScreeningReasonCategory?> private var hoveredCategory = nil
+
+    private var buckets: [ScreeningReasonBucket] {
+        StockResult.reasonBuckets(from: reasonStocks)
+    }
+
+    private var activeBucket: ScreeningReasonBucket? {
+        guard let selectedCategory else { return nil }
+        return buckets.first(where: { $0.category == selectedCategory })
+    }
+
+    var body: some View {
+        let allBuckets = buckets
+        let maxHits = max(1, allBuckets.map(\.hitCount).max() ?? 1)
+        let selected = activeBucket
+
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                    expanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(Theme.Typography.micro(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12)
+                    Text("查看 \(reasonStocks.count) 个标的的筛选与排除原因")
+                        .font(Theme.Typography.secondary())
+                        .foregroundStyle(.secondary)
+                    if !allBuckets.isEmpty {
+                        Text("· \(allBuckets.count) 类原因")
+                            .font(Theme.Typography.secondary())
+                            .foregroundStyle(.tertiary)
+                            .monospacedDigit()
+                    }
+                    Spacer()
+                    if expanded {
+                        Text("点击左侧原因筛查标的")
+                            .font(Theme.Typography.micro())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.horizontal, Theme.inset)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("筛选与排除原因")
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+
+            if expanded {
+                HStack(alignment: .top, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(allBuckets) { bucket in
+                            let isSelected = selected?.category == bucket.category
+                            let isHovered = hoveredCategory == bucket.category
+                            let ratio = CGFloat(bucket.hitCount) / CGFloat(maxHits)
+                            Button {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.14)) {
+                                    selectedCategory = isSelected ? nil : bucket.category
+                                }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack(spacing: 7) {
+                                        Circle()
+                                            .fill(isSelected ? Theme.accent : Color.secondary.opacity(0.65))
+                                            .frame(width: 5, height: 5)
+                                            .accessibilityHidden(true)
+                                        Text(bucket.title)
+                                            .font(Theme.Typography.secondary(isSelected ? .semibold : .medium))
+                                            .foregroundStyle(isSelected ? Theme.ink : Theme.ink.opacity(0.9))
+                                            .lineLimit(1)
+                                        Spacer(minLength: 8)
+                                        Text("\(bucket.hitCount) 份")
+                                            .font(Theme.Typography.secondary(.medium))
+                                            .monospacedDigit()
+                                            .foregroundStyle(isSelected ? Theme.accent : .secondary)
+                                    }
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule(style: .continuous)
+                                                .fill(Theme.segmentTrack)
+                                            Capsule(style: .continuous)
+                                                .fill(isSelected ? Theme.accent : Color.primary.opacity(0.32))
+                                                .frame(width: max(4, geo.size.width * ratio))
+                                        }
+                                    }
+                                    .frame(height: 3)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(isSelected ? Theme.selection : (isHovered ? Theme.hoverFill : .clear))
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { hovering in
+                                if hovering {
+                                    hoveredCategory = bucket.category
+                                } else if hoveredCategory == bucket.category {
+                                    hoveredCategory = nil
+                                }
+                            }
+                            .accessibilityLabel("\(bucket.title)，命中 \(bucket.hitCount) 份")
+                        }
+                    }
+                    .frame(minWidth: 240, maxWidth: 340, alignment: .leading)
+                    .padding(.trailing, 18)
+
+                    Rectangle()
+                        .fill(Theme.divider)
+                        .frame(width: 1)
+                        .padding(.vertical, 2)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Text(selected.map { "已筛选 · \($0.title)" } ?? "全部排除明细")
+                                .font(Theme.Typography.micro(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if selected != nil {
+                                Button("清除筛选") {
+                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.14)) {
+                                        selectedCategory = nil
+                                    }
+                                }
+                                .buttonStyle(HoverTextButtonStyle(horizontalPadding: 6, verticalPadding: 2))
+                                .font(Theme.Typography.micro(.medium))
+                                .foregroundStyle(Theme.accent)
+                            }
+                        }
+
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 10) {
+                                if let selected {
+                                    ForEach(selected.stocks) { hit in
+                                        stockDetailBlock(
+                                            code: hit.stockCode,
+                                            status: hit.incomplete ? "数据不完整" : !hit.hasCandidates ? "无合格候选" : "其他合约",
+                                            groups: hit.groups
+                                        )
+                                    }
+                                } else {
+                                    ForEach(reasonStocks) { stock in
+                                        stockDetailBlock(
+                                            code: stock.stock.code,
+                                            status: stock.incomplete ? "数据不完整" : stock.candidates.isEmpty ? "无合格候选" : "其他合约筛选原因",
+                                            groups: stock.groupedReasons
+                                        )
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 240)
+                    }
+                    .padding(.leading, 18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, Theme.inset)
+                .padding(.bottom, 16)
+            }
+        }
+        .background(Theme.subtle)
+    }
+
+    private func stockDetailBlock(code: String, status: String, groups: [ScreeningReasonGroup]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(code)
+                    .font(Theme.Typography.mono(12, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                Text(status)
+                    .font(Theme.Typography.micro())
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(groups) { group in
+                Text(formattedReason(group))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func formattedReason(_ group: ScreeningReasonGroup) -> AttributedString {
+        var line = AttributedString()
+        if let subject = group.subject {
+            var code = AttributedString(subject)
+            code.font = Theme.Typography.mono(11.5, weight: .medium)
+            code.foregroundColor = Theme.ink
+            line.append(code)
+            var sep = AttributedString("：")
+            sep.font = Theme.Typography.secondary()
+            sep.foregroundColor = .secondary
+            line.append(sep)
+        }
+        var detail = AttributedString(group.details.joined(separator: "；"))
+        detail.font = Theme.Typography.secondary()
+        detail.foregroundColor = .secondary
+        line.append(detail)
+        return line
+    }
+}
+
+struct OptionInspectorDrawer: View {
+    let row: OptionDisplayRow
+    let checkAccountCoverage: Bool
+    let onClose: () -> Void
+    let onCopyContract: (String) -> Void
+    let onGoToConfig: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if let rank = row.rank {
+                            Text("#\(rank)")
+                                .font(Theme.Typography.micro(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.accent)
+                        }
+                        Text("\(row.symbol) · \(row.strategy.rawValue)")
+                            .font(Theme.Typography.title())
+                            .foregroundStyle(Theme.ink)
+                        Text(row.child ? "其他候选" : "合约详情")
+                            .font(Theme.Typography.micro(.medium))
+                            .foregroundStyle(Theme.accent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(Theme.selection)
+                            )
+                    }
+                    Text(row.normalizedContractCode)
+                        .font(Theme.Typography.mono(11.5))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
+                .keyboardShortcut(.cancelAction)
+                .help("关闭详情（Esc）")
+                .accessibilityLabel("关闭合约详情")
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    kpiGrid
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionHeader("盘口与费用拆解")
+                        VStack(spacing: 7) {
+                            kvRow("到期日", row.expiryDetailLabel)
+                            kvRow("行权价 / 现价", "\(row.currencySymbol)\(row.strike) / \(row.currencySymbol)\(row.price)")
+                            kvRow("买一 / 卖一", row.quoteDetailLabel)
+                            kvRow("买卖价差 / 估算手续费", "\(row.spreadLabel) · \(row.feeLabel)")
+                            kvRow("Delta / 未平仓量 OI", "\(row.deltaLabel) / \(row.openInterestLabel)")
+                            kvRow(row.strategy == .csp ? "担保现金" : "担保股数", (row.cash == nil ? "" : row.currencySymbol) + row.collateral)
+                        }
+                    }
+
+                    if let iv = row.ivLabel, let rv = row.rvLabel, let ratio = row.ivrvRatio {
+                        VStack(alignment: .leading, spacing: 7) {
+                            sectionHeader("波动率溢价（IV vs RV）")
+                            HStack {
+                                Text("IV \(iv) · RV \(rv)")
+                                    .font(Theme.Typography.secondary())
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text(String(format: "%.2f×", ratio))
+                                    .font(Theme.Typography.secondary(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Theme.accent)
+                            }
+                            GeometryReader { geo in
+                                let normalized = min(1.0, max(0.15, (ratio - 0.6) / 1.2))
+                                ZStack(alignment: .leading) {
+                                    Capsule(style: .continuous).fill(Theme.segmentTrack)
+                                    Capsule(style: .continuous)
+                                        .fill(Theme.accent)
+                                        .frame(width: geo.size.width * normalized)
+                                }
+                            }
+                            .frame(height: 4)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        sectionHeader(row.strategy == .csp ? "实盘资金覆盖校验（只读）" : "实盘持仓覆盖校验（只读）")
+                        HStack(alignment: .top, spacing: 7) {
+                            Circle()
+                                .fill(row.coverageSummary != nil ? Theme.success : Color.secondary.opacity(0.6))
+                                .frame(width: 6, height: 6)
+                                .padding(.top, 5)
+                                .accessibilityHidden(true)
+                            Text(coverageNoteText)
+                                .font(Theme.Typography.secondary())
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(11)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Theme.subtle)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Theme.divider, lineWidth: 0.75)
+                        )
+                    }
+
+                    if !row.explanation.isEmpty {
+                        VStack(alignment: .leading, spacing: 7) {
+                            sectionHeader("排序依据")
+                            Text(row.explanation)
+                                .font(Theme.Typography.secondary())
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(11)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(Theme.subtle)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .strokeBorder(Theme.divider, lineWidth: 0.75)
+                                )
+                        }
+                    }
+                }
+                .padding(18)
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button("复制合约代码") {
+                    onCopyContract(row.normalizedContractCode)
+                }
+                .buttonStyle(.lynxSecondary)
+                .controlSize(.regular)
+                .frame(maxWidth: .infinity)
+
+                Button("调参 →", action: onGoToConfig)
+                    .buttonStyle(.lynxSecondary)
+                    .controlSize(.regular)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 13)
+        }
+        .frame(width: 348)
+        .frame(maxHeight: .infinity)
+        .background(Theme.panel)
+        .overlay(alignment: .leading) {
+            Rectangle().fill(Theme.border).frame(width: 1)
+        }
+    }
+
+    private var coverageNoteText: String {
+        if let summary = row.coverageSummary, !summary.isEmpty {
+            return summary
+        }
+        if checkAccountCoverage {
+            return "已开启实盘覆盖校验；请点击「立即刷新」获取最新资金与持仓覆盖明细。"
+        }
+        return "当前为行情模拟模式（不读取真实账户资金或持仓）；可在「数据源」页按需开启只读实盘覆盖校验。"
+    }
+
+    private var kpiGrid: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                kpiCell(title: "持有期收益率", value: row.yield)
+                Rectangle().fill(Theme.divider).frame(width: 1)
+                kpiCell(title: "年化收益率", value: row.annual)
+            }
+            Divider()
+            HStack(spacing: 0) {
+                kpiCell(title: "每手净权利金", value: row.currencySymbol + row.premium)
+                Rectangle().fill(Theme.divider).frame(width: 1)
+                kpiCell(title: row.strategy == .csp ? "接货安全折价" : "上行空间", value: row.distance)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Theme.divider, lineWidth: 1)
+        )
+    }
+
+    private func kpiCell(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(Theme.Typography.micro())
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(Theme.Typography.metricHero)
+                .foregroundStyle(Theme.ink)
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(Theme.Typography.micro(.semibold))
+            .foregroundStyle(.secondary)
+    }
+
+    private func kvRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label)
+                .font(Theme.Typography.secondary())
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(Theme.Typography.secondary(.medium))
+                .foregroundStyle(Theme.ink)
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
         }
     }
 }

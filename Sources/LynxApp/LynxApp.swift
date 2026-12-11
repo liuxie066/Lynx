@@ -846,6 +846,11 @@ enum MainWindowMetrics {
     // RootView ignores the top safe area for its background, while SwiftUI sizes the frame
     // inside the 52pt unified titlebar safe area (668 + 52 == 720 outer frame height).
     static let minSafeAreaHeight: CGFloat = 668
+    static let sidebarToggleWidth: CGFloat = 26
+    static let sidebarToggleExpandedLeading: CGFloat = 180
+    // Leave comfortable breathing room (~18–20pt) right of the green traffic light when the sidebar is collapsed.
+    static let sidebarToggleCollapsedLeading: CGFloat = 94
+    static let collapsedTitleLeading: CGFloat = 130
 }
 
 // Configures the native unified macOS titlebar (52pt) so traffic lights align cleanly at y = 26pt alongside page controls.
@@ -1007,7 +1012,7 @@ struct RootView: View {
 
                         Spacer(minLength: 16)
                     }
-                    .padding(.leading, store.sidebarVisible ? 30 : 118)
+                    .padding(.leading, store.sidebarVisible ? 30 : MainWindowMetrics.collapsedTitleLeading)
                     .padding(.trailing, 30)
                     .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
                     .frame(maxWidth: .infinity, minHeight: MainWindowMetrics.toolbarHeight, maxHeight: MainWindowMetrics.toolbarHeight)
@@ -1106,7 +1111,47 @@ struct RootView: View {
                                 .clipped()
                                 .allowsHitTesting(false)
                         }
+
+                        if activePage == .options, let inspected = store.inspectedOption {
+                            ZStack(alignment: .trailing) {
+                                Color.black.opacity(colorScheme == .dark ? 0.24 : 0.08)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                                            store.inspectedOption = nil
+                                        }
+                                    }
+                                    .transition(.opacity)
+
+                                OptionInspectorDrawer(
+                                    row: inspected,
+                                    checkAccountCoverage: store.checkAccountCoverage,
+                                    onClose: {
+                                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                                            store.inspectedOption = nil
+                                        }
+                                    },
+                                    onCopyContract: { code in
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(code, forType: .string)
+                                        store.showToast("已复制合约代码 \(code)")
+                                    },
+                                    onGoToConfig: {
+                                        store.inspectedOption = nil
+                                        store.page = .configuration
+                                    }
+                                )
+                                .background {
+                                    Rectangle()
+                                        .fill(Theme.panel)
+                                        .lynxElevation(.floating)
+                                }
+                                .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
                     }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: store.inspectedOption?.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1140,7 +1185,7 @@ struct RootView: View {
             }
 
             // Sidebar toggle right-aligned in the 216pt sidebar (x = 180pt, flush with the 206pt nav-pill right edge) when expanded,
-            // sliding smoothly back beside the green traffic light (x = 82pt) when collapsed.
+            // sliding smoothly back beside the green traffic light (x = 94pt) with comfortable clearance when collapsed.
             if !store.showingOnboarding {
             SidebarToggleNSButton(
                 helpText: store.sidebarVisible ? "隐藏边栏（⌥⌘S）" : "显示边栏（⌥⌘S）",
@@ -1148,9 +1193,9 @@ struct RootView: View {
             ) {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) { store.sidebarVisible.toggle() }
             }
-            .frame(width: 26, height: 26)
+            .frame(width: MainWindowMetrics.sidebarToggleWidth, height: MainWindowMetrics.sidebarToggleWidth)
             .frame(height: MainWindowMetrics.toolbarHeight, alignment: .center)
-            .padding(.leading, store.sidebarVisible ? 180 : 82)
+            .padding(.leading, store.sidebarVisible ? MainWindowMetrics.sidebarToggleExpandedLeading : MainWindowMetrics.sidebarToggleCollapsedLeading)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: store.sidebarVisible)
             }
 

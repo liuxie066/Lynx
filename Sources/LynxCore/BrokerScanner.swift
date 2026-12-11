@@ -593,7 +593,10 @@ final class BrokerSession {
                     )
                 }
                 if eval.accepted {
-                    kept.append(candidate)
+                    var accepted = candidate
+                    accepted.coverageSummary = eval.reason
+                    accepted.coverageMaxContracts = eval.maxNewContracts
+                    kept.append(accepted)
                 } else {
                     if eval.isDataUnavailable || coverage == nil || coverage?.unavailableReason != nil {
                         stockResults[index].incomplete = true

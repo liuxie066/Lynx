@@ -160,7 +160,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
     - `插件 / AI 集成 / 设置`：独立固定标题栏 + 统一分隔线，下方直接呈现页面分区卡片。
   - **渐进滚动边缘阴影（Scroll Edge Shadow）**：通过 `ScrollOffsetPreferenceKey` 追踪下方 `ScrollView` 的滚动偏移（`0 → 14pt` 映射 `scrollEdgeProgress: 0 → 1`），静止时仅展示干净的 `1pt` 细分隔线；内容向上滚入分隔线下方时，在分隔线正下方平滑浮现仅向下投射的 **L3 `.stickyChrome`** 3 层阴影（严格裁剪于分隔线以下，不向标题栏上溢或向侧栏横溢）。
 - **自适应位置侧栏开关（`SidebarToggleNSButton`）**：
-  - 尺寸 `26×26 pt`，居中于 `52pt` 顶栏内（与交通灯对齐于 `y = 26pt`）：**侧栏展开态**右对齐于 `216pt` 侧栏顶栏右侧（`.padding(.leading, 180)`，右缘 `206pt` 与下方导航选中胶囊右缘严格垂直齐平，距侧栏竖线 `10pt`）；**侧栏收起态**随侧栏以 `0.16s easeInOut` 平滑左移至绿灯右侧（`.padding(.leading, 82)`），右侧保留 `1pt` 细竖线衔接页面标题（尊重 `accessibilityReduceMotion`）。通过 AppKit `NonDraggableButton` 覆写 `mouseDownCanMoveWindow = false` 防止点击被窗口拖拽吞掉；悬停底色为 `labelColor` @ 8%（圆角 `6pt`）。
+  - 尺寸 `26×26 pt`，居中于 `52pt` 顶栏内（与交通灯对齐于 `y = 26pt`）：**侧栏展开态**右对齐于 `216pt` 侧栏顶栏右侧（`.padding(.leading, 180)`，右缘 `206pt` 与下方导航选中胶囊右缘严格垂直齐平，距侧栏竖线 `10pt`）；**侧栏收起态**随侧栏以 `0.16s easeInOut` 平滑左移至绿灯右侧并留出充裕呼吸间距（`.padding(.leading, 94)`，标题区 `.padding(.leading, 130)`），右侧保留 `1pt` 细竖线衔接页面标题（尊重 `accessibilityReduceMotion`）。通过 AppKit `NonDraggableButton` 覆写 `mouseDownCanMoveWindow = false` 防止点击被窗口拖拽吞掉；悬停底色为 `labelColor` @ 8%（圆角 `6pt`）。
 
 ### 5.2 侧边栏与主内容区布局网格
 

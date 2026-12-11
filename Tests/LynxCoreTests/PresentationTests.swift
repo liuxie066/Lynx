@@ -546,3 +546,120 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     // Fixed-width dropdowns keep their exact declared width.
     #expect(abs(fixedWidth - 130) <= 1.0)
 }
+
+@Test func screeningReasonBucketsClassifyAndAggregateAcrossStocks() throws {
+    let meta = try WatchStock(market: .us, code: "META")
+    let amd = try WatchStock(market: .us, code: "AMD")
+    var metaResult = StockResult(stock: meta, strategy: .csp)
+    metaResult.reasons = [
+        "US.META261218P580000：绝对 Delta 超过 0.35；买卖价差过大",
+        "US.META261218P560000：绝对 Delta 超过 0.35",
+        "US.META261218P540000：账户可用现金不足覆盖 1 手 CSP（需 USD 54,000，扣除已有 Short Put 后可用 USD 46,200）",
+        "US.META261218P520000：IV/RV 低于 1.05；IV−RV 低于 0.04"
+    ]
+    var amdResult = StockResult(stock: amd, strategy: .csp)
+    amdResult.reasons = [
+        "US.AMD261218P130000：绝对 Delta 超过 0.35"
+    ]
+
+    let buckets = StockResult.reasonBuckets(from: [metaResult, amdResult])
+    #expect(buckets.first?.category == .delta)
+    #expect(buckets.first?.hitCount == 3)
+    #expect(buckets.first?.stocks.map(\.stockCode) == ["META", "AMD"])
+    #expect(buckets.first?.stocks.first?.hitCount == 2)
+
+    // Both IV/RV and IV-RV on the same contract collapse to 1 hit in .ivrv while preserving both details.
+    let ivrvBucket = try #require(buckets.first(where: { $0.category == .ivrv }))
+    #expect(ivrvBucket.hitCount == 1)
+    #expect(ivrvBucket.stocks.first?.groups.first?.details.count == 2)
+
+    let coverageBucket = try #require(buckets.first(where: { $0.category == .coverage }))
+    #expect(coverageBucket.hitCount == 1)
+    #expect(coverageBucket.stocks.first?.stockCode == "META")
+}
+
+@Test func optionDisplayRowCarriesInspectorDetailsAndCoverageSummary() throws {
+    let stock = try WatchStock(market: .us, code: "AAPL")
+    var e = evidence(strategy: .csp, id: "US.AAPL261218P180000", shares: 100)
+    e.stockID = stock.id
+    e.dte = 28
+    e.bid = 2.36
+    e.ask = 2.44
+    e.delta = -0.27
+    e.openInterest = nil
+    e.iv = 0.284
+    e.rv = 0.211
+    var candidate = Candidate(
+        evidence: e,
+        policy: try policy(strategy: .csp),
+        sellLimit: 2.40,
+        fee: 4.82,
+        netPremium: 235.18,
+        holdingYield: 0.0131,
+        annualYield: 0.246,
+        distance: 0.0501,
+        collateral: 18000,
+        spread: 0.0333
+    )
+    candidate.coverageSummary = "资金可覆盖 2 手（扣除已有 Short Put 后可用 USD 46,200，需 USD 18,000）"
+    candidate.coverageMaxContracts = 2
+    var group = StockResult(stock: stock, strategy: .csp)
+    group.candidates = [candidate]
+    let marketResult = MarketResult(market: .us, startedAt: Date(), completedAt: Date(), stocks: [group])
+
+    let rows = OptionPresentation.rows(result: marketResult, strategy: .csp, expanded: [], changes: [:])
+    let row = try #require(rows.first)
+    #expect(row.strategy == .csp)
+    #expect(row.normalizedContractCode == "AAPL261218P180000")
+    #expect(row.dte == 28)
+    #expect(row.expiryDetailLabel.contains("28 DTE"))
+    #expect(row.quoteDetailLabel.contains("2.36") && row.quoteDetailLabel.contains("2.44") && row.quoteDetailLabel.contains("2.4"))
+    #expect(row.feeLabel == "$4.82")
+    #expect(row.deltaLabel == "-0.27")
+    #expect(row.openInterestLabel == "不可用")
+    #expect(row.ivLabel == "28.4%" && row.rvLabel == "21.1%")
+    #expect((row.ivrvRatio ?? 0) > 1.34)
+    #expect(row.coverageSummary?.contains("资金可覆盖 2 手") == true)
+    #expect(row.coverageMaxContracts == 2)
+}
+
+@Test func configStockFilterAndOverriddenLabelsMatchConfigurationState() throws {
+    var aapl = try WatchStock(market: .us, code: "AAPL")
+    aapl.name = "苹果"
+    aapl.csp.enabled = true
+    aapl.csp.maxStrike = "185"
+    aapl.csp.maxAbsoluteDelta = "0.30"
+    aapl.csp.overrides = AdvancedOverrides()
+    aapl.csp.overrides?.minAnnualYield = 0.15
+    aapl.csp.overrides?.maxSpread = 0.12
+
+    var meta = try WatchStock(market: .us, code: "META")
+    meta.name = "Meta"
+    meta.csp.enabled = false
+    meta.csp.maxStrike = ""
+
+    var msft = try WatchStock(market: .us, code: "MSFT")
+    msft.name = "微软"
+    msft.csp.enabled = true
+    msft.csp.maxStrike = "400"
+
+    let stocks = [aapl, meta, msft]
+    #expect(aapl.csp.overriddenLabels == ["Delta", "价差", "年化"])
+    #expect(aapl.csp.overriddenLabels.count == aapl.csp.overrideCount)
+    #expect(msft.csp.overriddenLabels.isEmpty)
+
+    #expect(ConfigStockFilter.filter(stocks: stocks, strategy: .csp, filter: .all, query: "").map(\.code) == ["AAPL", "META", "MSFT"])
+    #expect(ConfigStockFilter.filter(stocks: stocks, strategy: .csp, filter: .enabled, query: "").map(\.code) == ["AAPL", "MSFT"])
+    #expect(ConfigStockFilter.filter(stocks: stocks, strategy: .csp, filter: .missingStrike, query: "").map(\.code) == ["META"])
+    #expect(ConfigStockFilter.filter(stocks: stocks, strategy: .csp, filter: .customized, query: "").map(\.code) == ["AAPL"])
+    #expect(ConfigStockFilter.filter(stocks: stocks, strategy: .csp, filter: .all, query: "苹果").map(\.code) == ["AAPL"])
+    #expect(ConfigStockFilter.filter(stocks: stocks, strategy: .csp, filter: .all, query: "msft").map(\.code) == ["MSFT"])
+}
+
+@Test func collapsedSidebarToggleLeavesGenerousClearanceFromTrafficLights() {
+    #expect(MainWindowMetrics.sidebarToggleCollapsedLeading >= 92)
+    #expect(
+        MainWindowMetrics.collapsedTitleLeading
+            >= MainWindowMetrics.sidebarToggleCollapsedLeading + MainWindowMetrics.sidebarToggleWidth + 8
+    )
+}
