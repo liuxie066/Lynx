@@ -888,17 +888,22 @@ struct OptionInspectorDrawer: View {
 
             Divider()
 
-            HStack(spacing: 8) {
-                Button("复制合约代码") {
+            HStack(spacing: 10) {
+                Button {
                     onCopyContract(row.normalizedContractCode)
+                } label: {
+                    Text("复制合约代码")
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.lynxSecondary)
                 .controlSize(.regular)
-                .frame(maxWidth: .infinity)
 
-                Button("调参 →", action: onGoToConfig)
-                    .buttonStyle(.lynxSecondary)
-                    .controlSize(.regular)
+                Button(action: onGoToConfig) {
+                    Text("调参 →")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.lynxSecondary)
+                .controlSize(.regular)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 13)
