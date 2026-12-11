@@ -109,6 +109,7 @@ struct ConfigurationPage: View {
     @ViewState<String?> private var addError = nil
     @ViewState<UUID?> private var activeAddToken = nil
     @ViewState<WatchStock?> private var pendingDeleteStock = nil
+    @ViewState<String> private var searchText = ""
 
     private var deleteAlertTitle: String {
         guard let stock = pendingDeleteStock else { return "删除关注标的？" }
@@ -132,18 +133,66 @@ struct ConfigurationPage: View {
         }
 
         VStack(alignment: .leading, spacing: 8) {
-            Text("标的配置")
-                .font(Theme.Typography.body(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.top, 4)
+            HStack(alignment: .center, spacing: 12) {
+                Text("标的配置")
+                    .font(Theme.Typography.body(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 12)
+                if !store.stocks.isEmpty {
+                    TahoeInputContainer(height: 28) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                            FocusHidingTextField(
+                                placeholder: "搜索标的（代码或名称）…",
+                                text: $searchText,
+                                alignment: .leading,
+                                monospacedDigits: false,
+                                accessibilityLabel: "搜索标的（代码或名称）"
+                            )
+                            .font(Theme.Typography.secondary())
+                            if !searchText.isEmpty {
+                                let clearButton = Button {
+                                    searchText = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("清空搜索（Esc）")
+                                .accessibilityLabel("清空搜索")
+                                if !adding && pendingDeleteStock == nil {
+                                    clearButton.keyboardShortcut(.cancelAction)
+                                } else {
+                                    clearButton
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: 240)
+                    .onExitCommand {
+                        if !searchText.isEmpty {
+                            searchText = ""
+                        }
+                    }
+                }
+            }
+            .padding(.top, 4)
 
             ForEach(Strategy.allCases) { strategy in
                 ConfigurationStrategyCard(
                     strategy: strategy,
                     marketDefaults: marketDefaults,
+                    searchText: searchText,
                     onRequestRemove: { pendingDeleteStock = $0 }
                 )
             }
+        }
+        .onChange(of: store.market) { _, _ in
+            searchText = ""
         }
         .sheet(isPresented: $adding) {
             addStockSheet
@@ -627,6 +676,60 @@ enum ConfigStockFilter: String, CaseIterable, Identifiable {
             return false
         }
     }
+    struct EmptyStateDescriptor: Equatable {
+        let title: String
+        let subtitle: String?
+        let resetFilterLabel: String?
+    }
+
+    static func emptyState(
+        strategy: Strategy,
+        filter: ConfigStockFilter,
+        query: String,
+        allStocks: [WatchStock]
+    ) -> EmptyStateDescriptor {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            let title: String
+            switch filter {
+            case .all:
+                title = "没有符合条件的标的"
+            case .enabled:
+                title = "暂无已启用 \(strategy.rawValue) 的标的"
+            case .missingStrike:
+                title = "所有标的均已填写\(strategy.requiredStrikeLabel)"
+            case .customized:
+                title = "暂无已自定义筛选门槛的标的"
+            }
+            return EmptyStateDescriptor(
+                title: title,
+                subtitle: nil,
+                resetFilterLabel: filter == .all ? nil : "查看全部标的"
+            )
+        }
+
+        if filter == .all {
+            return EmptyStateDescriptor(
+                title: "未找到匹配 “\(trimmed)” 的标的",
+                subtitle: nil,
+                resetFilterLabel: nil
+            )
+        }
+
+        let allMatches = Self.filter(stocks: allStocks, strategy: strategy, filter: .all, query: trimmed).count
+        if allMatches > 0 {
+            return EmptyStateDescriptor(
+                title: "在「\(filter.title)」中未找到匹配 “\(trimmed)” 的标的",
+                subtitle: "全部标的中共有 \(allMatches) 只匹配 “\(trimmed)”",
+                resetFilterLabel: "在全部标的中查看（\(allMatches)）"
+            )
+        }
+        return EmptyStateDescriptor(
+            title: "未找到匹配 “\(trimmed)” 的标的",
+            subtitle: nil,
+            resetFilterLabel: nil
+        )
+    }
 }
 
 private struct ConfigurationStrategyCard: View {
@@ -634,9 +737,9 @@ private struct ConfigurationStrategyCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let strategy: Strategy
     let marketDefaults: MarketFilterDefaults
+    let searchText: String
     let onRequestRemove: (WatchStock) -> Void
     @ViewState<ConfigStockFilter> private var filter = .all
-    @ViewState<String> private var searchText = ""
 
     var body: some View {
         let allStocks = store.stocks
@@ -646,18 +749,22 @@ private struct ConfigurationStrategyCard: View {
             filter: filter,
             query: searchText
         )
-        let enabledCount = allStocks.filter { $0[strategy].enabled }.count
 
         Card {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(strategy.rawValue)
-                    .font(Theme.Typography.cardHeroTitle)
-                    .foregroundStyle(Theme.ink)
-                Text(strategy.title)
-                    .font(Theme.Typography.secondary())
-                    .foregroundStyle(.secondary)
+            HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(strategy.rawValue)
+                        .font(Theme.Typography.cardHeroTitle)
+                        .foregroundStyle(Theme.ink)
+                    Text(strategy.title)
+                        .font(Theme.Typography.secondary())
+                        .foregroundStyle(.secondary)
+                }
                 Spacer(minLength: 16)
-                Text("\(enabledCount) / \(allStocks.count) 已启用 · \(store.market.currency)")
+                if !allStocks.isEmpty {
+                    filterSegmentedControl(stocks: allStocks)
+                }
+                Text(store.market.currency)
                     .font(Theme.Typography.secondary())
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -666,28 +773,36 @@ private struct ConfigurationStrategyCard: View {
             .frame(minHeight: 52)
             Divider()
 
-            if !allStocks.isEmpty {
-                filterToolbar(stocks: allStocks)
-                Divider()
-            }
-
             ConfigurationHeader(strategy: strategy)
             if allStocks.isEmpty {
                 EmptyState(symbol: "plus.circle", title: "还没有关注股票", detail: "添加股票并设定行权价，DTE 自动按市场默认填入。")
             } else if filteredStocks.isEmpty {
-                VStack(spacing: 8) {
-                    Text("没有符合条件的标的")
+                let empty = ConfigStockFilter.emptyState(
+                    strategy: strategy,
+                    filter: filter,
+                    query: searchText,
+                    allStocks: allStocks
+                )
+                VStack(spacing: 6) {
+                    Text(empty.title)
                         .font(Theme.Typography.body(.medium))
                         .foregroundStyle(Theme.ink)
-                    Button("清除筛选") {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.14)) {
-                            filter = .all
-                            searchText = ""
-                        }
+                    if let subtitle = empty.subtitle {
+                        Text(subtitle)
+                            .font(Theme.Typography.secondary())
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(HoverTextButtonStyle())
-                    .font(Theme.Typography.secondary(.medium))
-                    .foregroundStyle(Theme.accent)
+                    if let resetLabel = empty.resetFilterLabel {
+                        Button(resetLabel) {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.14)) {
+                                filter = .all
+                            }
+                        }
+                        .buttonStyle(HoverTextButtonStyle())
+                        .font(Theme.Typography.secondary(.medium))
+                        .foregroundStyle(Theme.accent)
+                        .padding(.top, 2)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 22)
@@ -713,7 +828,6 @@ private struct ConfigurationStrategyCard: View {
         }
         .onChange(of: store.market) { _, _ in
             filter = .all
-            searchText = ""
         }
     }
 
@@ -749,58 +863,23 @@ private struct ConfigurationStrategyCard: View {
             .contentShape(pillShape)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(item.title)，\(count) 个标的")
+        .accessibilityLabel("\(strategy.rawValue) \(item.title)，\(count) 个标的")
     }
 
-    private func filterToolbar(stocks: [WatchStock]) -> some View {
+    private func filterSegmentedControl(stocks: [WatchStock]) -> some View {
         let trackShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        return HStack(spacing: 12) {
-            HStack(spacing: 2) {
-                ForEach(ConfigStockFilter.allCases) { item in
-                    let count = stocks.filter { item.matches($0, strategy: strategy) }.count
-                    filterPillButton(item: item, count: count)
-                }
+        return HStack(spacing: 2) {
+            ForEach(ConfigStockFilter.allCases) { item in
+                let count = stocks.filter { item.matches($0, strategy: strategy) }.count
+                filterPillButton(item: item, count: count)
             }
-            .padding(2)
-            .background {
-                trackShape
-                    .fill(Theme.segmentTrack)
-                    .overlay(trackShape.strokeBorder(Theme.border, lineWidth: 0.5))
-            }
-
-            Spacer(minLength: 12)
-
-            TahoeInputContainer(height: 28) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-                    FocusHidingTextField(
-                        placeholder: "筛选代码或名称…",
-                        text: $searchText,
-                        alignment: .leading,
-                        monospacedDigits: false
-                    )
-                        .font(Theme.Typography.secondary())
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .buttonStyle(.plain)
-                        .help("清空搜索")
-                        .accessibilityLabel("清空搜索")
-                    }
-                }
-            }
-            .frame(width: 196)
         }
-        .padding(.horizontal, Theme.inset)
-        .padding(.vertical, 10)
+        .padding(2)
+        .background {
+            trackShape
+                .fill(Theme.segmentTrack)
+                .overlay(trackShape.strokeBorder(Theme.border, lineWidth: 0.5))
+        }
     }
 }
 

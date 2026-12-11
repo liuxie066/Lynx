@@ -663,3 +663,53 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
             >= MainWindowMetrics.sidebarToggleCollapsedLeading + MainWindowMetrics.sidebarToggleWidth + 8
     )
 }
+
+@Test func configStockFilterEmptyStateDistinguishesStatusFilterAndUnifiedSearch() throws {
+    var nvda = try WatchStock(market: .us, code: "NVDA")
+    nvda.name = "英伟达"
+    nvda.csp.enabled = true
+    nvda.csp.maxStrike = "130"
+    nvda.cc.enabled = false
+    nvda.cc.minStrike = "160"
+
+    let stocks = [nvda]
+
+    let customizedEmpty = ConfigStockFilter.emptyState(
+        strategy: .cc,
+        filter: .customized,
+        query: "",
+        allStocks: stocks
+    )
+    #expect(customizedEmpty.title == "暂无已自定义筛选门槛的标的")
+    #expect(customizedEmpty.subtitle == nil)
+    #expect(customizedEmpty.resetFilterLabel == "查看全部标的")
+
+    let searchMiss = ConfigStockFilter.emptyState(
+        strategy: .csp,
+        filter: .all,
+        query: "tsla",
+        allStocks: stocks
+    )
+    #expect(searchMiss.title == "未找到匹配 “tsla” 的标的")
+    #expect(searchMiss.resetFilterLabel == nil)
+
+    let filteredSearchWithAllMatch = ConfigStockFilter.emptyState(
+        strategy: .cc,
+        filter: .customized,
+        query: "nvda",
+        allStocks: stocks
+    )
+    #expect(filteredSearchWithAllMatch.title == "在「已自定义」中未找到匹配 “nvda” 的标的")
+    #expect(filteredSearchWithAllMatch.subtitle == "全部标的中共有 1 只匹配 “nvda”")
+    #expect(filteredSearchWithAllMatch.resetFilterLabel == "在全部标的中查看（1）")
+
+    let filteredSearchNoMatchAnywhere = ConfigStockFilter.emptyState(
+        strategy: .cc,
+        filter: .customized,
+        query: "zzzz",
+        allStocks: stocks
+    )
+    #expect(filteredSearchNoMatchAnywhere.title == "未找到匹配 “zzzz” 的标的")
+    #expect(filteredSearchNoMatchAnywhere.subtitle == nil)
+    #expect(filteredSearchNoMatchAnywhere.resetFilterLabel == nil)
+}
