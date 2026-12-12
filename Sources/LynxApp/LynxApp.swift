@@ -645,6 +645,8 @@ struct LynxDropdown<Value: Hashable>: View {
     var placeholderValue: Value? = nil
     var fixedWidth: CGFloat? = nil
     var maxWidth: CGFloat? = nil
+    var compact: Bool = false
+    var accentActive: Bool = false
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorSchemeContrast) private var contrast
@@ -665,13 +667,30 @@ struct LynxDropdown<Value: Hashable>: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        let fillColor = isEnabled && hovered ? Theme.ghostDropdownHoverFill : Theme.ghostDropdownFill
+        let shape = RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous)
+        let fillColor: Color = {
+            if accentActive && isEnabled {
+                return hovered ? Theme.selection.opacity(1.35) : Theme.selection
+            }
+            return isEnabled && hovered ? Theme.ghostDropdownHoverFill : Theme.ghostDropdownFill
+        }()
         let borderColor: Color = {
             if contrast == .increased {
                 return isEnabled ? Color.primary.opacity(0.5) : Theme.divider
             }
+            if accentActive && isEnabled {
+                return hovered ? Theme.accent.opacity(0.32) : .clear
+            }
             return isEnabled && hovered ? Theme.ghostDropdownHoverBorder : Theme.ghostDropdownBorder
+        }()
+        let labelColor: Color = {
+            if accentActive && isEnabled { return Theme.accent }
+            if isPlaceholder { return .secondary }
+            return compact ? .secondary : Theme.ink
+        }()
+        let chevronColor: Color = {
+            if accentActive && isEnabled { return Theme.accent }
+            return isEnabled && hovered ? Theme.ink : .secondary
         }()
 
         Menu {
@@ -684,23 +703,25 @@ struct LynxDropdown<Value: Hashable>: View {
             .labelsHidden()
         } label: {
             MaxWidthLayout(maxWidth: resolvedFixedWidth == nil ? maxWidth : nil) {
-                HStack(spacing: 8) {
+                HStack(spacing: compact ? 5 : 8) {
                     Text(selectedLabel)
-                        .font(Theme.Typography.body(isPlaceholder ? .regular : .medium))
+                        .font(compact
+                              ? Theme.Typography.secondary(accentActive ? .medium : .regular)
+                              : Theme.Typography.body(isPlaceholder ? .regular : .medium))
                         .monospacedDigit()
-                        .foregroundStyle(isPlaceholder ? .secondary : Theme.ink)
+                        .foregroundStyle(labelColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if resolvedFixedWidth != nil {
                         Spacer(minLength: 4)
                     }
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(isEnabled && hovered ? Theme.ink : .secondary)
+                        .font(.system(size: compact ? 9 : 10, weight: .semibold))
+                        .foregroundStyle(chevronColor)
                 }
-                .padding(.leading, 10)
-                .padding(.trailing, 8)
-                .frame(minHeight: 28)
+                .padding(.leading, compact ? 9 : 10)
+                .padding(.trailing, compact ? 7 : 8)
+                .frame(minHeight: compact ? 26 : 28)
                 .frame(width: resolvedFixedWidth, alignment: .leading)
             }
             .background(shape.fill(fillColor))

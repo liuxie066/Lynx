@@ -137,7 +137,6 @@ struct ConfigurationPage: View {
                 Text("标的配置")
                     .font(Theme.Typography.body(.semibold))
                     .foregroundStyle(.secondary)
-                Spacer(minLength: 12)
                 if !store.stocks.isEmpty {
                     TahoeInputContainer(height: 28) {
                         HStack(spacing: 6) {
@@ -172,23 +171,26 @@ struct ConfigurationPage: View {
                             }
                         }
                     }
-                    .frame(width: 240)
+                    .frame(width: 224)
                     .onExitCommand {
                         if !searchText.isEmpty {
                             searchText = ""
                         }
                     }
                 }
+                Spacer(minLength: 0)
             }
             .padding(.top, 4)
 
-            ForEach(Strategy.allCases) { strategy in
-                ConfigurationStrategyCard(
-                    strategy: strategy,
-                    marketDefaults: marketDefaults,
-                    searchText: searchText,
-                    onRequestRemove: { pendingDeleteStock = $0 }
-                )
+            VStack(alignment: .leading, spacing: Theme.gap) {
+                ForEach(Strategy.allCases) { strategy in
+                    ConfigurationStrategyCard(
+                        strategy: strategy,
+                        marketDefaults: marketDefaults,
+                        searchText: searchText,
+                        onRequestRemove: { pendingDeleteStock = $0 }
+                    )
+                }
             }
         }
         .onChange(of: store.market) { _, _ in
@@ -751,7 +753,7 @@ private struct ConfigurationStrategyCard: View {
         )
 
         Card {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(strategy.rawValue)
                         .font(Theme.Typography.cardHeroTitle)
@@ -762,7 +764,11 @@ private struct ConfigurationStrategyCard: View {
                 }
                 Spacer(minLength: 16)
                 if !allStocks.isEmpty {
-                    filterSegmentedControl(stocks: allStocks)
+                    filterDropdown(stocks: allStocks)
+                    Text("·")
+                        .font(Theme.Typography.secondary())
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
                 Text(store.market.currency)
                     .font(Theme.Typography.secondary())
@@ -831,55 +837,18 @@ private struct ConfigurationStrategyCard: View {
         }
     }
 
-    private func filterPillButton(item: ConfigStockFilter, count: Int) -> some View {
-        let active = filter == item
-        let pillShape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        let labelColor: Color = active ? Theme.ink : .secondary
-        let countColor: Color = active ? Theme.accent : Color.secondary.opacity(0.65)
-        return Button {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.14)) {
-                filter = item
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Text(item.title)
-                    .font(Theme.Typography.secondary(active ? .medium : .regular))
-                    .foregroundStyle(labelColor)
-                Text("\(count)")
-                    .font(Theme.Typography.micro(active ? .semibold : .regular))
-                    .monospacedDigit()
-                    .foregroundStyle(countColor)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background {
-                if active {
-                    pillShape
-                        .fill(Theme.segmentActive)
-                        .lynxElevation(.control)
-                        .overlay(pillShape.strokeBorder(Theme.buttonSecondaryBorder, lineWidth: 0.5))
-                }
-            }
-            .contentShape(pillShape)
+    private func filterDropdown(stocks: [WatchStock]) -> some View {
+        let options = ConfigStockFilter.allCases.map { item in
+            let count = stocks.filter { item.matches($0, strategy: strategy) }.count
+            return LynxDropdownOption(value: item, label: "\(item.title) (\(count))")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(strategy.rawValue) \(item.title)，\(count) 个标的")
-    }
-
-    private func filterSegmentedControl(stocks: [WatchStock]) -> some View {
-        let trackShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        return HStack(spacing: 2) {
-            ForEach(ConfigStockFilter.allCases) { item in
-                let count = stocks.filter { item.matches($0, strategy: strategy) }.count
-                filterPillButton(item: item, count: count)
-            }
-        }
-        .padding(2)
-        .background {
-            trackShape
-                .fill(Theme.segmentTrack)
-                .overlay(trackShape.strokeBorder(Theme.border, lineWidth: 0.5))
-        }
+        return LynxDropdown(
+            title: "\(strategy.rawValue) 标的筛选",
+            selection: $filter,
+            options: options,
+            compact: true,
+            accentActive: filter != .all
+        )
     }
 }
 
