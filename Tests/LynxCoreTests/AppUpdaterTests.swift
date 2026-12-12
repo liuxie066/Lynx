@@ -95,6 +95,9 @@ import Testing
     let parsed = try AppUpdater.parseLatestReleaseJSON(validReleaseJSON)
     #expect(parsed.version == "0.1.0")
     #expect(parsed.dmgFileName == "Lynx-0.1.0-arm64.dmg")
+    let mismatched = String(decoding: validReleaseJSON, as: UTF8.self)
+        .replacingOccurrences(of: "Lynx-0.1.0-arm64", with: "Lynx-0.0.9-arm64")
+    #expect(throws: (any Error).self) { _ = try AppUpdater.parseLatestReleaseJSON(Data(mismatched.utf8)) }
 
     let missingSHAJSON = Data(#"""
     {
@@ -174,7 +177,7 @@ import Testing
     // Preview mode must never check or install updates.
     let previewStore = AppStore(preview: true, configurationURL: configURL)
     let previewChecks = ScanCounter()
-    previewStore.checkAppUpdate = { _ in await previewChecks.step(); return release }
+    previewStore.discoverAppUpdate = { _, _, _ in await previewChecks.step(); return AppUpdateDiscovery(release: release, apiBlockedUntil: nil) }
     previewStore.checkForAppUpdates(manual: true)
     try await Task.sleep(for: .milliseconds(30))
     #expect(await previewChecks.count == 0)
@@ -184,7 +187,7 @@ import Testing
     let store = AppStore(preview: false, configurationURL: configURL)
     store.currentAppVersion = "0.0.1"
     store.showingOnboarding = false
-    store.checkAppUpdate = { _ in release }
+    store.discoverAppUpdate = { _, _, _ in AppUpdateDiscovery(release: release, apiBlockedUntil: nil) }
     store.downloadAppUpdate = { rel, _, progress in
         progress(0.5, "正在下载 v\(rel.version)")
         return staged
@@ -331,9 +334,9 @@ import Testing
     store.updateState = .idle
 
     let checkCalls = ScanCounter()
-    store.checkAppUpdate = { _ in
+    store.discoverAppUpdate = { _, _, _ in
         await checkCalls.step()
-        return release
+        return AppUpdateDiscovery(release: release, apiBlockedUntil: nil)
     }
     store.downloadAppUpdate = { _, _, progress in
         // Fire a progress callback right before returning so its MainActor hop races with readyToInstall.
@@ -375,4 +378,292 @@ import Testing
     )
     let script = args[1]
     #expect(script.contains("if kill -0 \"$pid\" 2>/dev/null; then\n  exit 1\nfi"))
+}
+
+private let discoveryNow = Date(timeIntervalSince1970: 1_800_000_000)
+private let discoveryFallbackURL = "https://github.com/liuxie066/Lynx/releases/latest"
+private let discoveryTagURL = "https://github.com/liuxie066/Lynx/releases/tag/v1.2.3"
+
+private actor ReleaseDiscoveryStub {
+    enum Reply: Sendable {
+        case http(Int, [String: String] = [:], String = "")
+        case transport(URLError.Code)
+        case cancelled
+    }
+
+    var replies: [Reply]
+    private(set) var requests: [URLRequest] = []
+
+    init(_ replies: [Reply]) {
+        self.replies = replies
+    }
+
+    func respond(to request: URLRequest) throws -> (Data, URLResponse) {
+        requests.append(request)
+        guard !replies.isEmpty else {
+            Issue.record("Unexpected discovery request: \(request)")
+            throw URLError(.badURL)
+        }
+        switch replies.removeFirst() {
+        case let .http(status, headers, body):
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+            return (Data(body.utf8), response)
+        case let .transport(code):
+            throw URLError(code)
+        case .cancelled:
+            throw CancellationError()
+        }
+    }
+
+    nonisolated func discover(
+        current: String = "1.2.2", blockedUntil: Date? = nil, receivedAt: Date = discoveryNow
+    ) async throws -> AppUpdateDiscovery {
+        try await AppUpdater.discoverLatestRelease(
+            currentVersion: current, apiBlockedUntil: blockedUntil, now: discoveryNow, responseTime: { receivedAt }
+        ) {
+            try await self.respond(to: $0)
+        }
+    }
+}
+
+@Test(arguments: [
+    ReleaseDiscoveryStub.Reply.http(503),
+    .http(403, ["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1800000180"]),
+    .http(429, ["Retry-After": "120", "X-RateLimit-Reset": "1800000100"]),
+    .http(429, ["Retry-After": "Fri, 15 Jan 2027 08:04:00 GMT"]),
+    .http(429),
+    .http(403, [:], #"{"message":"You have exceeded a secondary rate limit."}"#),
+    .transport(.timedOut),
+    .transport(.networkConnectionLost)
+].enumerated().map { ($0.offset, $0.element) })
+private func appUpdaterDiscoveryFallback(index: Int, reply: ReleaseDiscoveryStub.Reply) async throws {
+    let stub = ReleaseDiscoveryStub([reply, .http(302, ["Location": discoveryTagURL])])
+    let result = try await stub.discover()
+    let requests = await stub.requests
+    #expect(requests.map { $0.url?.absoluteString } == [AppUpdater.latestReleaseAPIURL.absoluteString, discoveryFallbackURL])
+    #expect(requests.map(\.httpMethod) == ["GET", "HEAD"])
+    let delay: [TimeInterval?] = [nil, 180, 120, 240, 60, 60, nil, nil]
+    #expect(result.apiBlockedUntil == delay[index].map { discoveryNow.addingTimeInterval($0) })
+    let release = try #require(result.release)
+    #expect(release.version == "1.2.3")
+    #expect(release.tagName == "v1.2.3")
+    #expect(release.htmlURL.absoluteString == discoveryTagURL)
+    #expect(release.dmgURL.absoluteString == "https://github.com/liuxie066/Lynx/releases/download/v1.2.3/Lynx-1.2.3-arm64.dmg")
+    #expect(release.sha256URL.absoluteString == release.dmgURL.absoluteString + ".sha256")
+}
+
+@Test private func appUpdaterDiscoveryCooldownAndDualFailure() async throws {
+    let deadline = discoveryNow.addingTimeInterval(120)
+    let sameVersion = ReleaseDiscoveryStub([.http(302, ["Location": discoveryTagURL])])
+    let result = try await sameVersion.discover(current: "1.2.3", blockedUntil: deadline)
+    #expect(result.release == nil)
+    #expect(result.apiBlockedUntil == deadline)
+    #expect(await sameVersion.requests.map { $0.url?.absoluteString } == [discoveryFallbackURL])
+
+    let failed = ReleaseDiscoveryStub([.http(429, ["Retry-After": "120"]), .http(503)])
+    let error = await #expect(throws: AppUpdateDiscoveryError.self) {
+        try await failed.discover(blockedUntil: discoveryNow)
+    }
+    #expect(error?.apiBlockedUntil == deadline)
+    #expect(error?.message.contains("429") == true)
+    #expect(await failed.requests.count == 2)
+
+    let blockedFailure = ReleaseDiscoveryStub([.transport(.timedOut)])
+    let blockedError = await #expect(throws: AppUpdateDiscoveryError.self) {
+        try await blockedFailure.discover(blockedUntil: deadline)
+    }
+    #expect(blockedError?.apiBlockedUntil == deadline)
+    #expect(await blockedFailure.requests.count == 1)
+}
+
+@Test(arguments: [
+    "http://github.com/liuxie066/Lynx/releases/tag/v1.2.3",
+    "https://github.com.evil.example/liuxie066/Lynx/releases/tag/v1.2.3",
+    "https://github.com/elsewhere/Lynx/releases/tag/v1.2.3",
+    "https://user@github.com/liuxie066/Lynx/releases/tag/v1.2.3",
+    "https://github.com:8443/liuxie066/Lynx/releases/tag/v1.2.3",
+    discoveryTagURL + "-rc.1", discoveryTagURL + "?x=1", discoveryTagURL + "#x",
+    discoveryTagURL + "/extra", discoveryTagURL + "%0A",
+    "https://github.com/liuxie066/Lynx/releases/tag/%761.2.3"
+])
+private func appUpdaterDiscoveryRejectsUntrustedLocation(location: String) async {
+    let stub = ReleaseDiscoveryStub([.http(503), .http(302, ["Location": location])])
+    await #expect(throws: AppUpdateDiscoveryError.self) { try await stub.discover() }
+    #expect(await stub.requests.count == 2)
+}
+
+@Test(arguments: [
+    ReleaseDiscoveryStub.Reply.http(403, ["X-RateLimit-Reset": "1800000120"]),
+    .http(403, ["Retry-After": "invalid"]),
+    .http(404),
+    .http(200, [:], "invalid JSON"),
+    .http(200, [:], #"{"tag_name":"v1..2.3"}"#),
+    .http(200, [:], #"{"tag_name":"v1.2.3","draft":true}"#),
+    .http(200, [:], #"{"tag_name":"v1.2.3","prerelease":true}"#),
+    .http(200, [:], #"{"tag_name":"v1.2.3","assets":[]}"#),
+    .transport(.serverCertificateUntrusted)
+])
+private func appUpdaterDiscoveryDoesNotFallbackAfterRejectedPrimary(reply: ReleaseDiscoveryStub.Reply) async {
+    let stub = ReleaseDiscoveryStub([reply])
+    await #expect(throws: AppUpdateDiscoveryError.self) { try await stub.discover() }
+    #expect(await stub.requests.count == 1)
+}
+
+@Test private func appUpdaterDiscoveryPropagatesCancellation() async {
+    let primary = ReleaseDiscoveryStub([.transport(.cancelled)])
+    let error = await #expect(throws: URLError.self) { try await primary.discover() }
+    #expect(error?.code == .cancelled)
+    #expect(await primary.requests.count == 1)
+
+    let fallback = ReleaseDiscoveryStub([.http(503), .cancelled])
+    await #expect(throws: CancellationError.self) { try await fallback.discover() }
+    #expect(await fallback.requests.count == 2)
+
+    let inFlight = ReleaseDiscoveryStub([.http(503)])
+    let task = Task {
+        try await AppUpdater.discoverLatestRelease(
+            currentVersion: "1.2.2", apiBlockedUntil: nil, now: discoveryNow, responseTime: { discoveryNow }
+        ) { request in
+            let response = try await inFlight.respond(to: request)
+            withUnsafeCurrentTask { $0?.cancel() }
+            return response
+        }
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(await inFlight.requests.count == 1)
+}
+
+@Test private func appUpdaterDiscoveryPrefersPrimaryReleaseMetadata() async throws {
+    let body = #"""
+    {
+      "tag_name": "v1.2.3",
+      "html_url": "https://github.com/liuxie066/Lynx/releases/tag/v1.2.3",
+      "body": "Release notes from the API",
+      "assets": [
+        {"name":"Lynx-1.2.3-arm64.dmg","browser_download_url":"https://github.com/liuxie066/Lynx/releases/download/v1.2.3/Lynx-1.2.3-arm64.dmg","size":2048},
+        {"name":"Lynx-1.2.3-arm64.dmg.sha256","browser_download_url":"https://github.com/liuxie066/Lynx/releases/download/v1.2.3/Lynx-1.2.3-arm64.dmg.sha256"}
+      ]
+    }
+    """#
+    let stub = ReleaseDiscoveryStub([.http(200, [:], body), .http(200, [:], body)])
+    let newer = try await stub.discover(blockedUntil: discoveryNow.addingTimeInterval(-1))
+    #expect(newer.release?.releaseNotes == "Release notes from the API")
+    #expect(newer.release?.expectedBytes == 2048)
+    #expect(newer.apiBlockedUntil == nil)
+
+    let older = try await stub.discover(current: "1.2.4")
+    #expect(older.release == nil)
+    #expect(await stub.requests.map(\.url) == [AppUpdater.latestReleaseAPIURL, AppUpdater.latestReleaseAPIURL])
+}
+
+@Test(arguments: [200, 302, 404])
+private func appUpdaterDiscoveryRequiresRedirectLocation(status: Int) async {
+    let stub = ReleaseDiscoveryStub([.http(503), .http(status)])
+    await #expect(throws: AppUpdateDiscoveryError.self) { try await stub.discover() }
+    #expect(await stub.requests.count == 2)
+}
+
+@Test private func appUpdaterDiscoveryMeasuresSecondaryCooldownFromResponse() async throws {
+    let stub = ReleaseDiscoveryStub([
+        .http(403, ["Retry-After": "5", "X-RateLimit-Remaining": "42", "X-RateLimit-Reset": "1800002700"]),
+        .http(302, ["Location": discoveryTagURL])
+    ])
+    let result = try await stub.discover(receivedAt: discoveryNow.addingTimeInterval(10))
+    #expect(result.apiBlockedUntil == discoveryNow.addingTimeInterval(15))
+    #expect(await stub.requests.count == 2)
+}
+
+@Test func appUpdaterRetryBackoffAndRecovery() {
+    var schedule = AppUpdateSchedule()
+    var now = discoveryNow
+    for minutes in [5, 15, 30, 60, 60] {
+        schedule.failed(at: now, issue: .service)
+        now = now.addingTimeInterval(TimeInterval(minutes * 60))
+        #expect(!schedule.isDue(at: now.addingTimeInterval(-1)))
+        #expect(schedule.isDue(at: now))
+    }
+    schedule.succeeded(at: now, currentVersion: "1.2.3")
+    #expect(schedule.failures == 0)
+    #expect(schedule.issue == nil)
+    #expect(schedule.retryAt == nil)
+    #expect(!schedule.isDue(at: now.addingTimeInterval(21599)))
+    #expect(schedule.isDue(at: now.addingTimeInterval(21600)))
+}
+
+@Test @MainActor func appUpdaterPersistsCooldownAndHonorsManualChecks() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let config = folder.appendingPathComponent("configuration.json")
+    let store = AppStore(preview: false, configurationURL: config, now: discoveryNow)
+    let deadline = discoveryNow.addingTimeInterval(3600)
+    let stub = ReleaseDiscoveryStub([
+        .http(429, ["Retry-After": "3600"]), .http(503),
+        .http(302, ["Location": "https://github.com/liuxie066/Lynx/releases/tag/v\(store.currentAppVersion)"])
+    ])
+    store.discoverAppUpdate = { version, blockedUntil, _ in
+        try await stub.discover(current: version, blockedUntil: blockedUntil)
+    }
+    store.checkForAppUpdatesInBackgroundIfDue(now: discoveryNow)
+    while store.isUpdatingApp { try await Task.sleep(for: .milliseconds(5)) }
+    guard case .failed(let message) = store.updateState else { Issue.record("Expected failed check"); return }
+    #expect(message.contains("429"))
+    #expect(store.updateSchedule.lastSuccess == nil)
+    #expect(store.updateSchedule.retryAt == discoveryNow.addingTimeInterval(300))
+    #expect(store.updateCheckLabel == "重新检查")
+
+    let retry = discoveryNow.addingTimeInterval(60)
+    let preview = AppStore(preview: true, configurationURL: config, now: retry)
+    preview.checkForAppUpdates(now: retry)
+    #expect(preview.updateSchedule == AppUpdateSchedule())
+    #expect(preview.updateState == .idle)
+    let relaunched = AppStore(preview: false, configurationURL: config, now: retry)
+    #expect(relaunched.updateSchedule == store.updateSchedule)
+    relaunched.discoverAppUpdate = store.discoverAppUpdate
+    relaunched.checkForAppUpdatesInBackgroundIfDue(now: retry)
+    #expect(!relaunched.isUpdatingApp)
+    relaunched.checkForAppUpdates(now: retry)
+    while relaunched.isUpdatingApp { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await stub.requests.map(\.httpMethod) == ["GET", "HEAD", "HEAD"])
+    #expect(relaunched.updateState == .upToDate(checkedAt: retry))
+    #expect(relaunched.updateSchedule.apiBlockedUntil == deadline)
+    let restored = AppStore(preview: false, configurationURL: config, now: retry)
+    #expect(restored.updateState == relaunched.updateState)
+    #expect(restored.updateSchedule == relaunched.updateSchedule)
+    #expect(!restored.updateSchedule.isDue(at: retry.addingTimeInterval(21599)))
+}
+
+@Test @MainActor func appUpdaterDownloadFailureAndCancellation() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = AppStore(preview: false, configurationURL: folder.appendingPathComponent("configuration.json"))
+    let stub = ReleaseDiscoveryStub([.http(503), .http(302, ["Location": discoveryTagURL])])
+    let discovery = try await stub.discover()
+    let release = try #require(discovery.release)
+    store.discoverAppUpdate = { _, _, _ in discovery }
+    store.downloadAppUpdate = { release, _, _ in
+        let response = HTTPURLResponse(url: release.dmgURL, statusCode: 503, httpVersion: nil, headerFields: nil)!
+        try AppUpdater.validateDownloadResponse(response, fileName: release.dmgFileName)
+        throw AnalysisError.message("Expected a download error")
+    }
+    store.checkForAppUpdates(now: discoveryNow)
+    while store.isUpdatingApp { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(store.updateSchedule.issue == .download)
+    #expect(store.updateSchedule.retryAt == discoveryNow.addingTimeInterval(300))
+    let retry = discoveryNow.addingTimeInterval(300)
+    store.downloadAppUpdate = { _, _, _ in throw AnalysisError.message("安装包 SHA-256 校验失败") }
+    store.checkForAppUpdatesInBackgroundIfDue(now: retry)
+    while store.isUpdatingApp { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(store.updateSchedule.issue == .package)
+    #expect(store.updateSchedule.retryAt == retry.addingTimeInterval(21600))
+    #expect(store.stagedUpdate == nil)
+    store.stagedUpdate = StagedAppUpdate(release: release, stagedAppURL: folder, verifiedSHA256: "stale")
+    store.installAppUpdate = { _, _ in Issue.record("Unexpected install") }
+    store.terminateApp = { Issue.record("Unexpected termination") }
+    #expect(!store.installStagedUpdateNow())
+    let beforeSleep = store.updateSchedule
+    store.checkForAppUpdates(now: retry)
+    store.systemWillSleep()
+    while store.isUpdatingApp { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(store.updateState == .failed("安装包 SHA-256 校验失败"))
+    #expect(store.updateSchedule == beforeSleep)
 }

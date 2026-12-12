@@ -42,7 +42,7 @@ struct LynxApp: App {
                         store.openMainWindowAndActivate()
                         store.checkForAppUpdates(manual: true)
                     }
-                    .disabled(store.preview || isAppUpdateBusy)
+                    .disabled(store.preview || store.isUpdatingApp)
                 }
             }
 
@@ -177,19 +177,12 @@ struct LynxApp: App {
         }
     }
 
-    private var isAppUpdateBusy: Bool {
-        switch store.updateState {
-        case .checking, .available, .downloading, .installing: return true
-        case .idle, .upToDate, .readyToInstall, .failed: return false
-        }
-    }
-
     private var updateMenuTitle: String {
         switch store.updateState {
         case .checking: return "正在检查更新…"
-        case .downloading: return "正在下载更新…"
         case .installing: return "正在安装更新…"
-        case .idle, .upToDate, .available, .readyToInstall, .failed: return "检查更新…"
+        case .available, .downloading: return "正在下载更新…"
+        case .idle, .upToDate, .readyToInstall, .failed: return store.updateCheckLabel + "…"
         }
     }
 }
