@@ -248,6 +248,9 @@ import Testing
     store.isAddingStock = true
     #expect(store.evaluateIdleAutoUpdate(now: at0300, timeZone: shanghai) == false)
     store.isAddingStock = false
+    store.dayuOperation = .install
+    #expect(store.evaluateIdleAutoUpdate(now: at0300, timeZone: shanghai) == false)
+    store.dayuOperation = nil
 
     // Gate 5: install failure preserves running app without terminating.
     shouldFailInstall = true

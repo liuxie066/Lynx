@@ -59,6 +59,32 @@ struct AppUpdateSchedule: Codable, Equatable {
 enum OnboardingStep { case welcome, openD, defaultStocks }
 
 @MainActor final class AppStore: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+    @Published var dayuInstallState: DayuFilingsInstallState = .notInstalled
+    @Published var dayuOperation: DayuFilingsOperationKind?
+    @Published var dayuWorkspaceStats: DayuWorkspaceStats?
+    @Published var dayuSecUserAgentConfigured = false
+    @Published var dayuSecError: String?
+    @Published var dayuError: String?
+    @Published var dayuRelease: DayuFilingsRelease?
+    @Published var checkingDayuRelease = false
+    @Published var dayuProgress: DayuInstallProgress?
+    @Published var dayuInstallLogs: [String] = []
+    @Published var dayuStartedAt: Date?
+    @Published var dayuSkillSyncErrors: [AgentSkill: String] = [:]
+    var dayuRecoveryTask: Task<Void, Error>?
+    var dayuProbeTask: Task<Void, Never>?
+    var dayuProbeRunID: UUID?
+    var dayuOperationTask: Task<Void, Never>?
+    var dayuReleaseTask: Task<Void, Never>?
+    var dayuReleaseRunID: UUID?
+    var dayuStatsTask: Task<Void, Never>?
+    var dayuStatsRunID: UUID?
+    var dayuRunner: DayuCommandRunner = DayuFilingsCLI.run
+    var dayuInstallerFactory: @Sendable (DayuFilingsLayout) -> DayuFilingsInstaller = { DayuFilingsInstaller(layout: $0) }
+    var dayuNow: () -> Date = Date.init
+    var dayuDefaults: UserDefaults = .standard
+    var dayuSkillHome: URL
+    var dayuSkillExecutable: URL
     @Published var showingOnboarding = false
     @Published var onboardingStep: OnboardingStep = .welcome
     @Published var onboardingReopenedFromSettings = false
@@ -216,15 +242,22 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         now: Date = Date(),
         resetOnboarding: Bool = CommandLine.arguments.contains("--reset-onboarding"),
         logPolicy: ScanLogPolicy = ScanLogPolicy(),
-        commandLineArguments: [String] = CommandLine.arguments
+        commandLineArguments: [String] = CommandLine.arguments,
+        dayuSkillHome: URL? = nil,
+        dayuSkillExecutable: URL? = nil,
+        dayuDefaults: UserDefaults = .standard,
+        userHomeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) {
         self.preview = preview
+        self.dayuSkillExecutable = dayuSkillExecutable ?? Bundle.main.executableURL ?? URL(fileURLWithPath: "/Lynx.app/Contents/MacOS/Lynx")
+        self.dayuDefaults = dayuDefaults
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let overridePath = AppUpdater.dataDirectoryOverride(from: commandLineArguments)
         let override = overridePath.map { URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("configuration.json") }
         relaunchArguments = AppUpdater.relaunchArguments(from: commandLineArguments)
         file = ConfigurationFile(url: configurationURL ?? override ?? support.appendingPathComponent("Lynx/configuration.json"))
         let dataDir = file.url.deletingLastPathComponent()
+        self.dayuSkillHome = dayuSkillHome ?? ((configurationURL != nil || override != nil) ? dataDir.appendingPathComponent("isolated-agents") : userHomeDirectory)
         resultsURL = dataDir.appendingPathComponent("results.json")
         historyCacheURL = dataDir.appendingPathComponent("qfq-history-cache.json")
         scanLogger = ScanLogger(directory: preview ? nil : dataDir.appendingPathComponent("logs", isDirectory: true), policy: logPolicy)
@@ -262,7 +295,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                         records[key]?.stale = true
                         records[key]?.message = "历史结果 · 等待刷新"
                         if saved.configuration.port != configuration.port ||
-                           saved.configuration.effectivePlugins != configuration.effectivePlugins ||
+                           saved.configuration.effectivePlugins.futuOpenD != configuration.effectivePlugins.futuOpenD ||
                            saved.configuration.marketDefaults != configuration.marketDefaults ||
                            saved.configuration.stocks != configuration.stocks {
                             records[key]?.invalidate()
@@ -279,6 +312,17 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         showingOnboarding = canSave && (resetOnboarding || (!preview && preferences.onboardingCompleted == false))
         if let configuredPort = configuration.plugins?.futuOpenD.port, configuredPort > 0 {
             configuration.port = configuredPort
+        }
+        if !preview {
+            let layout = DayuFilingsLayout(dataDirectory: dataDir)
+            dayuSecUserAgentConfigured = DayuSecContactStore(url: layout.contact).configured
+            if FileManager.default.fileExists(atPath: layout.current.path) || FileManager.default.fileExists(atPath: layout.transaction.path) {
+                dayuInstallState = .probing(try? DayuFilingsManifest.load(at: layout.current))
+            }
+        }
+        if !preview, let raw = configuration.plugins?.dayuFilings?.workspacePath {
+            do { try DayuFilingsPath.validateWorkspace(URL(fileURLWithPath: try DayuFilingsPath.canonicalize(raw)), layout: DayuFilingsLayout(dataDirectory: dataDir)) }
+            catch { dayuInstallState = .broken(error.localizedDescription); dayuError = error.localizedDescription }
         }
         portText = String(configuration.effectivePlugins.futuOpenD.port)
         if !futuPluginEnabled {
@@ -383,6 +427,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
 
     func start() {
         guard !started, !preview else { return }; started = true
+        beginDayuProbe()
         applyAppearance()
         launchAtLogin = SMAppService.mainApp.status == .enabled
         if Bundle.main.bundleIdentifier != nil {
@@ -484,9 +529,10 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         refreshing = false
         progress = ""
     }
-    func systemWillSleep() { sleeping = true; cancelInFlightRefresh(); cancelCheck(); cancelHeartbeat(); appUpdateTask?.cancel() }
+    func systemWillSleep() { sleeping = true; cancelInFlightRefresh(); cancelCheck(); cancelHeartbeat(); appUpdateTask?.cancel(); cancelDayuForSleep() }
     func systemDidWake() {
         sleeping = false
+        resumeDayuAfterWake()
         if started { checkForAppUpdatesInBackgroundIfDue() }
         refreshOpenDInstallation()
         if started { applyScheduledMarketSwitchIfNeeded() }
@@ -516,6 +562,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     func stop() {
         cancelInFlightRefresh(); cancelCheck(); cancelHeartbeat(); timerTask?.cancel()
         openDReleaseTask?.cancel(); openDInstallTask?.cancel(); appUpdateTask?.cancel(); toastTask?.cancel(); cancelCoverageAccounts()
+        cancelDayuForSleep()
         agentBridge?.stop()
     }
     private func cancelHeartbeat() {
@@ -1177,7 +1224,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     @discardableResult
     func evaluateIdleAutoUpdate(now: Date = Date(), timeZone: TimeZone = .current) -> Bool {
         guard case .readyToInstall = updateState else { return false }
-        let hasActiveTasks = refreshing || installingOpenD || checking || checkingCoverageAccounts || isEditingPort || isAddingStock || showingOnboarding || sleeping || isUpdatingApp
+        let hasActiveTasks = refreshing || installingDayuFilings || installingOpenD || checking || checkingCoverageAccounts || isEditingPort || isAddingStock || showingOnboarding || sleeping || isUpdatingApp
         let eligible = installAppUpdate != nil || ((try? AppUpdater.validateInstallTarget(bundleURL: appBundleURL)) != nil)
         guard AutoUpdatePolicy.shouldAutoInstall(
             enabled: preferences.autoInstallUpdatesOnIdle,
@@ -1310,7 +1357,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                     }
                     try Task.checkCancellation()
                     guard config.port == configuration.port,
-                          config.effectivePlugins == configuration.effectivePlugins,
+                          config.effectivePlugins.futuOpenD == configuration.effectivePlugins.futuOpenD,
                           config.marketDefaults == configuration.marketDefaults,
                           config.stocks == configuration.stocks else { break }
                     let durationMs = max(0, Int(Date().timeIntervalSince(marketStartedAt) * 1000))

@@ -698,6 +698,8 @@ struct AIPage: View {
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
+            if store.isProbingDayuFilings { Text("正在检测插件状态…").foregroundStyle(.secondary) }
+            if !store.dayuSkillSyncErrors.isEmpty { DayuSkillSyncWarning() }
             SectionTitle(text: "智能体技能")
             Card {
                 ForEach(Array(AgentSkill.allCases.reversed().enumerated()), id: \.element.rawValue) { index, agent in
@@ -733,7 +735,7 @@ struct AIPage: View {
                                 ) {
                                     uninstallSkill(for: agent)
                                 }
-                                .disabled(store.preview || status == nil)
+                                .disabled(store.preview || store.isProbingDayuFilings || status == nil)
                             }
                             skillActionButton(for: agent, status: status)
                         }
@@ -760,13 +762,16 @@ struct AIPage: View {
             }
         }
         .onAppear { reloadStatuses() }
+        .onChange(of: store.effectiveDayuSkillContext) { _, _ in reloadStatuses() }
+        .onChange(of: store.isProbingDayuFilings) { _, _ in reloadStatuses() }
+        .onChange(of: store.dayuSkillSyncErrors) { _, _ in reloadStatuses() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in reloadStatuses() }
 
         VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
             SectionTitle(text: "可用能力")
             Card {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 24), GridItem(.flexible(), spacing: 24), GridItem(.flexible(), spacing: 24)], alignment: .leading, spacing: 18) {
-                    ForEach(capabilities, id: \.0) { name, detail in
+                    ForEach(capabilities + (store.effectiveDayuSkillContext == nil ? [] : [("查询财报数据（Dayu 插件）", "本地优先读取与检索美/港/A股财报")]), id: \.0) { name, detail in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(name).font(Theme.Typography.body(.semibold)).foregroundStyle(Theme.ink)
                             Text(detail).font(Theme.Typography.secondary()).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -786,6 +791,7 @@ struct AIPage: View {
                     examplePromptRow("“看看美股 CSP 的前三推荐，解释它们为什么排在前面。”")
                     RowDivider()
                     examplePromptRow("“把刷新间隔改成 30 分钟。”")
+                    if store.effectiveDayuSkillContext != nil { examplePromptRow("“结合本地最新财报，解释 AAPL 期权候选的业务风险。”") }
                     RowDivider()
                     Text("Agent 通过本机入口操作正在运行的 App。默认不读取真实账户、持仓或交易，不修改费用；开启「资金与持仓覆盖校验」后仅进行只读查询。系统通知权限仍由你在 macOS 中批准。")
                         .font(Theme.Typography.secondary()).foregroundStyle(.secondary)
@@ -804,24 +810,25 @@ struct AIPage: View {
             Button("检查更新") { checkSkillUpdate(for: agent) }
                 .buttonStyle(.lynxSecondary)
                 .controlSize(.regular)
-                .disabled(store.preview)
+                .disabled(store.preview || store.isProbingDayuFilings)
         case .needsUpdate:
             Button("更新技能") { installOrUpdateSkill(for: agent) }
                 .buttonStyle(.lynxPrimary)
                 .controlSize(.regular)
-                .disabled(store.preview)
+                .disabled(store.preview || store.isProbingDayuFilings)
         case .notInstalled, .unmanagedConflict, nil:
             Button("安装 Lynx 技能") { installOrUpdateSkill(for: agent) }
                 .buttonStyle(.lynxSecondary)
                 .controlSize(.regular)
-                .disabled(store.preview || status == nil)
+                .disabled(store.preview || store.isProbingDayuFilings || status == nil)
         }
     }
 
     private func installOrUpdateSkill(for agent: AgentSkill) {
         do {
-            guard let executable = Bundle.main.executableURL else { return }
-            let outcome = try agent.install(executable: executable)
+            let executable = store.dayuSkillExecutable
+            let outcome = try agent.install(executable: executable, targetFolder: agent.folder(in: store.dayuSkillHome), dayuFilings: store.effectiveDayuSkillContext)
+            store.dayuSkillSyncErrors.removeValue(forKey: agent)
             switch outcome {
             case .installed:
                 store.skillFeedback = SkillFeedback(
@@ -885,7 +892,7 @@ struct AIPage: View {
 
     private func uninstallSkill(for agent: AgentSkill) {
         do {
-            try agent.uninstall()
+            try store.uninstallManagedAgentSkill(agent)
             store.skillFeedback = SkillFeedback(
                 message: "已卸载 \(agent.rawValue) 的 Lynx 技能。",
                 tone: .success
@@ -953,7 +960,7 @@ struct AIPage: View {
         }
     }
     private func reloadStatuses() {
-        statuses = Dictionary(uniqueKeysWithValues: AgentSkill.allCases.map { ($0, $0.status()) })
+        statuses = Dictionary(uniqueKeysWithValues: AgentSkill.allCases.map { ($0, $0.status(targetFolder: $0.folder(in: store.dayuSkillHome), executablePath: store.dayuSkillExecutable.path, dayuFilings: store.effectiveDayuSkillContext)) })
     }
 }
 

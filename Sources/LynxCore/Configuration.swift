@@ -141,12 +141,16 @@ public struct FutuOpenDPluginConfig: Codable, Equatable, Sendable {
 
 public struct BrokerPluginsConfiguration: Codable, Equatable, Sendable {
     public var futuOpenD: FutuOpenDPluginConfig
-    public init(futuOpenD: FutuOpenDPluginConfig = FutuOpenDPluginConfig()) {
+    public var dayuFilings: DayuFilingsPluginConfig?
+    public var effectiveDayuFilings: DayuFilingsPluginConfig { dayuFilings ?? .init() }
+    public init(futuOpenD: FutuOpenDPluginConfig = FutuOpenDPluginConfig(), dayuFilings: DayuFilingsPluginConfig? = nil) {
+        self.dayuFilings = dayuFilings
         self.futuOpenD = futuOpenD
     }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         futuOpenD = try container.decodeIfPresent(FutuOpenDPluginConfig.self, forKey: .futuOpenD) ?? FutuOpenDPluginConfig()
+        dayuFilings = try container.decodeIfPresent(DayuFilingsPluginConfig.self, forKey: .dayuFilings)
     }
 }
 
@@ -223,6 +227,7 @@ public struct ConfigurationFile: Sendable {
     public func validate(_ value: AppConfiguration) throws {
         guard value.schemaVersion == 1 else { throw ConfigurationError.unsupportedVersion }
         if let preferences = value.preferences { try preferences.validate() }
+        if let path = value.plugins?.dayuFilings?.workspacePath { _ = try DayuFilingsPath.canonicalize(path) }
         guard value.port > 0 else { throw ConfigurationError.invalidPort }
         if let plugins = value.plugins, plugins.futuOpenD.port == 0 { throw ConfigurationError.invalidPort }
         if let defaultsMap = value.marketDefaults {

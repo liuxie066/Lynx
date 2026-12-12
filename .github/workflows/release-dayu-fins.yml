@@ -1,0 +1,39 @@
+name: Release dayu-fins
+on:
+  workflow_dispatch:
+  push:
+    tags: ['dayu-fins-v*']
+permissions:
+  contents: write
+jobs:
+  runtime:
+    runs-on: macos-15-arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require Apple Silicon
+        run: test "$(uname -m)" = arm64
+      - name: Read version and validate release tag
+        id: version
+        shell: bash
+        run: |
+          args=(--print-version)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then args+=(--tag "$GITHUB_REF_NAME"); fi
+          version=$(bash scripts/build-dayu-fins.sh "${args[@]}")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: bash scripts/build-dayu-fins.sh --tier light
+      - run: bash scripts/build-dayu-fins.sh --tier full
+      - name: Publish independent assets without changing latest
+        if: startsWith(github.ref, 'refs/tags/dayu-fins-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAYU_FINS_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          test "$GITHUB_REF_NAME" = "dayu-fins-v$DAYU_FINS_VERSION"
+          gh release create "$GITHUB_REF_NAME" --latest=false --generate-notes \
+            .build/dayu-fins-dist/dayu-fins-${DAYU_FINS_VERSION}-macos-arm64-*.tar.gz \
+            .build/dayu-fins-dist/dayu-fins-${DAYU_FINS_VERSION}-macos-arm64-*.tar.gz.sha256 \
+            ".build/dayu-fins-dist/dayu-fins-${DAYU_FINS_VERSION}-manifest.json" \
+            ".build/dayu-fins-dist/dayu-fins-${DAYU_FINS_VERSION}-manifest.json.sha256"

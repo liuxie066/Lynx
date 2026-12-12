@@ -105,9 +105,9 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(first.wrappedValue == "200")
 }
 
-@Test func fivePageNavigationOrderIncludesPlugins() {
-    #expect(Page.allCases == [.options, .configuration, .plugins, .ai, .settings])
-    #expect(Page.primaryPages == [.options, .configuration, .plugins, .ai])
+@Test func sixPageNavigationOrderIncludesDayuPlugins() {
+    #expect(Page.allCases == [.options, .configuration, .plugins, .extensions, .ai, .settings])
+    #expect(Page.primaryPages == [.options, .configuration, .plugins, .extensions, .ai])
     #expect(Page.options.rawValue == "期权雷达")
     #expect(Page.configuration.rawValue == "监控配置")
     #expect(Page.plugins.rawValue == "数据源")

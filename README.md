@@ -48,10 +48,11 @@ Lynx 是一款**免费、开源（MIT）、纯 Swift 6 原生编写的 macOS 期
 | **精细门槛配置** | 按市场分别设定通用筛选门槛（支持参数说明气泡），并为每只标的独立配置 CSP / CC 开关、行权价区间、DTE 与按需覆盖；提供状态分栏筛选、即时检索与覆盖项胶囊提示。 |
 | **实盘覆盖校验** | 默认关闭，纯行情模拟。手动开启后仅做本机只读查询，按 OM 口径扣除已有空头期权占用，过滤掉现金或正股不足以覆盖 1 手的合约，并叠加 CC 持仓成本底线。 |
 | **OpenD 一键管理** | 数据源页自动检测本机富途 OpenD 版本与路径，支持直连富途官方下载 / 更新并查看安装日志，故障时才提示异常。 |
+| **可选财报插件** | 在「插件」页按需安装 Dayu 财报，供 Codex 和 Claude Code 查询本地财报或补下载缺失的报告。默认不下载、不启用。 |
 | **AI 集成** | 为 **Codex** 和 **Claude Code** 安装、更新与卸载 Lynx 本地技能；通过本机 Unix socket 直接与运行中的 App 对话，不直接改写存储文件。 |
 | **菜单栏与静默刷新** | 默认关闭主窗口后留在菜单栏，可在「设置 → 启动与窗口」关闭驻留。支持关闭 / 10 分钟 / 30 分钟 / 1 小时定时刷新；自动判别港美股开休市，系统睡眠暂停、唤醒按需补刷，支持推荐变化与连接异常系统通知。 |
-| **原生体验与更新** | 纯 Swift 6 + SwiftUI 原生五页界面，冰川蓝浅色 / 深色 / 跟随系统外观；从官方 GitHub Release 检查更新。API 限流时自动改查官方发布页，网络中断后自动重试。更新包通过 SHA-256 与代码签名校验后，可选择在电脑空闲时安装。 |
-| **纯本地零依赖** | 无 Python 子进程、无 Electron、无账号体系、无开发者服务器与云同步，所有配置与结果仅存本机。 |
+| **原生体验与更新** | 纯 Swift 6 + SwiftUI 原生六页界面，冰川蓝浅色 / 深色 / 跟随系统外观；从官方 GitHub Release 检查更新。API 限流时自动改查官方发布页，网络中断后自动重试。更新包通过 SHA-256 与代码签名校验后，可选择在电脑空闲时安装。 |
+| **本地运行** | 期权监控无需 Python。可选的 Dayu 财报插件使用独立的 Python 运行包，运行包和模型均不随 Lynx.dmg 分发。 |
 
 ---
 
@@ -113,6 +114,12 @@ Lynx 是一款**免费、开源（MIT）、纯 Swift 6 原生编写的 macOS 期
 | **关注与策略** | “把 NVDA 加入美股关注，开启 CSP，最高行权价设 120。” |
 | **设置与刷新** | “把自动刷新改成 30 分钟，现在立刻刷新一次行情。” |
 
+### 可选的 Dayu 财报
+
+在「插件」（⌘4）选择 Dayu 财报。默认的轻量包支持下载美股 SEC 财报和读取已有的港股、A 股财报。需要下载并解析港股、A 股 PDF 时，选择完整包，安装时会一并下载解析模型。首次下载美股财报前，需在 Lynx 中填写 SEC 联系信息。
+
+插件安装成功后自动启用。你可以在「AI 集成」（⌘5）安装技能，然后让 Codex 或 Claude Code 查询财报。分析使用你自己的 AI 额度，无需另配大模型 API 密钥。可指定已有工作区，切换路径不会搬迁文件。运行包需单独发布后才能从应用内下载，构建与验证方法见 [dayu-fins 文档](dayu-fins/README.md)。
+
 ---
 
 ## 常驻菜单栏，安静守在后台。
@@ -152,7 +159,7 @@ xattr -dr com.apple.quarantine /Applications/Lynx.app
 
 | 路径 | 职责 |
 | --- | --- |
-| `Sources/LynxApp` | 原生 SwiftUI 五页界面（期权雷达、监控配置、数据源、AI 集成、设置）、`AppStore`、菜单栏、系统通知与技能管理 |
+| `Sources/LynxApp` | 原生 SwiftUI 六页界面（期权雷达、监控配置、数据源、插件、AI 集成、设置）、`AppStore`、菜单栏、系统通知与技能管理 |
 | `Sources/LynxCore` | 配置校验、OM 策略与费用引擎、OpenD 只读协议适配、汇率、自动更新器、Unix socket 通信 |
 | `Sources/OpenDProbe` | 只读 OpenD 握手与单标的扫描验证 CLI（`lynx-opend-probe`） |
 | `Tests/LynxCoreTests` | 策略计算向量、异常与坏文件保护、刷新调度、更新校验及 Agent 隔离测试 |
@@ -161,7 +168,7 @@ xattr -dr com.apple.quarantine /Applications/Lynx.app
 ### 前置要求
 
 - macOS 14+（Apple Silicon / arm64）
-- 完整 Xcode 工具链（纯 Swift 6，无第三方依赖、无 Python 运行时）
+- 完整 Xcode 工具链（构建 Lynx 主应用无需 Python）
 
 ### 本地测试与构建
 
@@ -174,7 +181,7 @@ bash scripts/build-app.sh
 open build/Xcode/Build/Products/Debug/Lynx.app
 ```
 
-无需连接真实 OpenD，也可以使用**离线预览模式**查看完整五页界面（不读写本地真实配置，不发起行情请求）：
+无需连接真实 OpenD，也可以使用**离线预览模式**查看完整六页界面（不读写本地真实配置，不发起行情请求）：
 
 ```sh
 open -n build/Xcode/Build/Products/Debug/Lynx.app --args --preview
@@ -182,7 +189,7 @@ open -n build/Xcode/Build/Products/Debug/Lynx.app --args --preview
 
 ### 更多文档
 
-- [`docs/PRD.md`](docs/PRD.md) —— 产品需求、五页交互主线与验收基线
+- [`docs/PRD.md`](docs/PRD.md) —— 产品需求、六页交互主线与验收基线
 - [`docs/STRATEGY.md`](docs/STRATEGY.md) —— OM 移植计算规则、排序分档与数据口径
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) —— 工程架构、CLI 调试、OpenD 协议与实机验收记录
 - [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) & [`docs/designs/theme-colors.md`](docs/designs/theme-colors.md) —— 冰川蓝视觉与原生设计规范
