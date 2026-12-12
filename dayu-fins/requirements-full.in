@@ -1,0 +1,2 @@
+-r requirements-light.in
+docling==2.90.0

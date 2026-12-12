@@ -27,3 +27,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+## Optional dayu-fins companion
+
+The separately installed dayu-fins companion adapts dayu-agent 0.1.4 (Copyright 2026 Leo Liu), licensed under Apache-2.0, https://github.com/noho/dayu-agent. It is not embedded in Lynx.dmg. Full upstream LICENSE and NOTICE, plus dependency licenses, accompany each independent runtime package; see dayu-fins/THIRD_PARTY_NOTICES.md.

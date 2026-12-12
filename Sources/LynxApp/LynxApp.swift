@@ -188,9 +188,9 @@ struct LynxApp: App {
 }
 
 enum Page: String, CaseIterable, Identifiable {
-    case options = "期权雷达", configuration = "监控配置", plugins = "数据源", ai = "AI 集成", settings = "设置"
+    case options = "期权雷达", configuration = "监控配置", plugins = "数据源", extensions = "插件", ai = "AI 集成", settings = "设置"
     var id: Self { self }
-    static let primaryPages: [Page] = [.options, .configuration, .plugins, .ai]
+    static let primaryPages: [Page] = [.options, .configuration, .plugins, .extensions, .ai]
 }
 
 struct SidebarPageIcon: View {
@@ -247,6 +247,13 @@ struct SidebarPageIcon: View {
                 context.stroke(pulse, with: shading, style: strokeStyle)
                 context.fill(circlePath(cx: 13.5, cy: 6.8, r: 1.25), with: shading)
 
+            case .extensions:
+                var plug = Path()
+                plug.move(to: pt(5.5, 1.5)); plug.addLine(to: pt(5.5, 5))
+                plug.move(to: pt(10.5, 1.5)); plug.addLine(to: pt(10.5, 5))
+                plug.addRoundedRect(in: CGRect(x: ox + 3.5 * scale, y: oy + 5 * scale, width: 9 * scale, height: 7 * scale), cornerSize: CGSize(width: 2 * scale, height: 2 * scale))
+                plug.move(to: pt(8, 12)); plug.addLine(to: pt(8, 14.5))
+                context.stroke(plug, with: shading, style: strokeStyle)
             case .ai:
                 let rect = CGRect(x: ox + 2.0 * scale, y: oy + 2.6 * scale, width: 12.0 * scale, height: 10.8 * scale)
                 context.stroke(Path(roundedRect: rect, cornerRadius: 2.4 * scale), with: shading, style: strokeStyle)
@@ -1125,7 +1132,7 @@ struct RootView: View {
                                                 .buttonStyle(.lynxPrimary)
                                                 .controlSize(.regular)
                                                 .help("添加关注股票（⌘N）")
-                                            case .plugins, .ai, .settings:
+                                            case .plugins, .extensions, .ai, .settings:
                                                 EmptyView()
                                             }
                                         }
@@ -1135,6 +1142,7 @@ struct RootView: View {
                                     case .options: OptionsPage()
                                     case .configuration: ConfigurationPage()
                                     case .plugins: PluginsPage()
+                                    case .extensions: ExtensionsPage()
                                     case .ai: AIPage()
                                     case .settings: SettingsPage()
                                     }
@@ -1306,7 +1314,7 @@ struct RootView: View {
             HStack(spacing: 8) {
                 SidebarPageIcon(
                     page: page,
-                    color: isSelected && controlActiveState != .inactive ? Theme.accent : Color.secondary
+                    color: page == .extensions ? Theme.accent.opacity(controlActiveState == .inactive ? 0.65 : 1) : (isSelected && controlActiveState != .inactive ? Theme.accent : Color.secondary)
                 )
                 Text(page.rawValue)
                     .font(Theme.Typography.body(isSelected ? .medium : .regular))

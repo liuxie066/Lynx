@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dayu-fins"
+dynamic = ["version"]
+requires-python = ">=3.12,<3.13"
+description = "Host-independent local filings adapter for dayu-agent"
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[project.scripts]
+dayu-fins = "dayu_fins.cli:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.setuptools.dynamic]
+version = {attr = "dayu_fins.__version__"}
