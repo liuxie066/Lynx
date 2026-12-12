@@ -347,7 +347,9 @@ enum Theme {
     static let ghostDropdownBorder = adaptiveAlpha(light: (0x141923, 0.06), dark: (0xFFFFFF, 0.08))
     static let ghostDropdownHoverBorder = adaptiveAlpha(light: (0x141923, 0.13), dark: (0xFFFFFF, 0.16))
     static let inset: CGFloat = 20
-    static let gap: CGFloat = 20
+    static let pageInset: CGFloat = 30
+    static let gap: CGFloat = 24
+    static let sectionTitleGap: CGFloat = 10
     static let cardRadius: CGFloat = 10
     static let contentMaxWidth: CGFloat = 1600
     static let elevation: ElevationProfile = .lynxDefault
@@ -415,23 +417,47 @@ struct Card<Content: View>: View {
     }
 }
 
-struct StrategyHeader: View {
-    let strategy: Strategy
-    let detail: String
+struct SectionTitle: View {
+    let text: String
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(strategy.rawValue)
-                .font(Theme.Typography.cardHeroTitle)
-                .foregroundStyle(Theme.ink)
-            Text(strategy.title)
-                .font(Theme.Typography.secondary())
-                .foregroundStyle(.secondary)
+        Text(text)
+            .font(Theme.Typography.body(.semibold))
+            .foregroundStyle(.secondary)
+    }
+}
+
+struct RowDivider: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        Rectangle()
+            .fill(contrast == .increased ? Color.primary.opacity(0.45) : Theme.divider)
+            .frame(height: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+struct StrategyHeader<Trailing: View>: View {
+    let strategy: Strategy
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(strategy.rawValue)
+                    .font(Theme.Typography.cardHeroTitle)
+                    .foregroundStyle(Theme.ink)
+                Text(strategy.title)
+                    .font(Theme.Typography.secondary())
+                    .foregroundStyle(.secondary)
+            }
             Spacer(minLength: 16)
-            Text(detail)
-                .font(Theme.Typography.secondary())
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-        }.padding(.horizontal, Theme.inset).frame(minHeight: 52)
+            trailing
+        }
+        .padding(.horizontal, Theme.inset)
+        .frame(minHeight: 56)
     }
 }
 
@@ -747,8 +773,9 @@ struct EmptyState: View {
         VStack(spacing: 6) {
             Text(title).font(Theme.Typography.title(.medium)).foregroundStyle(Theme.ink)
             Text(detail).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
+                .lineSpacing(3)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 20)
+        }.frame(maxWidth: .infinity).padding(24)
     }
 }
 
@@ -957,13 +984,13 @@ struct RootView: View {
                         // Unified 52pt titlebar zone matching macOS unified chrome (traffic lights + pinned toggle).
                         Color.clear.frame(height: MainWindowMetrics.toolbarHeight)
 
-                        VStack(spacing: 2) {
+                        VStack(spacing: 4) {
                             ForEach(Page.primaryPages) { item in
                                 navigationButton(item)
                             }
                         }
                         .padding(.horizontal, 10)
-                        .padding(.top, 8)
+                        .padding(.top, 20)
 
                         Spacer()
 
@@ -1027,14 +1054,14 @@ struct RootView: View {
                                 .frame(width: 1, height: 14)
                         }
                         Text(activePage.rawValue)
-                            .font(Theme.Typography.title())
+                            .font(Theme.Typography.cardHeroTitle)
                             .foregroundStyle(Theme.ink)
                             .lineLimit(1)
 
                         Spacer(minLength: 16)
                     }
-                    .padding(.leading, store.sidebarVisible ? 30 : MainWindowMetrics.collapsedTitleLeading)
-                    .padding(.trailing, 30)
+                    .padding(.leading, store.sidebarVisible ? Theme.pageInset : MainWindowMetrics.collapsedTitleLeading)
+                    .padding(.trailing, Theme.pageInset)
                     .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
                     .frame(maxWidth: .infinity, minHeight: MainWindowMetrics.toolbarHeight, maxHeight: MainWindowMetrics.toolbarHeight)
                     .background(Theme.canvas)
@@ -1092,7 +1119,6 @@ struct RootView: View {
                                                 EmptyView()
                                             }
                                         }
-                                        .padding(.bottom, -4)
                                     }
 
                                     switch activePage {
@@ -1103,8 +1129,8 @@ struct RootView: View {
                                     case .settings: SettingsPage()
                                     }
                                 }
-                                .padding(.horizontal, 30)
-                                .padding(.top, 16)
+                                .padding(.horizontal, Theme.pageInset)
+                                .padding(.top, 22)
                                 .padding(.bottom, 32)
                                 .frame(maxWidth: Theme.contentMaxWidth, alignment: .leading)
                                 .frame(maxWidth: .infinity)
@@ -1278,7 +1304,7 @@ struct RootView: View {
                 Spacer()
             }
             .padding(.horizontal, 8)
-            .frame(height: 31)
+            .frame(height: 36)
             .background(
                 isSelected
                     ? (controlActiveState == .inactive ? Theme.inactiveSelection : Theme.sidebarSelection)
@@ -1834,7 +1860,7 @@ struct LynxMenu: View {
                     store.refresh()
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(Theme.Typography.secondary(.medium))
                         .foregroundStyle(refreshDisabled ? Color.secondary.opacity(0.4) : Color.secondary)
                         .frame(width: 26, height: 26)
                         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))

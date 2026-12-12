@@ -478,12 +478,47 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     let view = VStack(alignment: .leading, spacing: Theme.gap) {
         ConfigurationPage()
     }
-    .padding(.horizontal, 30)
+    .padding(.horizontal, Theme.pageInset)
     .environmentObject(store)
     let hosting = NSHostingView(rootView: view)
     hosting.frame = NSRect(x: 0, y: 0, width: availableWithLegacyScrollbar, height: 800)
     hosting.layoutSubtreeIfNeeded()
     #expect(hosting.fittingSize.width <= availableWithLegacyScrollbar)
+}
+
+@Test @MainActor func radarFitsMinimumWindowWithPersistentScrollbars() throws {
+    let store = AppStore(preview: true)
+    store.market = .hk
+    let sidebarWidth: CGFloat = 216
+    let scrollbar: CGFloat = 17
+    let viewport = MainWindowMetrics.minOuterSize.width - sidebarWidth - scrollbar
+    for count in [3, 6] {
+        store.configuration.stocks = try (0..<count).map { index in
+            var stock = try WatchStock(market: .hk, code: String(1000 + index))
+            stock.name = "较长的港股标的名称"
+            stock.csp.enabled = true
+            stock.csp.maxStrike = "320"
+            return stock
+        }
+        let card = OptionsCard(strategy: .csp)
+            .padding(.horizontal, Theme.pageInset)
+            .environmentObject(store)
+        // fittingSize asks for the untruncated name. Propose the actual viewport to
+        // exercise SwiftUI's compression priorities, including the inner table's gutter.
+        let controller = NSHostingController(rootView: card)
+        for width in [viewport, viewport - scrollbar] {
+            let size = controller.sizeThatFits(in: NSSize(width: width, height: 600))
+            #expect(size.width <= width.nextUp) // Allow one rounding step when summing fractional column widths.
+        }
+        if count > OptionPresentation.maxUnscrolledRows {
+            // A ScrollView can itself fit even when its content overflows.
+            let host = NSHostingView(rootView: card)
+            host.layoutSubtreeIfNeeded()
+            #expect(host.fittingSize.width <= viewport - scrollbar)
+        }
+        #expect(OptionPresentation.tableHeight(rowCount: count) ==
+            OptionPresentation.headerHeight + CGFloat(min(count, 5)) * OptionPresentation.defaultRowHeight)
+    }
 }
 
 @Test @MainActor func lynxDropdownHugsContentUpToMaxWidthAndPreservesFixedWidth() {

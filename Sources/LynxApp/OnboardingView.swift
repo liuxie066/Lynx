@@ -14,21 +14,24 @@ struct OnboardingView: View {
     var body: some View {
         ZStack {
             Theme.canvas
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    switch store.onboardingStep {
-                    case .welcome: welcome
-                    case .openD: openD
-                    case .defaultStocks: defaultStocks
+            GeometryReader { viewport in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        switch store.onboardingStep {
+                        case .welcome: welcome
+                        case .openD: openD
+                        case .defaultStocks: defaultStocks
+                        }
+                        if let error = store.onboardingError {
+                            Label(error, systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(Theme.error).textSelection(.enabled)
+                        }
                     }
-                    if let error = store.onboardingError {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(Theme.error).textSelection(.enabled)
-                    }
+                    .frame(maxWidth: store.onboardingStep == .welcome ? 460 : (store.onboardingStep == .openD ? 580 : 720))
+                    .padding(.horizontal, 32).padding(.vertical, 56)
+                    .padding(.bottom, store.onboardingStep == .welcome ? MainWindowMetrics.toolbarHeight : 0)
+                    .frame(maxWidth: .infinity, minHeight: viewport.size.height)
                 }
-                .frame(maxWidth: store.onboardingStep == .welcome ? 460 : (store.onboardingStep == .openD ? 580 : 720))
-                .padding(.horizontal, 32).padding(.vertical, 56)
-                .frame(maxWidth: .infinity, minHeight: MainWindowMetrics.minSafeAreaHeight)
             }.padding(.top, MainWindowMetrics.toolbarHeight)
         }
         .task {
@@ -235,7 +238,11 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(step).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
             Text(title).font(Theme.Typography.stepTitle)
-            Text(detail).font(Theme.Typography.secondary()).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(detail)
+                .font(Theme.Typography.secondary())
+                .foregroundStyle(.secondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
