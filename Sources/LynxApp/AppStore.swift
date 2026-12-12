@@ -17,6 +17,45 @@ struct SkillFeedback: Equatable {
     let tone: FeedbackTone
 }
 
+// Timing is local to this data directory. A cached result never authorizes an install.
+struct AppUpdateSchedule: Codable, Equatable {
+    static let interval: TimeInterval = 6 * 3600
+    var lastSuccess: Date?
+    var apiBlockedUntil: Date?
+    var retryAt: Date?
+    enum Issue: String, Codable { case service, download, package }
+    var issue: Issue?
+    var failures = 0
+    var checkedVersion: String?
+
+    func isDue(at now: Date) -> Bool {
+        if let retryAt { return now >= retryAt }
+        guard let lastSuccess else { return true }
+        return now.timeIntervalSince(lastSuccess) >= Self.interval
+    }
+
+    mutating func succeeded(at now: Date, currentVersion: String?) {
+        lastSuccess = now
+        checkedVersion = currentVersion
+        retryAt = nil
+        issue = nil
+        failures = 0
+    }
+
+    mutating func failed(at now: Date, issue: Issue) {
+        self.issue = issue
+        if issue == .package {
+            failures = 0
+            retryAt = now.addingTimeInterval(Self.interval)
+            return
+        }
+        let delays = [5, 15, 30, 60]
+        let index = min(max(failures, 0), delays.count - 1)
+        failures = index + 1
+        retryAt = now.addingTimeInterval(TimeInterval(delays[index] * 60))
+    }
+}
+
 enum OnboardingStep { case welcome, openD, defaultStocks }
 
 @MainActor final class AppStore: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
@@ -102,7 +141,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     private var appUpdateTask: Task<Void, Never>?
     private var appUpdateRunID: UUID?
     private var toastTask: Task<Void, Never>?
-    private var lastUpdateCheckAt: Date?
+    private(set) var updateSchedule = AppUpdateSchedule()
     private var lastHeartbeatAt: Date?
     private var connectionFaultNotified = false
     private var lastAutoMarketSlot: String?
@@ -115,7 +154,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     var scan: (@Sendable (UInt16, Market, [WatchStock]) async throws -> ScanOutcome)?
     var probeOpenD: (@Sendable (UInt16) async throws -> ProbeReport)?
     var listRealAccounts: (@Sendable (UInt16) async throws -> [OpenDAccountSummary])?
-    var checkAppUpdate: (@Sendable (String) async throws -> AppReleaseInfo?)?
+    var discoverAppUpdate: @Sendable (String, Date?, Date) async throws -> AppUpdateDiscovery = {
+        try await AppUpdater.discoverLatestRelease(currentVersion: $0, apiBlockedUntil: $1, now: $2)
+    }
     var downloadAppUpdate: (@Sendable (AppReleaseInfo, URL, @escaping @Sendable (Double?, String) -> Void) async throws -> StagedAppUpdate)?
     var installAppUpdate: ((URL, URL) throws -> Void)?
     var idleSecondsProvider: () -> TimeInterval = {
@@ -124,7 +165,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     var terminateApp: () -> Void = { NSApp.terminate(nil) }
     var appBundleURL: URL = Bundle.main.bundleURL
     var currentAppVersion: String = AppUpdater.normalizedVersion(
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.1.8"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.1.9"
     )
 
     static let heartbeatInterval: TimeInterval = 60
@@ -163,7 +204,6 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             openDataDirectory()
         }
     }
-    static let backgroundUpdateCheckInterval: TimeInterval = 6 * 3600
 
     var resolve: @Sendable (UInt16, Market, String) async throws -> WatchStock = { port, market, query in
         try await BrokerScanner(port: port).resolve(market: market, query: query)
@@ -191,6 +231,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         let configurationExisted = FileManager.default.fileExists(atPath: file.url.path)
         super.init()
         if !preview {
+            loadUpdateSchedule(now: now)
             scanLogger.prune(now: now)
         }
         if preview {
@@ -450,6 +491,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     func systemWillSleep() { sleeping = true; cancelInFlightRefresh(); cancelCheck(); cancelHeartbeat(); appUpdateTask?.cancel() }
     func systemDidWake() {
         sleeping = false
+        if started { checkForAppUpdatesInBackgroundIfDue() }
         refreshOpenDInstallation()
         if started { applyScheduledMarketSwitchIfNeeded() }
         refresh(manual: false)
@@ -989,6 +1031,10 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         pref.resetAutoUpdatePreferences()
         setPreferences(pref)
     }
+    var updateCheckLabel: String {
+        if case .failed = updateState { return "重新检查" }
+        return "检查更新"
+    }
     var isUpdatingApp: Bool {
         switch updateState {
         case .checking, .available, .downloading, .installing: return true
@@ -998,20 +1044,45 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     private var updateStagingRoot: URL {
         file.url.deletingLastPathComponent().appendingPathComponent("updates", isDirectory: true)
     }
-    func checkForAppUpdatesInBackgroundIfDue(now: Date = Date()) {
-        guard !preview, !sleeping, !isUpdatingApp else { return }
-        if let last = lastUpdateCheckAt, now.timeIntervalSince(last) < Self.backgroundUpdateCheckInterval { return }
+    private var updateScheduleURL: URL { updateStagingRoot.appendingPathComponent("check.json") }
+
+    private func loadUpdateSchedule(now: Date) {
+        guard let data = try? Data(contentsOf: updateScheduleURL),
+              let saved = try? JSONDecoder().decode(AppUpdateSchedule.self, from: data) else { return }
+        updateSchedule = saved
+        if let retry = saved.retryAt, retry > now {
+            updateState = .failed("上次更新未完成，稍后将自动重试。")
+        } else if saved.checkedVersion != currentAppVersion {
+            // A staged app cannot be installed from cached metadata after relaunch.
+            updateSchedule.lastSuccess = nil
+        } else if let checked = saved.lastSuccess, saved.retryAt == nil, !saved.isDue(at: now) {
+            updateState = .upToDate(checkedAt: checked)
+        }
+    }
+
+    private func saveUpdateSchedule() {
+        do {
+            try FileManager.default.createDirectory(at: updateStagingRoot, withIntermediateDirectories: true)
+            try JSONEncoder().encode(updateSchedule).write(to: updateScheduleURL, options: .atomic)
+        } catch {
+            // Persistence is best effort. The in-memory schedule remains in effect.
+            NSLog("Lynx 更新检查时间无法保存：%@", error.localizedDescription)
+        }
+    }
+
+    func checkForAppUpdatesInBackgroundIfDue(now: Date? = nil) {
         checkForAppUpdates(manual: false, now: now)
     }
-    func checkForAppUpdates(manual: Bool = true, now: Date = Date()) {
-        guard !preview, !isUpdatingApp else { return }
-        lastUpdateCheckAt = now
+    func checkForAppUpdates(manual: Bool = true, now: Date? = nil) {
+        let startedAt = now ?? Date()
+        guard !preview, !sleeping, !isUpdatingApp, manual || updateSchedule.isDue(at: startedAt) else { return }
+        let previousState = updateState
         updateState = .checking
         let version = currentAppVersion
         let stagingRoot = updateStagingRoot
         let runID = UUID()
         appUpdateRunID = runID
-        let checkFn = checkAppUpdate ?? { try await AppUpdater.checkLatestRelease(currentVersion: $0) }
+        let checkFn = discoverAppUpdate
         let downloadFn = downloadAppUpdate ?? { release, root, progress in
             try await AppUpdater.downloadAndStage(release: release, stagingRoot: root, onProgress: progress)
         }
@@ -1023,17 +1094,25 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 }
             }
             guard let self else { return }
+            let previousSchedule = self.updateSchedule
+            defer {
+                if self.updateSchedule != previousSchedule { self.saveUpdateSchedule() }
+            }
             do {
-                guard let release = try await checkFn(version) else {
-                    try Task.checkCancellation()
+                let discovery = try await checkFn(version, previousSchedule.apiBlockedUntil, startedAt)
+                try Task.checkCancellation()
+                self.updateSchedule.apiBlockedUntil = discovery.apiBlockedUntil
+                guard let release = discovery.release else {
                     self.stagedUpdate = nil
-                    self.updateState = .upToDate(checkedAt: Date())
+                    let checkedAt = now ?? Date()
+                    self.updateSchedule.succeeded(at: checkedAt, currentVersion: version)
+                    self.updateState = .upToDate(checkedAt: checkedAt)
                     return
                 }
-                try Task.checkCancellation()
                 if let existing = self.stagedUpdate,
                    existing.release.version == release.version,
                    FileManager.default.fileExists(atPath: existing.stagedAppURL.path) {
+                    self.updateSchedule.succeeded(at: now ?? Date(), currentVersion: nil)
                     self.updateState = .readyToInstall(existing)
                     return
                 }
@@ -1051,22 +1130,30 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 }
                 try Task.checkCancellation()
                 self.stagedUpdate = staged
+                self.updateSchedule.succeeded(at: now ?? Date(), currentVersion: nil)
                 self.updateState = .readyToInstall(staged)
             } catch {
                 if Self.isOpenDInstallCancellation(error, taskCancelled: Task.isCancelled) {
-                    self.updateState = self.stagedUpdate.map { .readyToInstall($0) } ?? .idle
-                } else if manual {
-                    self.updateState = .failed(error.localizedDescription)
-                } else {
-                    self.updateState = self.stagedUpdate.map { .readyToInstall($0) } ?? .idle
+                    self.updateState = previousState
+                    return
                 }
+                if let failure = error as? AppUpdateDiscoveryError {
+                    self.updateSchedule.apiBlockedUntil = failure.apiBlockedUntil
+                }
+                let issue: AppUpdateSchedule.Issue
+                if case .checking = self.updateState {
+                    issue = .service
+                } else {
+                    issue = error is URLError ? .download : .package
+                }
+                self.updateSchedule.failed(at: now ?? Date(), issue: issue)
+                self.updateState = .failed(error.localizedDescription)
             }
         }
     }
     @discardableResult
     func installStagedUpdateNow() -> Bool {
-        guard !preview, let staged = stagedUpdate else { return false }
-        if case .installing = updateState { return false }
+        guard !preview, case let .readyToInstall(staged) = updateState else { return false }
         let target = appBundleURL
         let relaunchArgs = relaunchArguments
         let installer = installAppUpdate ?? { stagedURL, targetURL in
@@ -1088,6 +1175,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     @discardableResult
     func evaluateIdleAutoUpdate(now: Date = Date(), timeZone: TimeZone = .current) -> Bool {
+        guard case .readyToInstall = updateState else { return false }
         let hasActiveTasks = refreshing || installingOpenD || checking || checkingCoverageAccounts || isEditingPort || isAddingStock || showingOnboarding || sleeping || isUpdatingApp
         let eligible = installAppUpdate != nil || ((try? AppUpdater.validateInstallTarget(bundleURL: appBundleURL)) != nil)
         guard AutoUpdatePolicy.shouldAutoInstall(

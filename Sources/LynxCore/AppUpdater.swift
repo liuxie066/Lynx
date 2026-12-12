@@ -63,6 +63,28 @@ public struct AppReleaseInfo: Equatable, Sendable {
     }
 }
 
+public struct AppUpdateDiscovery: Sendable {
+    public let release: AppReleaseInfo?
+    public let apiBlockedUntil: Date?
+
+    public init(release: AppReleaseInfo?, apiBlockedUntil: Date?) {
+        self.release = release
+        self.apiBlockedUntil = apiBlockedUntil
+    }
+}
+
+public struct AppUpdateDiscoveryError: LocalizedError, Sendable {
+    public let message: String
+    public let apiBlockedUntil: Date?
+
+    public init(message: String, apiBlockedUntil: Date?) {
+        self.message = message
+        self.apiBlockedUntil = apiBlockedUntil
+    }
+
+    public var errorDescription: String? { message }
+}
+
 public struct StagedAppUpdate: Equatable, Sendable {
     public let release: AppReleaseInfo
     public let stagedAppURL: URL
@@ -172,13 +194,12 @@ public enum AppUpdater {
             throw AnalysisError.message("最新 Release 为草稿或预发布版本，暂不自动升级")
         }
         let version = normalizedVersion(release.tag_name)
-        guard !version.isEmpty, !version.contains("-") else {
+        guard isStableReleaseVersion(version) else {
             throw AnalysisError.message("无法解析官方版本号：\(release.tag_name)")
         }
         let assets = release.assets ?? []
         let expectedDMG = "Lynx-\(version)-arm64.dmg"
         let dmgAsset = assets.first(where: { $0.name == expectedDMG })
-            ?? assets.first(where: { $0.name.hasPrefix("Lynx-") && $0.name.hasSuffix("-arm64.dmg") })
         guard let dmgAsset, let dmgURL = URL(string: dmgAsset.browser_download_url), isAllowedOfficialDownloadURL(dmgURL) else {
             throw AnalysisError.message("官方 Release 缺少 arm64 DMG 安装包")
         }
@@ -251,17 +272,188 @@ public enum AppUpdater {
     }
 
     public static func checkLatestRelease(currentVersion: String) async throws -> AppReleaseInfo? {
-        var req = URLRequest(url: latestReleaseAPIURL)
-        req.timeoutInterval = 15
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("Lynx/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-            throw AnalysisError.message("检查更新失败（GitHub HTTP \(status)）")
+        try await discoverLatestRelease(currentVersion: currentVersion, apiBlockedUntil: nil, now: Date()).release
+    }
+
+    public static func discoverLatestRelease(
+        currentVersion: String, apiBlockedUntil: Date?, now: Date
+    ) async throws -> AppUpdateDiscovery {
+        try await discoverLatestRelease(
+            currentVersion: currentVersion, apiBlockedUntil: apiBlockedUntil, now: now, responseTime: Date.init
+        ) { request in
+            try await URLSession.shared.data(for: request, delegate: ReleaseDiscoveryRedirectDelegate())
         }
-        let latest = try parseLatestReleaseJSON(data)
-        return isNewerVersion(latest.version, than: currentVersion) ? latest : nil
+    }
+
+    private final class ReleaseDiscoveryRedirectDelegate: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
+    static func discoverLatestRelease(
+        currentVersion: String,
+        apiBlockedUntil: Date?,
+        now: Date,
+        responseTime: () -> Date,
+        request: (URLRequest) async throws -> (Data, URLResponse)
+    ) async throws -> AppUpdateDiscovery {
+        var blockedUntil = apiBlockedUntil.flatMap { $0 > now ? $0 : nil }
+        var apiFailure: String?
+        do {
+            try Task.checkCancellation()
+            let current = normalizedVersion(currentVersion)
+            guard let base = current.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false).first,
+                  isStableReleaseVersion(String(base)) else {
+                throw AnalysisError.message("无法解析当前版本号：\(currentVersion)")
+            }
+
+            if blockedUntil == nil {
+                var apiRequest = URLRequest(url: latestReleaseAPIURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+                apiRequest.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+                apiRequest.setValue("Lynx/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+
+                do {
+                    let (data, response) = try await request(apiRequest)
+                    try Task.checkCancellation()
+                    guard let http = response as? HTTPURLResponse else {
+                        throw AnalysisError.message("检查更新失败（GitHub 未返回 HTTP 响应）")
+                    }
+                    let receivedAt = responseTime()
+                    switch http.statusCode {
+                    case 200...299:
+                        let release = try parseLatestReleaseJSON(data)
+                        return AppUpdateDiscovery(
+                            release: isNewerVersion(release.version, than: currentVersion) ? release : nil,
+                            apiBlockedUntil: nil
+                        )
+                    case let status where status == 429 || (status == 403 && isRateLimited(http, data: data, now: receivedAt)):
+                        blockedUntil = rateLimitDeadline(http, now: receivedAt)
+                    case 500...599:
+                        break
+                    default:
+                        throw AnalysisError.message("检查更新失败（GitHub HTTP \(http.statusCode)）")
+                    }
+                    apiFailure = "GitHub API HTTP \(http.statusCode)"
+                } catch let error as URLError where isConnectivityError(error) {
+                    apiFailure = error.localizedDescription
+                }
+            }
+
+            try Task.checkCancellation()
+            let latestURL = releasesPageURL.appendingPathComponent("latest")
+            var fallbackRequest = URLRequest(url: latestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            fallbackRequest.httpMethod = "HEAD"
+            let (_, response) = try await request(fallbackRequest)
+            try Task.checkCancellation()
+            let release = try releaseFromLatestRedirect(response)
+            return AppUpdateDiscovery(
+                release: isNewerVersion(release.version, than: currentVersion) ? release : nil,
+                apiBlockedUntil: blockedUntil
+            )
+        } catch {
+            try Task.checkCancellation()
+            if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                throw error
+            }
+            let message = apiFailure.map { "\($0)；备用更新检查失败：\(error.localizedDescription)" }
+                ?? error.localizedDescription
+            throw AppUpdateDiscoveryError(message: message, apiBlockedUntil: blockedUntil)
+        }
+    }
+
+    private static func isStableReleaseVersion(_ version: String) -> Bool {
+        let components = version.split(separator: ".", omittingEmptySubsequences: false)
+        return components.count == 3 && components.allSatisfy { component in
+            !component.isEmpty && (component.count == 1 || component.first != "0")
+                && component.utf8.allSatisfy { (48...57).contains($0) } && Int(component) != nil
+        }
+    }
+
+    private static func isConnectivityError(_ error: URLError) -> Bool {
+        switch error.code {
+        case .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost,
+             .dnsLookupFailed, .notConnectedToInternet, .internationalRoamingOff,
+             .callIsActive, .dataNotAllowed, .resourceUnavailable:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isRateLimited(_ response: HTTPURLResponse, data: Data, now: Date) -> Bool {
+        if retryAfterDeadline(response, now: now) != nil
+            || response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0" {
+            return true
+        }
+        struct GitHubError: Decodable { let message: String }
+        let message = (try? JSONDecoder().decode(GitHubError.self, from: data))?.message.lowercased() ?? ""
+        return message.hasPrefix("api rate limit exceeded") || message.hasPrefix("you have exceeded a secondary rate limit")
+    }
+
+    private static func retryAfterDeadline(_ response: HTTPURLResponse, now: Date) -> Date? {
+        guard let retryAfter = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespaces) else {
+            return nil
+        }
+        if let seconds = Int(retryAfter), seconds >= 0 {
+            return now.addingTimeInterval(TimeInterval(seconds))
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter.date(from: retryAfter)
+    }
+
+    private static func rateLimitDeadline(_ response: HTTPURLResponse, now: Date) -> Date {
+        var deadlines = [retryAfterDeadline(response, now: now)].compactMap { $0 }
+        let remaining = response.value(forHTTPHeaderField: "X-RateLimit-Remaining").flatMap(Int.init)
+        // The reset header describes the primary quota window.
+        if (remaining ?? 0) == 0,
+           let reset = response.value(forHTTPHeaderField: "X-RateLimit-Reset"), let seconds = Int(reset) {
+            deadlines.append(Date(timeIntervalSince1970: TimeInterval(seconds)))
+        }
+        return deadlines.filter { $0 > now }.max() ?? now.addingTimeInterval(60)
+    }
+
+    private static func releaseFromLatestRedirect(_ response: URLResponse) throws -> AppReleaseInfo {
+        let tagPrefix = releasesPageURL.absoluteString + "/tag/v"
+        guard let http = response as? HTTPURLResponse,
+              [301, 302, 303, 307, 308].contains(http.statusCode),
+              let location = http.value(forHTTPHeaderField: "Location"),
+              location.hasPrefix(tagPrefix) else {
+            throw AnalysisError.message("备用更新地址未重定向到 Lynx 官方 Release")
+        }
+        let version = String(location.dropFirst(tagPrefix.count))
+        guard isStableReleaseVersion(version), let htmlURL = URL(string: location) else {
+            throw AnalysisError.message("备用更新地址包含无效的 Release 版本")
+        }
+
+        let tag = "v" + version
+        let assetDirectory = releasesPageURL.appendingPathComponent("download").appendingPathComponent(tag)
+        let dmgName = "Lynx-\(version)-arm64.dmg"
+        return AppReleaseInfo(
+            version: version, tagName: tag,
+            dmgURL: assetDirectory.appendingPathComponent(dmgName),
+            sha256URL: assetDirectory.appendingPathComponent(dmgName + ".sha256"),
+            dmgFileName: dmgName, htmlURL: htmlURL
+        )
+    }
+
+    static func validateDownloadResponse(_ response: URLResponse, fileName: String) throws {
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard !(200...299).contains(http.statusCode) else { return }
+        let message = "下载 \(fileName) 失败（HTTP \(http.statusCode)）"
+        if [408, 429].contains(http.statusCode) || (500...599).contains(http.statusCode) {
+            throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+        throw AnalysisError.message(message)
     }
 
     public static func downloadAndStage(
@@ -282,8 +474,8 @@ public enum AppUpdater {
         var shaReq = URLRequest(url: release.sha256URL)
         shaReq.timeoutInterval = 20
         let (shaData, shaResp) = try await URLSession.shared.data(for: shaReq)
-        guard let shaHTTP = shaResp as? HTTPURLResponse, (200...299).contains(shaHTTP.statusCode),
-              let shaText = String(data: shaData, encoding: .utf8) else {
+        try validateDownloadResponse(shaResp, fileName: release.dmgFileName + ".sha256")
+        guard let shaText = String(data: shaData, encoding: .utf8) else {
             throw AnalysisError.message("下载官方 SHA-256 校验文件失败")
         }
         let expectedDigest = try parseSHA256Sidecar(shaText, expectedFileName: release.dmgFileName)
@@ -291,10 +483,8 @@ public enum AppUpdater {
         let dmgPath = workDir.appendingPathComponent(release.dmgFileName)
         onProgress(0.08, "开始下载 \(release.dmgFileName)…")
         let (bytesStream, dmgResp) = try await URLSession.shared.bytes(from: release.dmgURL)
-        guard let dmgHTTP = dmgResp as? HTTPURLResponse, (200...299).contains(dmgHTTP.statusCode) else {
-            throw AnalysisError.message("下载官方安装包失败（HTTP 非 200）")
-        }
-        let totalBytes = dmgHTTP.expectedContentLength > 0 ? dmgHTTP.expectedContentLength : (release.expectedBytes ?? 0)
+        try validateDownloadResponse(dmgResp, fileName: release.dmgFileName)
+        let totalBytes = dmgResp.expectedContentLength > 0 ? dmgResp.expectedContentLength : (release.expectedBytes ?? 0)
         fm.createFile(atPath: dmgPath.path, contents: nil)
         let handle = try FileHandle(forWritingTo: dmgPath)
         defer { try? handle.close() }

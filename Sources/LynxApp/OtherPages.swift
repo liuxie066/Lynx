@@ -975,7 +975,7 @@ struct SettingsPage: View {
         VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
             SectionTitle(text: "自动更新")
             Card {
-                settingRow("应用版本 · v\(store.currentAppVersion)", detail: updateStatusDetail) {
+                settingRow("应用版本 · v\(store.currentAppVersion)", detail: updateStatusDetail, detailColor: updateStatusColor) {
                     updateActionControl
                 }
                 RowDivider().padding(.horizontal, Theme.inset)
@@ -1036,19 +1036,32 @@ struct SettingsPage: View {
                     }
                 }
                 if case let .failed(message) = store.updateState {
-                    VStack(spacing: 0) {
-                        Divider()
-                        Text(message)
-                            .font(Theme.Typography.secondary())
-                            .foregroundStyle(Theme.error)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, Theme.inset)
-                            .padding(.vertical, 12)
-                            .background(Rectangle().fill(Theme.subtle))
+                    DisclosureGroup("错误详情") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if let until = store.updateSchedule.apiBlockedUntil, until > Date() {
+                                Text("GitHub API 限流至 \(until.formatted(.dateTime.month().day().hour().minute()))")
+                            }
+                            Text(message)
+                        }
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
                     }
+                    .font(Theme.Typography.secondary())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, Theme.inset)
+                    .padding(.vertical, 12)
+                    .background(Theme.subtle)
                 }
             }
+        }
+    }
+
+    private var updateStatusColor: Color {
+        guard case .failed = store.updateState else { return .secondary }
+        switch store.updateSchedule.issue {
+        case .service, .download: return Theme.warning
+        case .package, nil: return Theme.error
         }
     }
 
@@ -1060,26 +1073,46 @@ struct SettingsPage: View {
         case .checking:
             return "正在检查官方最新版本…"
         case .upToDate(let checkedAt):
-            return "当前已是最新版本（上次检查 \(checkedAt.formatted(date: .omitted, time: .shortened))）。"
+            return "已是最新版本 · 上次检查 \(checkedAt.formatted(.dateTime.month().day().hour().minute()))"
         case .available(let release):
             return "发现新版本 v\(release.version)，准备后台下载…"
-        case .downloading(_, let fraction, let detail):
-            if let fraction {
-                return "\(detail)（\(Int((fraction * 100).rounded()))%）"
-            }
+        case .downloading(_, _, let detail):
             return detail
         case .readyToInstall(let staged):
-            return "v\(staged.release.version) 已下载并校验通过；可立即重启或等待空闲自动安装。"
+            let next = store.preferences.autoInstallUpdatesOnIdle ? "将在符合条件的空闲时段安装" : "点击「立即重启更新」完成安装"
+            return "v\(staged.release.version) 已就绪 · \(next)"
         case .installing(let version):
             return "正在重启并安装 v\(version)…"
         case .failed:
-            return "检查或升级未完成，当前运行版本不受影响。"
+            let schedule = store.updateSchedule
+            guard let retry = schedule.retryAt, let issue = schedule.issue else {
+                return "安装未完成，已保留当前版本。"
+            }
+            let retryTime = retry.formatted(.dateTime.hour().minute())
+            let reason: String
+            switch issue {
+            case .service:
+                if let until = schedule.apiBlockedUntil, until > Date() {
+                    let channel = retry < until ? "备用通道" : "主通道"
+                    return "GitHub API 暂时限流 · \(retryTime) 自动重试\(channel)"
+                } else {
+                    reason = "暂时无法确认最新版本"
+                }
+            case .download: reason = "下载中断"
+            case .package: reason = "更新包未能准备就绪，已保留当前版本"
+            }
+            return "\(reason) · \(retryTime) 自动重试"
         }
     }
 
     @ViewBuilder private var updateActionControl: some View {
         switch store.updateState {
-        case .checking, .available, .downloading, .installing:
+        case .downloading(_, let fraction, _):
+            ProgressView(value: fraction)
+                .progressViewStyle(.linear)
+                .frame(width: 138)
+                .accessibilityLabel("下载与校验进度")
+        case .checking, .available, .installing:
             ProgressView().controlSize(.small)
         case .readyToInstall:
             Button("立即重启更新") { store.installStagedUpdateNow() }
@@ -1087,7 +1120,7 @@ struct SettingsPage: View {
                 .controlSize(.regular)
                 .disabled(store.preview)
         case .idle, .upToDate, .failed:
-            Button("检查更新") { store.checkForAppUpdates(manual: true) }
+            Button(store.updateCheckLabel) { store.checkForAppUpdates(manual: true) }
                 .buttonStyle(.lynxSecondary)
                 .controlSize(.regular)
                 .disabled(store.preview)
@@ -1105,13 +1138,13 @@ struct SettingsPage: View {
             .background(Theme.subtle)
     }
 
-    private func settingRow<Control: View>(_ title: String, detail: String, @ViewBuilder control: () -> Control) -> some View {
+    private func settingRow<Control: View>(_ title: String, detail: String, detailColor: Color = .secondary, @ViewBuilder control: () -> Control) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(Theme.Typography.title(.medium))
                 Text(detail)
                     .font(Theme.Typography.secondary())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(detailColor)
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
