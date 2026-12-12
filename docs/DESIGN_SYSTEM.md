@@ -103,8 +103,8 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 
 | Token / 层级 | 字号 / 字重 | 颜色 | 使用场景 |
 | --- | --- | --- | --- |
-| `brandDisplay`（欢迎页品牌主标题） | `28pt` / `.semibold` / `tracking(-0.5)` | `Theme.ink` | 新手引导欢迎页「Lynx」 |
-| `stepTitle`（引导步骤标题） | `20pt` / `.semibold` | `Theme.ink` | 引导步骤 1/2、2/2 主标题 |
+| `brandDisplay`（欢迎页品牌主标题） | `46pt` / `.semibold` / `tracking(-2)` | `Theme.ink` | 新手引导欢迎页「Lynx」 |
+| `stepTitle`（引导步骤标题） | `26pt`（紧凑高度 `24pt`） / `.semibold` | `Theme.ink` | 引导步骤 1/2、2/2 主标题 |
 | `sheetTitle`（弹窗主标题） | `17pt` / `.semibold` | `Theme.ink` | 「添加股票」Sheet 标题 |
 | `cardHeroTitle`（策略卡/模块主标题） | `16pt` / `.semibold` | `Theme.ink` | `CSP` / `CC` 卡片头、插件名（富途 / moomoo）、Agent 名（Claude Code / Codex） |
 | `metricHero`（核心收益数值） | `15pt` / `.semibold` / `.monospacedDigit()` | `Theme.ink` | 主表与 Popover Top 3 持有期收益率 |
@@ -129,7 +129,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 ### 4.1 几何猞猁 V3 品牌徽标（`LynxBrandGeometry`）
 - 定义于 [LynxBrandGeometry.swift](../Sources/LynxApp/LynxBrandGeometry.swift#L7-L59)，采用原始 `1024` 坐标空间内的 4 个圆角二次贝塞尔几何分面（`upperLeft`、`upperRight`、`lowerLeft`、`lowerRight`），按 `min(w, h) / 586` 等比缩放。
 - **三处复用且坐标同源**：
-  1. **欢迎页大徽标**：`96×96 pt` `Canvas` 绘制，上分面 `100%` `Theme.ink`、下分面 `86%` `Theme.ink`。
+  1. **欢迎页大徽标**：`92×92 pt`（窗口高度 ≤ 760pt 时为 `82×82 pt`）`Canvas` 绘制，上分面 `100%` `Theme.ink`、下分面 `86%` `Theme.ink`。
   2. **顶部菜单栏图标（`MenuBarBrandIcon`）**：`18×18 pt` 模板图（内部绘区 `15.6×15.6 pt`，`image.isTemplate = true`），自动适配 macOS 浅/深色菜单栏。
   3. **应用图标与 DMG 卷标**：`macOS/Lynx.icns` + `Assets.xcassets/AppIcon.appiconset`。
 
@@ -211,7 +211,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 - **`LynxButtonStyle`（全应用三档胶囊按钮规范）**：替代系统浅色模式下易与禁用态混淆的灰底 `.bordered`，所有实体按钮统一采用 **`Capsule(style: .continuous)` 胶囊形态**（与 `7pt` 矩形输入框和 `10pt` 卡片自然拉开形态区分）+ **`0.5pt` 极细边框** + **轻微上下光泽渐变** + **L1 `.control` 2 层阴影**，自动响应 `@Environment(\.controlSize)`（`.regular` `28pt / 14pt` 水平留白、`.large` `36pt / 20pt`、`.small` `24pt / 11pt`）：
   - **Primary（`.lynxPrimary`）**：冰川蓝微渐变（Light `#0E75E8 → #0061CE` / Dark `#247EE8 → #1567CC`）+ 顶部 `0.75pt` 柔和内高光 + `0.5pt` 收边 + L1 阴影，用于主操作（如「添加股票」「开始配置」「保存」「下载并安装 OpenD」）；
   - **Secondary（`.lynxSecondary`）**：浅色模式为**柔白微光泽胶囊（`#FFFFFF → #F5F6F9`）** + `0.5pt` 极细冷灰框（`#141923 @ 16%`）+ 顶部柔和内高光 + L1 阴影（悬停 `#FFFFFF → #EEF0F5` / 框 `24%`，按下反向微凹 `#EAECEF → #F2F3F6` 且阴影压收至 `25%`）；深色模式为抬升石墨渐变 `#36383F → #2A2C31` + `0.5pt` `#FFFFFF @ 14%` 细框 + 顶部高光棱线 + L1 阴影；**禁用态**退回平凹浅灰（Light `#ECEEF1` / Dark `#222326`）+ 弱框 + 零阴影 + `38%` 文字，可点与禁用一眼分明；
-  - **Tertiary（`HoverTextButtonStyle`）**：所有轻量文字按钮与独立图标按钮统一采用透明常态 + `6pt` 圆角 `Theme.hoverFill` 悬停底色，零阴影（与 `DestructiveIconButton` 保持一致的 `6pt` 圆角）；全站实体按钮统一显式声明 `.controlSize(.regular)`（仅欢迎页主入口使用 `.large`）。
+  - **Tertiary（`HoverTextButtonStyle`）**：所有轻量文字按钮与独立图标按钮统一采用透明常态 + `6pt` 圆角 `Theme.hoverFill` 悬停底色，零阴影（与 `DestructiveIconButton` 保持一致的 `6pt` 圆角）；全站实体按钮统一显式声明 `.controlSize(.regular)`（欢迎页主入口和引导底部导航使用 `.large`）。
 - **`LynxDropdown`（全站轻质幽灵下拉选择器）**：替代系统浅色模式下灰底偏深的原生 `NSPopUpButton`（统一应用于数据源页「实盘账户」、设置页「刷新间隔」与「自动更新时段」）。基于 SwiftUI `Menu` + `.pickerStyle(.inline)` 保留原生 macOS 弹出菜单与左侧对勾选中态，触发器采用 `7pt` 连续圆角 + 极轻幽灵底色（`Theme.ghostDropdownFill`：Light `#000000 @ 3.5%` / Dark `#FFFFFF @ 5.5%`）+ `0.75pt` 极淡收边（`Theme.ghostDropdownBorder`）+ 零阴影 + `10pt` `chevron.up.chevron.down`；悬停时平滑提亮至 `Theme.ghostDropdownHoverFill` / `Theme.ghostDropdownHoverBorder`；未选择占位文案使用 `.secondary`，开启「增强对比度」时自动强化为 `1pt` 主色边框。
 
 ### 6.2 市场切换器（`MarketPicker` & `MenuBarMarketPicker`）
@@ -247,7 +247,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 - **顶部胶囊 Toast**（[LynxApp.swift](../Sources/LynxApp/LynxApp.swift#L842-L868)）：悬浮于 `52pt` 一体化顶栏下方 `10pt`（`MainWindowMetrics.toolbarHeight + 10`）处，不遮挡顶栏控件，`Capsule` + `Theme.panel` + `1pt Theme.border` + **L4 `.floating`** 4 层悬浮阴影与深色顶部高光，`.allowsHitTesting(false)` 不拦截下方点击，以 `0.18s easeInOut` 顶部滑入/淡出。
 - **设置项条件显隐**：如「空闲时自动安装更新」关闭时自动折叠隐藏「自动更新时段」子行，减少无效控件噪音；修改偏离默认值时展示「已自定义」胶囊 + `arrow.counterclockwise` 一键恢复图标。
 - **端口/关键字段显式编辑态**：默认以清晰等宽文本（`127.0.0.1 : 11111`）+「编辑」按钮只读展示（不套暗灰假禁用框），点击「编辑」后切入高亮边框输入框（自动获焦全选）并切换为「保存 / 取消」，回车提交、`Esc` 取消，避免误改触发断连。
-- **监控配置表格与设置控件精修**：未启用标的整行文字与输入框降为浅色 `55%` / 深色 `68%` 不透明度（获焦或警告高亮的输入框自动恢复 `100%`）；4 个参数输入列宽度 `116pt`；必填行权价为空或非正数时开关不可开启（原生禁用态，深色模式辅助 `60%` 不透明度区分未锁定态，点击自动聚焦必填输入框并在行底单出口线性图标提示），填完有效正数后即刻解锁由用户手动开启，已开启标的在失焦/提交时若必填为空自动关闭；每行右侧采用「定宽删除图标（`DestructiveIconButton`）+ `8pt` + 右对齐 `自定义 >` / `已覆盖 n 项 >`（`Theme.selection` 淡冰川蓝胶囊）」对齐上方通用配置卡右缘，点击删除弹 macOS 原生 `.alert` 二次确认并明确提示同时移除 CSP 与 CC 配置；移除策略卡底部冗余解释文案；设置页所有右侧 `Picker` / `Button` 统一 `.controlSize(.regular)`；「关闭窗口后留在菜单栏」使用清晰次要状态文案 `已开启`；AI 集成页示例提问附一键复制按钮并弹顶部 Toast。
+- **监控配置表格与设置控件精修**：未启用标的整行文字与输入框降为浅色 `55%` / 深色 `68%` 不透明度（获焦或警告高亮的输入框自动恢复 `100%`）；4 个参数输入列宽度 `116pt`；必填行权价为空或非正数时开关不可开启（原生禁用态，深色模式辅助 `60%` 不透明度区分未锁定态，点击自动聚焦必填输入框并在行底单出口线性图标提示），填完有效正数后即刻解锁由用户手动开启，已开启标的在失焦/提交时若必填为空自动关闭；每行右侧采用「定宽删除图标（`DestructiveIconButton`）+ `8pt` + 右对齐 `自定义 >` / `已覆盖 n 项 >`（`Theme.selection` 淡冰川蓝胶囊）」对齐上方通用配置卡右缘，点击删除弹 macOS 原生 `.alert` 二次确认并明确提示同时移除 CSP 与 CC 配置；移除策略卡底部冗余解释文案；设置页所有右侧 `Picker` / `Button` 统一 `.controlSize(.regular)`；「关闭窗口后留在菜单栏」仅显示单行标题与右侧原生开关，垂直居中，开关与登录项开关右对齐；AI 集成页示例提问附一键复制按钮并弹顶部 Toast。
 
 ---
 
@@ -270,10 +270,10 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 ## 8. 引导页与分发安装包视觉规范（Onboarding & DMG Installer）
 
 ### 8.1 首次冷启动引导（`OnboardingView`）
-- 全窗口纯净 `Theme.canvas` 画布（隐藏主侧栏），内容按信息密度采用三档居中最大宽度：
-  - 欢迎页：**`460pt`**（品牌动画 + 3 条核心卖点 + 居中上下排列「开始配置 / 跳过，直接进入」）
-  - 步骤 1/2 OpenD 配置：**`580pt`**（复用 `PluginsPage(onboarding: true)`，不重复造轮子）
-  - 步骤 2/2 默认标的：**`720pt`**（按市场分组全选 + 右侧双列对齐 `CSP · 最高行权价` / `CC · 最低行权价`，未开启策略显示「未开启」）
+- 欢迎页隐藏侧栏，以浅深色自适应的冰川山景衬托 V3 徽标与品牌字。五层山脊在底部 62% 区域绘制，中间淡出，增强对比度时降低山景不透明度。居中排列「开始配置」与「跳过，直接进入」，底部显示「本地运行 · 默认只读行情 · 不下单」。
+- 两步引导共用最大宽度 `724pt` 的内容列，左上品牌字、右上步骤指示，底部左侧返回，右侧继续。山景仅保留在底部两侧。最小窗口 `1180×720pt` 下，默认列表与操作一屏可见，日志、错误等额外内容可滚动。
+- 连接行情复用 `PluginsPage(onboarding: true)`。安装状态和连接状态分别展示，点击已安装版本可查看位置和版本详情。未连接可「稍后连接」，已连接显示「下一步」。
+- 选择标的按市场分组，组内计数包含已关注项，底部新增数排除已关注项。行权价与币种靠右对齐，点击 CSP / CC 列标题查看说明，已有标的只读并保留原参数。
 
 ### 8.2 独立拖拽式 DMG 安装窗口（`scripts/build-dmg.sh`）
 - **背景图**：`macOS/dmg-background.tiff`（通过 `tiffutil -cathidpicheck` 打包 `640×390 @1x` + `1280×780 @2x` 多分辨率 HiDPI TIFF），柔白渐变底色（`#FCFCFD → #F5F7FA`）+ 顶部居中中英文指引 + 中央渐变虚线弧形箭头。
@@ -370,15 +370,15 @@ macOS 桌面基准比 iOS 小 **25%–50%**（iOS `Body` 为 `17pt`，macOS `Bod
 | --- | --- | --- | --- | --- |
 | **A3** | **「设置」页右侧控件尺寸统一** | [OtherPages.swift](../Sources/LynxApp/OtherPages.swift) 刷新间隔与自动更新时段 `Picker` | ✅ 已完成（统一 `.controlSize(.regular)`） | 保持「设置」页右侧所有控件高度与基线一致 |
 | **A4** | **「监控配置」输入列与「启用」列节奏** | [ConfigurationPage.swift](../Sources/LynxApp/ConfigurationPage.swift) `ConfigTableLayout` | ✅ 已完成（`inputWidth = 116`、`enabledWidth = 60`） | 保持各列视觉密度均衡、开关与输入列节奏自然 |
-| **T6** | **欢迎页主标题对齐 HIG `Large Title`** | [OnboardingView.swift](../Sources/LynxApp/OnboardingView.swift#L52) `Lynx` 为 `28pt .semibold` | 略高于 HIG `Large Title 26pt`（可作为品牌特例保留） | 建议保持品牌视觉或收整为 `26pt .semibold / .bold`；同步把引导页其余 `12.5 / 11.5pt` 收整为 `12 / 11pt` |
-| **A5** | **已达标项（锁定为回归基线）** | 表格数值列右对齐 + 表头右对齐（[OptionsPage.swift](../Sources/LynxApp/OptionsPage.swift#L480-L496)）；引导页双列行权价右对齐（[OnboardingView.swift](../Sources/LynxApp/OnboardingView.swift#L155-L188)）；添加弹窗底部取消左/确认右（[ConfigurationPage.swift](../Sources/LynxApp/ConfigurationPage.swift#L288-L295)）；侧栏三轨对齐（[LynxApp.swift](../Sources/LynxApp/LynxApp.swift#L618-L633)） | — | 后续改版不得回退 |
+| **T6** | **欢迎页品牌字与引导标题** | [OnboardingView.swift](../Sources/LynxApp/OnboardingView.swift) | 已区分品牌字和步骤标题 | 欢迎页品牌字使用 46pt，步骤标题使用 24–26pt |
+| **A5** | **已达标项（锁定为回归基线）** | 表格数值列右对齐 + 表头右对齐（[OptionsPage.swift](../Sources/LynxApp/OptionsPage.swift#L480-L496)）；引导页双列行权价右对齐（[OnboardingView.swift](../Sources/LynxApp/OnboardingView.swift)）；添加弹窗底部取消左/确认右（[ConfigurationPage.swift](../Sources/LynxApp/ConfigurationPage.swift#L288-L295)）；侧栏三轨对齐（[LynxApp.swift](../Sources/LynxApp/LynxApp.swift#L618-L633)） | — | 后续改版不得回退 |
 
 ### 11.4 收敛后的 Lynx 推荐 9 档整点字号表（Target Scale）
 
 | Token | 字号 / 字重 | 对应 HIG | 覆盖场景 |
 | --- | --- | --- | --- |
-| `brandDisplay` | `26pt` `.semibold`（品牌可保留 `28pt`） | Large Title | 欢迎页品牌主标题「Lynx」 |
-| `stepTitle` | `20pt` `.semibold` | Title 1–2 | 引导步骤 1/2、2/2 主标题 |
+| `brandDisplay` | `46pt` `.semibold` | 品牌字 | 欢迎页品牌主标题「Lynx」 |
+| `stepTitle` | `26pt` `.semibold`（紧凑高度 `24pt`） | Large Title | 引导步骤 1/2、2/2 主标题 |
 | `sheetTitle` | `17pt` `.semibold` | Title 2 | 模态 Sheet 弹窗主标题（添加股票） |
 | `cardHeroTitle` | `16pt` `.semibold` | Title 2–3 | CSP / CC 策略大卡标题、插件/AI 模块主标题 |
 | `metricHero` | `15pt` `.semibold` `.monospacedDigit()` | Title 3 | 主表与 Popover 核心持有期收益率 |

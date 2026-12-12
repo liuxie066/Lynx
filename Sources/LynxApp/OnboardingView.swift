@@ -3,83 +3,83 @@ import SwiftUI
 import LynxCore
 #endif
 
-/// A window-sized, local-only introduction. Drawing never changes view state.
 struct OnboardingView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState<Date> private var animationStart = Date()
     @ViewState<Bool> private var animationFinished = false
+    @ViewState<String?> private var hoveredID = nil
     @ViewState<Set<String>> private var selectedIDs = Set(DefaultWatchlist.presets.map(\.id))
 
+    private var connecting: Bool { store.onboardingStep == .openD }
+    private var connected: Bool { !store.preview && store.futuPluginEnabled && store.isOpenDConnected }
+
     var body: some View {
-        ZStack {
-            Theme.canvas
-            GeometryReader { viewport in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        switch store.onboardingStep {
-                        case .welcome: welcome
-                        case .openD: openD
-                        case .defaultStocks: defaultStocks
-                        }
-                        if let error = store.onboardingError {
-                            Label(error, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(Theme.error).textSelection(.enabled)
-                        }
+        GeometryReader { viewport in
+            let height = viewport.size.height
+            let isWelcome = store.onboardingStep == .welcome
+            ZStack {
+                GlacierBackdrop(welcome: isWelcome)
+                if isWelcome {
+                    welcome(height: height)
+                } else {
+                    ScrollView {
+                        wizard(height: height)
+                            .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: store.onboardingStep == .welcome ? 460 : (store.onboardingStep == .openD ? 580 : 720))
-                    .padding(.horizontal, 32).padding(.vertical, 56)
-                    .padding(.bottom, store.onboardingStep == .welcome ? MainWindowMetrics.toolbarHeight : 0)
-                    .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+                    .id(store.onboardingStep)
                 }
-            }.padding(.top, MainWindowMetrics.toolbarHeight)
+            }
         }
+        .foregroundStyle(Theme.ink)
+        .animation(.easeOut(duration: reduceMotion ? 0.15 : 0.24), value: store.onboardingStep)
         .task {
             do {
                 try await Task.sleep(for: .seconds(reduceMotion ? 0.2 : 1.5))
-                await MainActor.run { animationFinished = true }
+                animationFinished = true
             } catch { }
         }
+        .onChange(of: store.onboardingStep) { _, _ in animationFinished = true }
     }
 
-    private var welcome: some View {
+    private func welcome(height: CGFloat) -> some View {
         TimelineView(.animation(paused: animationFinished)) { timeline in
             let elapsed = animationFinished ? 1.5 : max(0, timeline.date.timeIntervalSince(animationStart))
-            VStack(spacing: 24) {
-                Canvas { context, size in
-                    drawBrand(context: context, size: size, elapsed: elapsed)
-                }
-                .frame(width: 96, height: 96)
-                .accessibilityLabel("Lynx 四面几何徽标")
-                VStack(spacing: 8) {
-                    Text("Lynx").font(Theme.Typography.brandDisplay).tracking(-0.5)
-                    Text("港美股期权卖方监控工作台").font(Theme.Typography.title(.regular)).foregroundStyle(.secondary)
-                }
-                .opacity(reveal(elapsed, from: 0.72))
-                .offset(y: reduceMotion ? 0 : 8 * (1 - reveal(elapsed, from: 0.72)))
-                Rectangle().fill(Theme.divider).frame(height: 1)
-                VStack(alignment: .leading, spacing: 12) {
-                    capability("bolt.horizontal", "直连本机官方 OpenD，纯本地运行，无云同步")
-                    capability("slider.horizontal.3", "按接货上限与筛选门槛梳理 CSP / CC 期权机会")
-                    capability("lock.shield", "默认纯行情模拟，只读不下单、不触碰交易密码")
-                }.opacity(reveal(elapsed, from: 0.92))
-                VStack(spacing: 12) {
-                    Button("开始配置") { store.enterOnboardingOpenD() }
-                        .buttonStyle(.lynxPrimary)
-                        .controlSize(.large).keyboardShortcut(.defaultAction)
+            let size: CGFloat = height <= 760 ? 82 : 92
+            VStack(spacing: 0) {
+                LynxMark(elapsed: reduceMotion ? 1.5 : elapsed)
+                    .frame(width: size, height: size)
+                    .opacity(reduceMotion ? reveal(elapsed, from: 0) : 1)
+                Text("Lynx").font(Theme.Typography.brandDisplay).tracking(-2)
+                    .padding(.top, 16)
+                    .opacity(reveal(elapsed, from: 0.48))
+                    .offset(y: reduceMotion ? 0 : 7 * (1 - reveal(elapsed, from: 0.48)))
+                Text("港美股期权卖方监控工作台")
+                    .font(.system(size: 16)).tracking(0.42).foregroundStyle(Theme.onboardingSecondary)
+                    .padding(.top, 12)
+                    .opacity(reveal(elapsed, from: 0.65))
+                VStack(spacing: 14) {
+                    Button { store.enterOnboardingOpenD() } label: {
+                        Text("开始配置").font(Theme.Typography.metricHero).frame(width: 134, height: 40)
+                    }
+                    .buttonStyle(.lynxPrimary).controlSize(.large).keyboardShortcut(.defaultAction)
                     Button("跳过，直接进入") { store.skipOnboarding() }
-                        .buttonStyle(HoverTextButtonStyle()).foregroundStyle(.secondary)
-                        .font(Theme.Typography.secondary())
+                        .buttonStyle(HoverTextButtonStyle(horizontalPadding: 10, verticalPadding: 6))
+                        .font(Theme.Typography.body()).foregroundStyle(Theme.onboardingSecondary)
+                    saveError
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.top, 8).opacity(reveal(elapsed, from: 1.12))
-            }.foregroundStyle(Theme.ink)
-        }
-    }
-
-    private func capability(_ symbol: String, _ text: String) -> some View {
-        Label { Text(text).font(Theme.Typography.body()) } icon: {
-            Image(systemName: symbol).font(Theme.Typography.title(.regular)).foregroundStyle(.secondary).frame(width: 20)
+                .padding(.top, height <= 760 ? 32 : 44)
+                .opacity(reveal(elapsed, from: 0.86))
+            }
+            .frame(maxWidth: 520)
+            .offset(y: -height * 0.03)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottom) {
+                Label("本地运行 · 默认只读行情 · 不下单", systemImage: "lock")
+                    .font(Theme.Typography.secondary()).foregroundStyle(Theme.onboardingSecondary)
+                    .padding(.bottom, height * 0.05)
+                    .opacity(reveal(elapsed, from: 1.12))
+            }
         }
     }
 
@@ -89,174 +89,222 @@ struct OnboardingView: View {
         return 1 - pow(1 - t, 3)
     }
 
-    private func drawBrand(context: GraphicsContext, size: CGSize, elapsed: Double) {
-        let bounds = CGRect(origin: .zero, size: size)
-        var combined = Path()
-        for facet in LynxBrandGeometry.Facet.allCases {
-            let path = LynxBrandGeometry.path(for: facet, in: bounds)
-            combined.addPath(path)
-            var layer = context
-            let t = min(1, max(0, (elapsed - Double(facet.rawValue) * 0.045) / 0.445))
-            let progress = reduceMotion ? 1 : 1 - pow(1 - t, 4)
-            let left = facet == .upperLeft || facet == .lowerLeft
-            let upper = facet == .upperLeft || facet == .upperRight
-            layer.opacity = reduceMotion ? min(1, elapsed / 0.2) : progress
-            layer.translateBy(x: size.width / 2, y: size.height / 2)
-            layer.translateBy(x: (left ? -1 : 1) * 16 * (1 - progress), y: (upper ? -1 : 1) * 16 * (1 - progress))
-            layer.rotate(by: .degrees((left ? -3.5 : 3.5) * (1 - progress)))
-            layer.scaleBy(x: 0.94 + 0.06 * progress, y: 0.94 + 0.06 * progress)
-            layer.translateBy(x: -size.width / 2, y: -size.height / 2)
-            layer.fill(path, with: .color(Theme.ink.opacity(upper ? 1 : 0.86)))
-        }
-        if !reduceMotion, elapsed > 0.5, elapsed < 1.05 {
-            var highlight = context
-            highlight.clip(to: combined)
-            let x = -size.width + size.width * 3 * (elapsed - 0.5) / 0.55
-            let width = size.width * 0.28
-            highlight.fill(Path(bounds), with: .linearGradient(
-                Gradient(colors: [.clear, .white.opacity(0.3), .clear]),
-                startPoint: CGPoint(x: x, y: 0), endPoint: CGPoint(x: x + width, y: width * 0.53)
-            ))
-        }
-    }
-
-    private var openD: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            stepTitle("步骤 1 / 2 · 配置本机 OpenD", "连接本机富途 OpenD",
-                      "Lynx 通过本机官方 OpenD 获取只读行情，不保存富途账号密码，退出 Lynx 也不停止 OpenD。")
-            PluginsPage(onboarding: true)
-            HStack {
-                Button("上一步") { store.onboardingStep = .welcome }
-                    .buttonStyle(.lynxSecondary)
+    private func wizard(height: CGFloat) -> some View {
+        let compact = height <= 760
+        let top = min(82, max(49, height * 0.2 - 102))
+        let bottom = min(67, max(44, height * 0.17 - 82))
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                LynxMark().frame(width: 26, height: 26)
+                Text("Lynx").font(.system(size: 22, weight: .semibold)).tracking(-0.7)
                 Spacer()
-                Button("跳过此步") { store.onboardingStep = .defaultStocks }.buttonStyle(HoverTextButtonStyle()).foregroundStyle(.secondary)
-                Button("下一步") { store.onboardingStep = .defaultStocks }
-                    .buttonStyle(.lynxPrimary)
-            }
-        }
-    }
-
-    private enum StockTableLayout {
-        static let codeWidth: CGFloat = 62
-        static let strikeColumnWidth: CGFloat = 136
-        static let strikeSpacing: CGFloat = 16
-    }
-
-    private var defaultStocks: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            stepTitle(
-                "步骤 2 / 2 · 默认监控标的",
-                "选择你的第一组标的",
-                "导入后按预设开启 CSP / CC 并预填参考行权价（可在「监控配置」页随时修改）。CSP 最高行权价限定愿意接货的最高价（实际不超过现价）；CC 最低行权价限定愿意卖出的最低价（不低于现价，开启实盘持仓校验时同时不低于持仓平均成本 × 1.02）。"
-            )
-            Card {
-                ForEach(Market.allCases) { market in
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 12) {
-                            let allWatched = remainingPresetIDs(for: market).isEmpty
-                            Toggle("\(market.title) · 全选", isOn: groupSelection(market))
-                                .font(Theme.Typography.title())
-                                .disabled(allWatched)
-                            Spacer(minLength: 12)
-                            HStack(spacing: StockTableLayout.strikeSpacing) {
-                                Text("CSP · 最高行权价")
-                                    .frame(width: StockTableLayout.strikeColumnWidth, alignment: .trailing)
-                                Text("CC · 最低行权价")
-                                    .frame(width: StockTableLayout.strikeColumnWidth, alignment: .trailing)
-                            }
-                            .font(Theme.Typography.micro(.medium))
-                            .foregroundStyle(.secondary)
-                        }
-                        ForEach(DefaultWatchlist.presets.filter { $0.market == market }) { preset in
-                            let existingStock = store.configuration.stocks.first { $0.id == preset.id }
-                            HStack(spacing: 12) {
-                                Toggle(isOn: Binding(get: { existingStock != nil || selectedIDs.contains(preset.id) }, set: { checked in
-                                    if checked { selectedIDs.insert(preset.id) } else { selectedIDs.remove(preset.id) }
-                                })) {
-                                    HStack(spacing: 8) {
-                                        Text(preset.code).monospaced().frame(width: StockTableLayout.codeWidth, alignment: .leading)
-                                        Text(preset.name).lineLimit(1)
-                                        if existingStock != nil {
-                                            Text("已关注")
-                                                .font(Theme.Typography.micro())
-                                                .foregroundStyle(.secondary)
-                                                .help("已关注标的保留原参数，导入时不会覆盖")
-                                        }
-                                    }
-                                }.disabled(existingStock != nil)
-                                Spacer(minLength: 12)
-                                HStack(spacing: StockTableLayout.strikeSpacing) {
-                                    Text(cspStrikeSummary(preset: preset, existing: existingStock))
-                                        .frame(width: StockTableLayout.strikeColumnWidth, alignment: .trailing)
-                                    Text(ccStrikeSummary(preset: preset, existing: existingStock))
-                                        .frame(width: StockTableLayout.strikeColumnWidth, alignment: .trailing)
-                                }
-                                .font(Theme.Typography.secondary())
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                            }
-                        }
-                    }.padding(Theme.inset)
-                    if market != Market.allCases.last { Divider() }
+                HStack(spacing: 13) {
+                    step(1, "连接行情", active: connecting, done: !connecting && connected)
+                    Rectangle().fill(Theme.controlBorder).frame(width: 36, height: 1)
+                    step(2, "选择标的", active: !connecting)
                 }
             }
-            HStack {
-                Button("上一步") { store.enterOnboardingOpenD() }
-                    .buttonStyle(.lynxSecondary)
-                Spacer()
-                Button("跳过，直接进入") { store.skipOnboarding() }.buttonStyle(HoverTextButtonStyle()).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: compact ? 8 : 9) {
+                Text(connecting ? "连接本机 OpenD" : "选择监控标的")
+                    .font(compact ? .system(size: 24, weight: .semibold) : Theme.Typography.stepTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Text(connecting ? "Lynx 通过本机 OpenD 读取港美股期权行情。" : "勾选要关注的标的。预设行权价可在「监控配置」中修改。")
+                    .font(Theme.Typography.title(.regular)).foregroundStyle(Theme.onboardingSecondary)
+            }
+            .padding(.top, compact ? 27 : min(43, height * 0.045))
+            .padding(.bottom, compact ? 23 : min(28, height * 0.03))
+            if connecting {
+                PluginsPage(onboarding: true)
+                Text("Lynx 不保存富途账号密码。")
+                    .font(Theme.Typography.secondary()).foregroundStyle(Theme.onboardingSecondary).padding(.top, 16)
+            } else {
+                stockTable(rowHeight: min(40, max(35, (height * 0.045).rounded())))
+                if store.checking {
+                    Text("连接检查仍在进行，完成引导后可在期权雷达页手动刷新。")
+                        .font(Theme.Typography.secondary()).foregroundStyle(Theme.onboardingSecondary).padding(.top, 8)
+                }
+            }
+            saveError
+            Spacer(minLength: 18)
+            actions
+        }
+        .frame(maxWidth: 724, minHeight: max(0, height - top - bottom))
+        .padding(.top, top).padding(.bottom, bottom)
+        .padding(.horizontal, 28)
+    }
+
+    private func step(_ number: Int, _ title: String, active: Bool, done: Bool = false) -> some View {
+        HStack(spacing: 7) {
+            Group {
+                if done {
+                    Image(systemName: "checkmark")
+                } else {
+                    Text(String(number))
+                }
+            }
+            .font(Theme.Typography.micro(.semibold))
+            .foregroundStyle(active ? Color.white : (number == 1 ? Theme.accent : .secondary))
+            .frame(width: 19, height: 19)
+            .background(active ? Theme.accentProminent : (number == 1 ? Theme.selection : .clear), in: Circle())
+            .overlay(Circle().strokeBorder(active || number == 1 ? .clear : Theme.controlBorder))
+            Text(title).font(Theme.Typography.secondary(.medium))
+                .foregroundStyle(active ? Theme.accent : Theme.onboardingSecondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("第 \(number) 步，\(title)")
+        .accessibilityValue(active ? "当前步骤" : (done ? "已连接" : ""))
+    }
+
+    @ViewBuilder private var saveError: some View {
+        if let error = store.onboardingError {
+            Label(error, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(Theme.error).textSelection(.enabled).padding(.top, 10)
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 12) {
+            Button("上一步") {
+                if connecting { store.onboardingStep = .welcome }
+                else { store.enterOnboardingOpenD() }
+            }.buttonStyle(.lynxSecondary)
+            Spacer()
+            if connecting {
+                Button { store.onboardingStep = .defaultStocks } label: {
+                    Text(connected ? "下一步" : "稍后连接").frame(minWidth: connected ? 66 : 44)
+                }
+                .buttonStyle(connected ? .lynxPrimary : .lynxSecondary)
+            } else {
+                let existing = Set(store.configuration.stocks.map(\.id))
+                let count = selectedIDs.subtracting(existing).count
+                Text(existing.isEmpty ? "已选 \(count) 只" : "新增 \(count) 只")
+                    .font(Theme.Typography.body()).monospacedDigit().foregroundStyle(Theme.onboardingSecondary)
+                Button("跳过，直接进入") { store.skipOnboarding() }
+                    .buttonStyle(HoverTextButtonStyle()).foregroundStyle(Theme.onboardingSecondary)
                 Button("导入并开始") { store.completeOnboarding(selectedIDs: selectedIDs) }
                     .buttonStyle(.lynxPrimary)
             }
-            if store.checking {
-                Text("连接检查仍在进行，完成引导后可在期权雷达页手动刷新。")
-                    .font(Theme.Typography.secondary()).foregroundStyle(.secondary)
+        }
+        .controlSize(.large)
+    }
+
+    private func stockTable(rowHeight: CGFloat) -> some View {
+        Card {
+            ForEach(Market.allCases) { market in
+                let presets = DefaultWatchlist.presets.filter { $0.market == market }
+                let available = presets.filter { existingStock($0) == nil }
+                let count = presets.count - available.filter { !selectedIDs.contains($0.id) }.count
+                HStack(spacing: 10) {
+                    let bindings = available.map { selection($0) }
+                    Toggle(sources: bindings.isEmpty ? [.constant(true)] : bindings, isOn: \.self) {
+                        Text(market.title).font(Theme.Typography.body(.semibold)).padding(.leading, 5)
+                    }
+                    .disabled(available.isEmpty)
+                    .accessibilityLabel("\(market.title)全选")
+                    Text("\(count) / \(presets.count)").font(Theme.Typography.secondary())
+                        .monospacedDigit().foregroundStyle(Theme.onboardingSecondary)
+                    Spacer()
+                    ForEach(Strategy.allCases) { strategy in
+                        StrikeHeader(strategy: strategy).frame(width: 166, alignment: .trailing)
+                    }
+                }
+                .padding(.horizontal, 24).frame(height: rowHeight + 1)
+                .background(Theme.subtle)
+                .overlay(alignment: .bottom) { RowDivider() }
+                ForEach(presets) { preset in
+                    stockRow(preset, height: rowHeight)
+                        .background(hoveredID == preset.id ? Theme.selection : Color.clear)
+                        .onHover { inside in
+                            if inside { hoveredID = preset.id }
+                            else if hoveredID == preset.id { hoveredID = nil }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if preset.id != presets.last?.id { RowDivider().padding(.leading, 50).padding(.trailing, 24) }
+                        }
+                }
+            }
+        }
+        .toggleStyle(.checkbox).tint(Theme.accentProminent)
+    }
+
+    private func existingStock(_ preset: DefaultStockPreset) -> WatchStock? {
+        store.configuration.stocks.first { $0.id == preset.id }
+    }
+
+    private func selection(_ preset: DefaultStockPreset) -> Binding<Bool> {
+        Binding(get: { selectedIDs.contains(preset.id) }, set: { checked in
+            if checked { selectedIDs.insert(preset.id) } else { selectedIDs.remove(preset.id) }
+        })
+    }
+
+    private func stockRow(_ preset: DefaultStockPreset, height: CGFloat) -> some View {
+        let existing = existingStock(preset)
+        let stock = existing ?? preset.makeStock()
+        let checked = existing != nil || selectedIDs.contains(preset.id)
+        return Toggle(isOn: existing == nil ? selection(preset) : .constant(true)) {
+            HStack(spacing: 10) {
+                Text(preset.code).font(Theme.Typography.body(.semibold))
+                    .frame(width: 62, alignment: .leading)
+                Text(preset.name).foregroundStyle(Theme.onboardingSecondary)
+                if existing != nil {
+                    Text("已关注").font(Theme.Typography.micro()).foregroundStyle(Theme.onboardingSecondary)
+                        .help("导入时保留已有参数")
+                }
+                Spacer()
+                ForEach(Strategy.allCases) { strategy in
+                    strike(stock, strategy).frame(width: 166, alignment: .trailing)
+                }
+            }
+            .font(Theme.Typography.body())
+            .padding(.leading, 5)
+            .opacity(checked ? 1 : 0.55)
+            .frame(height: height).contentShape(Rectangle())
+        }
+        .disabled(existing != nil)
+        .padding(.horizontal, 24)
+    }
+
+    @ViewBuilder private func strike(_ stock: WatchStock, _ strategy: Strategy) -> some View {
+        let settings = stock[strategy]
+        let value = (strategy == .csp ? settings.maxStrike : settings.minStrike).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !settings.enabled || value.isEmpty {
+            Text(settings.enabled ? "待设置" : "未开启")
+                .font(Theme.Typography.secondary()).foregroundStyle(Theme.onboardingSecondary)
+        } else {
+            HStack(spacing: 5) {
+                Text(strategy == .csp ? "≤" : "≥").foregroundStyle(Theme.onboardingSecondary)
+                Text(value).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).help(value)
+                Text(stock.market.currency).font(Theme.Typography.micro()).foregroundStyle(Theme.onboardingSecondary)
+                    .frame(width: 26, alignment: .trailing)
             }
         }
     }
+}
 
-    private func cspStrikeSummary(preset: DefaultStockPreset, existing: WatchStock?) -> String {
-        guard let existing else {
-            return "≤ \(preset.defaultCSPMaxStrike) \(preset.market.currency)"
+private struct StrikeHeader: View {
+    let strategy: Strategy
+    @ViewState<Bool> private var showingHelp = false
+
+    var body: some View {
+        let title = "\(strategy.rawValue) \(strategy.requiredStrikeLabel)"
+        Button { showingHelp.toggle() } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                Image(systemName: "questionmark.circle")
+            }
+            .frame(minHeight: 24).contentShape(Rectangle())
         }
-        guard existing.csp.enabled else { return "未开启" }
-        let strike = existing.csp.maxStrike.trimmingCharacters(in: .whitespacesAndNewlines)
-        return strike.isEmpty ? "待设置" : "≤ \(strike) \(existing.market.currency)"
-    }
-
-    private func ccStrikeSummary(preset: DefaultStockPreset, existing: WatchStock?) -> String {
-        guard let existing else {
-            guard let strike = preset.defaultCCMinStrike else { return "未开启" }
-            return "≥ \(strike) \(preset.market.currency)"
+        .buttonStyle(HoverTextButtonStyle(horizontalPadding: 2, verticalPadding: 0))
+        .font(Theme.Typography.secondary(.medium)).foregroundStyle(Theme.onboardingSecondary)
+        .accessibilityLabel("查看\(title)说明")
+        .popover(isPresented: $showingHelp) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(strategy == .csp ? "CSP · 接货上限" : "CC · 卖出下限").font(Theme.Typography.title())
+                Text(strategy == .csp
+                    ? "限定你愿意接货的最高价，实际不超过现价。"
+                    : "限定你愿意卖出的最低价，不低于现价。开启实盘持仓校验时，还须不低于持仓平均成本 × 1.02。")
+                    .font(Theme.Typography.body()).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            }.frame(width: 246, alignment: .leading).padding(16)
         }
-        guard existing.cc.enabled else { return "未开启" }
-        let strike = existing.cc.minStrike.trimmingCharacters(in: .whitespacesAndNewlines)
-        return strike.isEmpty ? "待设置" : "≥ \(strike) \(existing.market.currency)"
-    }
-
-    private func stepTitle(_ step: String, _ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(step).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
-            Text(title).font(Theme.Typography.stepTitle)
-            Text(detail)
-                .font(Theme.Typography.secondary())
-                .foregroundStyle(.secondary)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func remainingPresetIDs(for market: Market) -> Set<String> {
-        Set(DefaultWatchlist.presets.filter { preset in
-            preset.market == market && !store.configuration.stocks.contains(where: { $0.id == preset.id })
-        }.map(\.id))
-    }
-
-    private func groupSelection(_ market: Market) -> Binding<Bool> {
-        let ids = remainingPresetIDs(for: market)
-        return Binding(get: { ids.isEmpty || ids.isSubset(of: selectedIDs) }, set: { checked in
-            guard !ids.isEmpty else { return }
-            if checked { selectedIDs.formUnion(ids) } else { selectedIDs.subtract(ids) }
-        })
     }
 }

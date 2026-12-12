@@ -292,6 +292,10 @@ extension AppearanceMode {
 
 enum Theme {
     static let canvas = adaptive(light: 0xF5F5F7, dark: 0x1B1C1E)
+    static let glacierSky = adaptive(light: 0xFCFDFF, dark: 0x191C21)
+    static let glacierFog = adaptive(light: 0xE8F1F9, dark: 0x192D44)
+    static let glacierIce = adaptive(light: 0x659DD1, dark: 0x5084B9)
+    static let onboardingSecondary = adaptive(light: 0x616875, dark: 0xB3BAC4)
     static let panel = adaptive(light: 0xFFFFFF, dark: 0x242528)
     static let sidebar = adaptive(light: 0xF2F2F4, dark: 0x1F2023)
     static let border = adaptiveAlpha(light: (0x000000, 0.09), dark: (0xFFFFFF, 0.10))
@@ -350,8 +354,8 @@ enum Theme {
 
     // Whole-point typography scale aligned with macOS HIG (Body = 13pt, Emphasized = Semibold).
     enum Typography {
-        static let brandDisplay = Font.system(size: 28, weight: .semibold)
-        static let stepTitle = Font.system(size: 20, weight: .semibold)
+        static let brandDisplay = Font.system(size: 46, weight: .semibold)
+        static let stepTitle = Font.system(size: 26, weight: .semibold)
         static let sheetTitle = Font.system(size: 17, weight: .semibold)
         static let cardHeroTitle = Font.system(size: 16, weight: .semibold)
         static let metricHero = Font.system(size: 15, weight: .semibold)
@@ -896,7 +900,12 @@ enum MainWindowMetrics {
 
 // Configures the native unified macOS titlebar (52pt) so traffic lights align cleanly at y = 26pt alongside page controls.
 struct WindowChromeConfigurator: NSViewRepresentable {
-    func makeNSView(context: Context) -> ChromeProbe { ChromeProbe() }
+    @EnvironmentObject private var store: AppStore
+    func makeNSView(context: Context) -> ChromeProbe {
+        let view = ChromeProbe()
+        view.store = store
+        return view
+    }
     func updateNSView(_ view: ChromeProbe, context: Context) { view.configureWindow() }
 
     @MainActor
@@ -919,9 +928,17 @@ struct WindowChromeConfigurator: NSViewRepresentable {
 
     final class ChromeProbe: NSView {
         private static let configuredWindows = NSHashTable<NSWindow>.weakObjects()
+        weak var store: AppStore?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+            guard let window else { return }
+            center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: window)
             configureWindow()
+        }
+        @objc private func windowWillClose(_ notification: Notification) {
+            Task { @MainActor [weak store] in store?.mainWindowDidClose() }
         }
         func configureWindow() {
             guard let window else { return }

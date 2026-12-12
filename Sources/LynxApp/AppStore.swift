@@ -165,7 +165,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     var terminateApp: () -> Void = { NSApp.terminate(nil) }
     var appBundleURL: URL = Bundle.main.bundleURL
     var currentAppVersion: String = AppUpdater.normalizedVersion(
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.1.9"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.1.10"
     )
 
     static let heartbeatInterval: TimeInterval = 60
@@ -400,10 +400,6 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         })
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.systemDidWake() }
-        })
-        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] notification in
-            guard let window = notification.object as? NSWindow else { return }
-            Task { @MainActor in if window.title == "Lynx" { self?.showCloseReminder() } }
         })
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
@@ -845,11 +841,16 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             Task { @MainActor in self?.refreshOpenDInstallation() }
         }
     }
-    func showCloseReminder() {
-        guard !preferences.closeReminderShown, !preview else { return }
+    func mainWindowDidClose() {
+        guard !preview else { return }
+        guard preferences.keepInMenuBarOnClose else {
+            terminateApp()
+            return
+        }
+        guard !preferences.closeReminderShown else { return }
         var pref = preferences; pref.closeReminderShown = true; setPreferences(pref)
         let alert = NSAlert(); alert.messageText = "Lynx 会留在菜单栏"
-        alert.informativeText = "关闭窗口后继续按设置刷新。使用菜单栏的“退出 Lynx”可停止 Lynx；OpenD 不受影响。"
+        alert.informativeText = "点击菜单栏中的 Lynx 图标可以重新打开窗口。你可以在「设置」的「启动与窗口」中关闭此功能。"
         alert.addButton(withTitle: "知道了"); alert.runModal()
     }
     func addStock(code: String) throws { try insertStock(WatchStock(market: market, code: code)) }
