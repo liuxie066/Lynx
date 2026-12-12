@@ -4,13 +4,6 @@ import AppKit
 import LynxCore
 #endif
 
-private func pageSectionTitle(_ title: String) -> some View {
-    Text(title)
-        .font(Theme.Typography.body(.semibold))
-        .foregroundStyle(.secondary)
-        .padding(.top, 4)
-}
-
 struct PluginsPage: View {
     var onboarding = false
     @EnvironmentObject private var store: AppStore
@@ -34,8 +27,8 @@ struct PluginsPage: View {
     var body: some View {
         Group {
         if onboarding { onboardingContent } else {
-        VStack(alignment: .leading, spacing: 10) {
-            pageSectionTitle("券商数据源")
+        VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
+            SectionTitle(text: "券商数据源")
 
             Card {
                 HStack(spacing: 14) {
@@ -92,19 +85,19 @@ struct PluginsPage: View {
                 .padding(.vertical, 16)
 
                 if futuExpanded {
-                    Divider()
+                    RowDivider()
                     VStack(alignment: .leading, spacing: 0) {
                         openDInstallSection
                             .padding(.horizontal, Theme.inset)
-                            .padding(.vertical, 18)
-                        Divider()
+                            .padding(.vertical, Theme.inset)
+                        RowDivider().padding(.horizontal, Theme.inset)
                         openDPortSection
                             .padding(.horizontal, Theme.inset)
-                            .padding(.vertical, 18)
-                        Divider()
+                            .padding(.vertical, Theme.inset)
+                        RowDivider().padding(.horizontal, Theme.inset)
                         openDCoverageSection
                             .padding(.horizontal, Theme.inset)
-                            .padding(.vertical, 18)
+                            .padding(.vertical, Theme.inset)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background {
@@ -258,7 +251,7 @@ struct PluginsPage: View {
                         Spacer()
                     }
                     if openDState == .waitingLogin {
-                        Divider().padding(.top, 2)
+                        RowDivider().padding(.top, 2)
                         HStack(spacing: 12) {
                             Text("安装已完成，请打开官方 OpenD 登录富途账号并开启 \(String(store.configuration.port)) 端口。")
                                 .font(Theme.Typography.secondary())
@@ -590,13 +583,13 @@ struct AIPage: View {
         ("查看状态与刷新", "共用 App 单轮任务，不重复取数")
     ]
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            pageSectionTitle("智能体技能")
+        VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
+            SectionTitle(text: "智能体技能")
             Card {
                 ForEach(Array(AgentSkill.allCases.reversed().enumerated()), id: \.element.rawValue) { index, agent in
                     let status = statuses[agent]
                     let installed = status?.installed == true
-                    if index > 0 { Divider() }
+                    if index > 0 { RowDivider().padding(.horizontal, Theme.inset) }
                     HStack(alignment: .center, spacing: 20) {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -612,12 +605,9 @@ struct AIPage: View {
                                         .foregroundStyle(statusTextColor(for: status?.state))
                                 }
                             }
-                            Text("安装 Lynx 技能后，在 \(agent.rawValue) 中用自然语言操作本地 App。")
+                            Text(status?.client ?? "正在检查客户端…")
                                 .font(Theme.Typography.secondary())
                                 .foregroundStyle(.secondary)
-                            Text(status?.client ?? "正在检查客户端…")
-                                .font(Theme.Typography.micro())
-                                .foregroundStyle(.tertiary)
                         }
                         Spacer(minLength: 16)
                         HStack(spacing: 8) {
@@ -658,8 +648,8 @@ struct AIPage: View {
         .onAppear { reloadStatuses() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in reloadStatuses() }
 
-        VStack(alignment: .leading, spacing: 10) {
-            pageSectionTitle("可用能力")
+        VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
+            SectionTitle(text: "可用能力")
             Card {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 24), GridItem(.flexible(), spacing: 24), GridItem(.flexible(), spacing: 24)], alignment: .leading, spacing: 18) {
                     ForEach(capabilities, id: \.0) { name, detail in
@@ -674,18 +664,21 @@ struct AIPage: View {
             }
         }
 
-        VStack(alignment: .leading, spacing: 10) {
-            pageSectionTitle("开始使用")
+        VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
+            SectionTitle(text: "开始使用")
             Card {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("安装后可在 Agent 中这样提问：").font(Theme.Typography.secondary()).foregroundStyle(.secondary)
+                    Text("安装 Lynx 技能后，可在 Agent 中用自然语言操作本地 App。").font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                     examplePromptRow("“看看美股 CSP 的前三推荐，解释它们为什么排在前面。”")
-                    Divider()
+                    RowDivider()
                     examplePromptRow("“把刷新间隔改成 30 分钟。”")
-                    Divider()
+                    RowDivider()
                     Text("Agent 通过本机入口操作正在运行的 App。默认不读取真实账户、持仓或交易，不修改费用；开启「资金与持仓覆盖校验」后仅进行只读查询。系统通知权限仍由你在 macOS 中批准。")
                         .font(Theme.Typography.secondary()).foregroundStyle(.secondary)
-                }.padding(Theme.inset).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .lineSpacing(3)
+                .padding(Theme.inset)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -882,8 +875,8 @@ struct DestructiveIconButton: View {
 struct SettingsPage: View {
     @EnvironmentObject private var store: AppStore
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            pageSectionTitle("外观")
+        VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
+            SectionTitle(text: "外观")
             Card {
                 HStack(alignment: .center, spacing: 20) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -907,8 +900,8 @@ struct SettingsPage: View {
             }
         }
 
-        VStack(alignment: .leading, spacing: 10) {
-            pageSectionTitle("自动刷新")
+        VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
+            SectionTitle(text: "自动刷新")
             Card {
                 settingRow("刷新间隔", detail: "两个市场共用间隔，分别判断开休市。") {
                     LynxDropdown(
@@ -927,13 +920,13 @@ struct SettingsPage: View {
             }
         }
 
-        VStack(alignment: .leading, spacing: 10) {
-            pageSectionTitle("通知")
+        VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
+            SectionTitle(text: "通知")
             Card {
                 settingRow("推荐前三变化", detail: "合约、顺序或数量变化时通知；首次成功不通知。") {
                     Toggle("推荐变化通知", isOn: store.preference(\.recommendationNotifications)).labelsHidden().toggleStyle(.switch).tint(Theme.accentProminent)
                 }
-                Divider()
+                RowDivider().padding(.horizontal, Theme.inset)
                 settingRow("连接异常", detail: "同一故障只提醒一次，恢复后重新计数。") {
                     Toggle("连接异常通知", isOn: store.preference(\.connectionNotifications)).labelsHidden().toggleStyle(.switch).tint(Theme.accentProminent)
                 }
@@ -941,20 +934,20 @@ struct SettingsPage: View {
             }
         }
 
-        VStack(alignment: .leading, spacing: 10) {
-            pageSectionTitle("启动与窗口")
+        VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
+            SectionTitle(text: "启动与窗口")
             Card {
                 settingRow("登录时启动 Lynx", detail: "默认关闭，使用 macOS 登录项。") {
                     Toggle("登录时启动", isOn: Binding(get: { store.launchAtLogin }, set: { store.setLogin($0) })).labelsHidden().toggleStyle(.switch).tint(Theme.accentProminent)
                 }
-                Divider()
+                RowDivider().padding(.horizontal, Theme.inset)
                 settingRow("新手引导", detail: "重新查看配置与默认标的；保留已有参数。") {
                     Button("重新打开") { store.reopenOnboarding() }
                         .buttonStyle(.lynxSecondary)
                         .controlSize(.regular)
                         .disabled(!store.canSave)
                 }
-                Divider()
+                RowDivider().padding(.horizontal, Theme.inset)
                 settingRow("关闭窗口后留在菜单栏", detail: "继续按设置刷新；退出 Lynx 不停止 OpenD。") {
                     Text("已开启")
                         .font(Theme.Typography.secondary(.medium))
@@ -963,24 +956,29 @@ struct SettingsPage: View {
             }
         }
 
-        VStack(alignment: .leading, spacing: 10) {
-            pageSectionTitle("数据与费用")
+        VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
+            SectionTitle(text: "数据与费用")
             Card {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("配置与最近结果只保存在本机，不做云同步。行情来自已启用的券商数据源；CNY 费用门槛使用腾讯公开汇率。")
                     Text("当前费用模型依据 Futu HK 的港美期权费率估算；其他 moomoo 地区尚未核验。费用随 App 更新，不提供手工修改。")
                     if let message = store.integrationMessage { Text(message).foregroundStyle(Theme.warning) }
-                }.font(Theme.Typography.secondary()).padding(Theme.inset)
+                }
+                .font(Theme.Typography.secondary())
+                .foregroundStyle(.secondary)
+                .lineSpacing(3)
+                .padding(Theme.inset)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
 
-        VStack(alignment: .leading, spacing: 10) {
-            pageSectionTitle("自动更新")
+        VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
+            SectionTitle(text: "自动更新")
             Card {
                 settingRow("应用版本 · v\(store.currentAppVersion)", detail: updateStatusDetail) {
                     updateActionControl
                 }
-                Divider()
+                RowDivider().padding(.horizontal, Theme.inset)
                 settingRow("空闲时自动安装更新", detail: "更新下载完成后，当这台电脑 10 分钟无操作且没有任务运行时，自动重启应用完成安装。") {
                     HStack(spacing: 10) {
                         if store.preferences.isAutoUpdateCustomized {
@@ -1021,7 +1019,7 @@ struct SettingsPage: View {
                     }
                 }
                 if store.preferences.autoInstallUpdatesOnIdle {
-                    Divider()
+                    RowDivider().padding(.horizontal, Theme.inset)
                     settingRow("自动更新时段", detail: "按本机时间（\(TimeZone.current.identifier)）计算，仅在时段内且空闲无任务时自动重启更新。") {
                         LynxDropdown(
                             title: "自动更新时段",
@@ -1097,23 +1095,28 @@ struct SettingsPage: View {
     }
 
     private func footer(_ text: String) -> some View {
-        VStack(spacing: 0) {
-            Divider()
-            Text(text).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.inset).padding(.vertical, 14)
-                .background {
-                    Rectangle().fill(Theme.subtle)
-                }
-        }
+        Text(text)
+            .font(Theme.Typography.secondary())
+            .foregroundStyle(.secondary)
+            .lineSpacing(3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Theme.inset)
+            .padding(.vertical, 12)
+            .background(Theme.subtle)
     }
 
     private func settingRow<Control: View>(_ title: String, detail: String, @ViewBuilder control: () -> Control) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(Theme.Typography.title(.medium))
-                Text(detail).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
+                Text(detail)
+                    .font(Theme.Typography.secondary())
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 24); control()
+            Spacer(minLength: 24)
+            control()
         }.padding(.horizontal, Theme.inset).padding(.vertical, 18)
     }
 }

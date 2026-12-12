@@ -121,10 +121,8 @@ struct ConfigurationPage: View {
 
     var body: some View {
         let marketDefaults = store.marketDefaults(store.market)
-        VStack(alignment: .leading, spacing: 8) {
-            Text("通用配置")
-                .font(Theme.Typography.body(.semibold))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
+            SectionTitle(text: "通用配置")
             UniversalFilterCard(market: store.market, defaults: marketDefaults) { updated in
                 store.setMarketDefaults(updated, for: store.market)
             } onReset: {
@@ -132,16 +130,14 @@ struct ConfigurationPage: View {
             }
         }
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Theme.sectionTitleGap) {
             HStack(alignment: .center, spacing: 12) {
-                Text("标的配置")
-                    .font(Theme.Typography.body(.semibold))
-                    .foregroundStyle(.secondary)
+                SectionTitle(text: "标的配置")
                 if !store.stocks.isEmpty {
                     TahoeInputContainer(height: 28) {
                         HStack(spacing: 6) {
                             Image(systemName: "magnifyingglass")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(Theme.Typography.micro(.medium))
                                 .foregroundStyle(.tertiary)
                                 .accessibilityHidden(true)
                             FocusHidingTextField(
@@ -157,8 +153,10 @@ struct ConfigurationPage: View {
                                     searchText = ""
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.tertiary)
+                                        .font(Theme.Typography.micro())
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 22, height: 22)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .help("清空搜索（Esc）")
@@ -180,7 +178,6 @@ struct ConfigurationPage: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.top, 4)
 
             VStack(alignment: .leading, spacing: Theme.gap) {
                 ForEach(Strategy.allCases) { strategy in
@@ -591,7 +588,7 @@ private struct UniversalDecimalField: View {
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
             Spacer(minLength: 10)
-            TahoeInputContainer(height: 32) {
+            TahoeInputContainer(highlighted: isFocused, height: 32) {
                 TextField(isFocused ? "" : meta.title, text: $draft)
                     .textFieldStyle(.plain)
                     .font(Theme.Typography.body())
@@ -615,7 +612,7 @@ private struct UniversalDecimalField: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 116)
+            .frame(width: ConfigTableLayout.inputWidth)
         }
         .frame(maxWidth: .infinity)
     }
@@ -753,16 +750,7 @@ private struct ConfigurationStrategyCard: View {
         )
 
         Card {
-            HStack(alignment: .center, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(strategy.rawValue)
-                        .font(Theme.Typography.cardHeroTitle)
-                        .foregroundStyle(Theme.ink)
-                    Text(strategy.title)
-                        .font(Theme.Typography.secondary())
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 16)
+            StrategyHeader(strategy: strategy) {
                 if !allStocks.isEmpty {
                     filterDropdown(stocks: allStocks)
                     Text("·")
@@ -775,9 +763,7 @@ private struct ConfigurationStrategyCard: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, Theme.inset)
-            .frame(minHeight: 52)
-            Divider()
+            RowDivider()
 
             ConfigurationHeader(strategy: strategy)
             if allStocks.isEmpty {
@@ -827,7 +813,7 @@ private struct ConfigurationStrategyCard: View {
                         Button("删除关注标的…", role: .destructive) { onRequestRemove(stock) }
                     }
                     if index < filteredStocks.count - 1 {
-                        Divider()
+                        RowDivider().padding(.horizontal, Theme.inset)
                     }
                 }
             }
@@ -867,7 +853,7 @@ enum ConfigTableLayout {
     }
 
     static var minimumPageWidth: CGFloat {
-        minimumRowWidth + Theme.inset * 2 + 60
+        minimumRowWidth + (Theme.inset + Theme.pageInset) * 2
     }
 }
 
@@ -877,7 +863,7 @@ private struct ConfigurationHeader: View {
         VStack(spacing: 0) {
             HStack(spacing: ConfigTableLayout.spacing) {
                 Text("标的").frame(width: ConfigTableLayout.symbolWidth, alignment: .leading)
-                Text("启用").frame(width: ConfigTableLayout.enabledWidth, alignment: .leading)
+                Text("启用").frame(width: ConfigTableLayout.enabledWidth)
                 ForEach(["最低行权价", "最高行权价", "最短 DTE", "最长 DTE"], id: \.self) { column in
                     let required = (strategy == .csp && column == "最高行权价") || (strategy == .cc && column == "最低行权价")
                     HStack(spacing: 2) {
@@ -886,6 +872,7 @@ private struct ConfigurationHeader: View {
                             Text("*").font(Theme.Typography.secondary(.semibold)).foregroundStyle(Theme.accent)
                         }
                     }
+                    .frame(width: ConfigTableLayout.inputWidth)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Color.clear.frame(width: ConfigTableLayout.actionWidth, height: 1)
@@ -898,7 +885,7 @@ private struct ConfigurationHeader: View {
             .background {
                 Rectangle().fill(Theme.subtle)
             }
-            Divider()
+            RowDivider()
         }
     }
 }
@@ -973,7 +960,7 @@ private struct ConfigurationRow: View {
                             .accessibilityLabel("请先填写\(requiredFieldTitle)后再开启 \(code) \(strategy.rawValue)")
                         }
                     }
-                    .frame(width: ConfigTableLayout.enabledWidth, alignment: .leading)
+                    .frame(width: ConfigTableLayout.enabledWidth)
                 parameter("最低行权价", text: $settings.minStrike, showGuidedHint: showGuidedHint)
                 parameter("最高行权价", text: $settings.maxStrike, showGuidedHint: showGuidedHint)
                 parameter("最短 DTE", text: $settings.minDTE, showGuidedHint: showGuidedHint)
@@ -1019,7 +1006,7 @@ private struct ConfigurationRow: View {
                 .frame(width: ConfigTableLayout.actionWidth, alignment: .trailing)
             }
             .padding(.horizontal, Theme.inset)
-            .frame(minHeight: 72)
+            .frame(minHeight: 68)
 
             if expanded {
                 Divider()
@@ -1195,7 +1182,7 @@ private struct ConfigurationRow: View {
         let isWarning = isRequired && showGuidedHint
         let isFocused = focusedField == label
         let disabledOpacity: Double = colorScheme == .dark ? 0.68 : 0.55
-        return TahoeInputContainer(borderColor: isWarning ? Theme.warning : nil, height: 32) {
+        return TahoeInputContainer(highlighted: isFocused, borderColor: isWarning ? Theme.warning : nil, height: 32) {
             RoundedInput(
                 placeholder: placeholder,
                 text: text,
@@ -1254,7 +1241,7 @@ private struct OverrideDecimalField: View {
                 Text(meta.title).font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                 InfoPopoverButton(title: meta.title, description: meta.description)
             }
-            TahoeInputContainer(highlighted: value != nil, height: 32) {
+            TahoeInputContainer(highlighted: isFocused || value != nil, height: 32) {
                 TextField(isFocused ? "" : "跟随 \(formatDecimal(fallback * scale))", text: $draft)
                     .textFieldStyle(.plain)
                     .font(Theme.Typography.body(value != nil ? .medium : .regular))

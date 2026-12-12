@@ -133,7 +133,7 @@ struct OptionDisplayRow: Identifiable, Equatable {
     var rvValue: Double? = nil
     var coverageSummary: String? = nil
     var coverageMaxContracts: Int? = nil
-    // Format only cells requested by Table, rather than every off-screen contract.
+    // Format only cells requested by the lazy stack, rather than every off-screen contract.
     private func money(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...2))) }
     private func percent(_ value: Double) -> String { value.formatted(.percent.precision(.fractionLength(2))) }
     var price: String { money(spot) }
@@ -178,7 +178,7 @@ struct OptionDisplayRow: Identifiable, Equatable {
     }
 }
 
-// Keep presentation linear in the visible contracts; the native Table owns scrolling/reuse.
+// Keep presentation linear in the visible contracts; LazyVStack owns row creation.
 enum OptionPresentation {
     static func statusBadge(
         record: MarketRecord,
@@ -238,13 +238,15 @@ enum OptionPresentation {
     static func tableHeight(rowCount: Int, rowHeight: CGFloat = defaultRowHeight) -> CGFloat {
         let visible = min(max(0, rowCount), maxUnscrolledRows)
         guard visible > 0 else { return headerHeight }
-        return CGFloat(visible) * rowHeight + headerHeight + 8
+        return CGFloat(visible) * rowHeight + headerHeight
     }
 }
 
 struct OptionsCard: View {
     @EnvironmentObject private var store: AppStore
     let strategy: Strategy
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @ViewState<Set<String>> private var expanded = []
     @ViewState<String?> private var hoveredRowID = nil
     @ViewState<Bool> private var reasonsExpanded = false
@@ -283,15 +285,25 @@ struct OptionsCard: View {
             record.result.map { OptionPresentation.rows(result: $0, strategy: strategy, expanded: expanded, changes: record.changes) } ?? []
         }
         Card {
-            StrategyHeader(strategy: strategy, detail: "\(rows.filter { $0.rank != nil }.count) 个推荐 · \(stocks.count) 个已启用标的 · \(store.market.currency)")
-            Divider()
+            StrategyHeader(strategy: strategy) {
+                Text("\(rows.filter { $0.rank != nil }.count) 个推荐 · \(stocks.count) 个已启用标的 · \(store.market.currency)")
+                    .font(Theme.Typography.secondary())
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
             if !rows.isEmpty {
                 optionsTable(rows)
                 if rows.count > OptionPresentation.maxUnscrolledRows {
                     Text("\(rows.count) 条合约 · 在表格内滚动查看")
-                        .font(Theme.Typography.micro()).foregroundStyle(.secondary).padding(.horizontal, Theme.inset).padding(.vertical, 8)
+                        .font(Theme.Typography.micro())
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Theme.inset)
+                        .padding(.vertical, 8)
+                        .background(Theme.subtle)
                 }
             } else {
+                RowDivider()
                 emptyState(stocks: stocks, record: record)
             }
             if !store.preview, let result = record.result {
@@ -308,17 +320,20 @@ struct OptionsCard: View {
         }
     }
     private func optionsTable(_ rows: [OptionDisplayRow]) -> some View {
-        let scrollable = rows.count > OptionPresentation.maxUnscrolledRows
-        return VStack(spacing: 0) {
-            optionsTableHeader
-            Divider().overlay(Theme.divider)
-            if scrollable {
+        Group {
+            if rows.count > OptionPresentation.maxUnscrolledRows {
+                // Keep the header inside the same viewport as the rows, including with a persistent scrollbar.
                 ScrollView(.vertical) {
+                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        Section { optionsTableRows(rows) } header: { optionsTableHeader }
+                    }
+                }
+                .frame(height: OptionPresentation.tableHeight(rowCount: rows.count))
+            } else {
+                VStack(spacing: 0) {
+                    optionsTableHeader
                     optionsTableRows(rows)
                 }
-                .frame(height: CGFloat(OptionPresentation.maxUnscrolledRows) * OptionPresentation.defaultRowHeight)
-            } else {
-                optionsTableRows(rows)
             }
         }
         .background(Theme.panel)
@@ -326,9 +341,13 @@ struct OptionsCard: View {
         .accessibilityLabel("\(store.market.title) \(strategy.rawValue) 合约")
     }
 
+    private var standardNumberColor: Color {
+        contrast == .increased ? Theme.ink : Theme.ink.opacity(0.76)
+    }
+
     private var optionsTableHeader: some View {
-        HStack(spacing: 8) {
-            headerCell("标的 / 现价", minWidth: 136, alignment: .leading)
+        HStack(spacing: 6) {
+            headerCell("标的 / 现价", minWidth: 132, alignment: .leading)
             headerCell("到期日", minWidth: 62)
             headerCell("行权价", minWidth: 68)
             headerCell("每手净权利金", minWidth: 88)
@@ -339,9 +358,11 @@ struct OptionsCard: View {
             headerCell("距上次推荐变化", minWidth: 96)
             Color.clear.frame(width: 24, height: 1)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Theme.inset)
         .frame(height: OptionPresentation.headerHeight)
         .background(Theme.subtle)
+        .overlay(alignment: .top) { RowDivider() }
+        .overlay(alignment: .bottom) { RowDivider() }
     }
 
     private func headerCell(_ title: String, minWidth: CGFloat, alignment: Alignment = .trailing) -> some View {
@@ -353,13 +374,13 @@ struct OptionsCard: View {
     }
 
     private func optionsTableRows(_ rows: [OptionDisplayRow]) -> some View {
-        LazyVStack(spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                optionRowView(row)
-                if index < rows.count - 1 {
-                    Divider().overlay(Theme.divider)
+        ForEach(rows) { row in
+            optionRowView(row)
+                .overlay(alignment: .top) {
+                    if row.id != rows.first?.id {
+                        RowDivider().padding(.horizontal, Theme.inset)
+                    }
                 }
-            }
         }
     }
 
@@ -379,33 +400,48 @@ struct OptionsCard: View {
         let rowBg: Color = isInspected
             ? Theme.selection
             : (hoveredRowID == row.id ? Theme.hoverFill : (row.child ? Theme.subtle : Theme.panel))
-        return HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+        return HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Group {
                     if let rank = row.rank {
                         Text("#\(rank)")
                             .font(Theme.Typography.micro(.semibold))
                             .monospacedDigit()
                             .foregroundStyle(Theme.accent)
                             .accessibilityLabel("推荐第 \(rank) 位")
+                    } else {
+                        Color.clear.frame(height: 1)
                     }
+                }
+                .frame(width: 16, alignment: .leading)
+                VStack(alignment: .leading, spacing: 4) {
                     Text(row.child ? "其他候选 \(row.childIndex)" : row.symbol)
                         .font(row.child ? Theme.Typography.secondary() : (row.rank != nil ? Theme.Typography.title() : Theme.Typography.body(.semibold)))
                         .foregroundStyle(row.child ? .secondary : Theme.ink)
+                    if row.child {
+                        Text("同标的 · \(row.symbol)")
+                    } else {
+                        HStack(spacing: 4) {
+                            if let name = row.name, !name.isEmpty {
+                                Text(name).truncationMode(.tail).help(name)
+                            }
+                            Text(row.currencySymbol + row.price).layoutPriority(1)
+                        }
+                    }
                 }
-                Text(row.child ? "同标的 · \(row.symbol)" : [row.name, row.currencySymbol + row.price].compactMap { $0 }.joined(separator: " · "))
-                    .font(Theme.Typography.micro())
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .lineLimit(1)
+                .font(Theme.Typography.micro())
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
             }
             .help(row.explanation)
-            .padding(.leading, row.child ? 12 : 0)
-            .frame(minWidth: 136, maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 132, maxWidth: .infinity, alignment: .leading)
 
             Text(row.expiryLabel)
+                .monospacedDigit()
+                .lineLimit(1)
                 .font(row.child ? Theme.Typography.secondary() : Theme.Typography.body())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(row.child ? .secondary : standardNumberColor)
                 .help(row.expiry)
                 .accessibilityLabel(row.expiry)
                 .frame(minWidth: 62, maxWidth: .infinity, alignment: .trailing)
@@ -423,8 +459,7 @@ struct OptionsCard: View {
             heroNumber(
                 row.yield,
                 font: row.child ? Theme.Typography.secondary() : (row.rank != nil ? Theme.Typography.metricHero : Theme.Typography.title()),
-                emphasized: !row.child,
-                accent: row.rank != nil
+                emphasized: !row.child
             )
             .frame(minWidth: 84, maxWidth: .infinity, alignment: .trailing)
 
@@ -438,6 +473,7 @@ struct OptionsCard: View {
                 .frame(minWidth: 86, maxWidth: .infinity, alignment: .trailing)
 
             Text(row.change)
+                .monospacedDigit()
                 .font(Theme.Typography.secondary(highlight ? .medium : .regular))
                 .foregroundStyle(highlight ? Theme.accent : .secondary)
                 .lineLimit(1)
@@ -464,7 +500,7 @@ struct OptionsCard: View {
             }
             .frame(width: 24, alignment: .center)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Theme.inset)
         .frame(minHeight: OptionPresentation.defaultRowHeight)
         .background(rowBg)
         .contentShape(Rectangle())
@@ -476,7 +512,7 @@ struct OptionsCard: View {
             }
         }
         .onTapGesture {
-            withAnimation(.easeOut(duration: 0.18)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                 if store.inspectedOption?.id == row.id {
                     store.inspectedOption = nil
                 } else {
@@ -486,10 +522,10 @@ struct OptionsCard: View {
         }
     }
 
-    private func heroNumber(_ value: String, font: Font, emphasized: Bool, accent: Bool = false) -> some View {
+    private func heroNumber(_ value: String, font: Font, emphasized: Bool) -> some View {
         Text(value)
             .font(font)
-            .foregroundStyle(accent ? Theme.ink : (emphasized ? Theme.ink : .secondary))
+            .foregroundStyle(emphasized ? Theme.ink : .secondary)
             .monospacedDigit()
             .lineLimit(1)
             .contentTransition(.numericText())
@@ -497,7 +533,7 @@ struct OptionsCard: View {
     private func secondaryNumber(_ value: String, child: Bool) -> some View {
         Text(value)
             .font(child ? Theme.Typography.secondary() : Theme.Typography.body())
-            .foregroundStyle(.secondary)
+            .foregroundStyle(child ? .secondary : standardNumberColor)
             .monospacedDigit()
             .lineLimit(1)
             .contentTransition(.numericText())
@@ -722,7 +758,7 @@ private struct ScreeningReasonsSection: View {
         var line = AttributedString()
         if let subject = group.subject {
             var code = AttributedString(subject)
-            code.font = Theme.Typography.mono(11.5, weight: .medium)
+            code.font = Theme.Typography.mono(12, weight: .medium)
             code.foregroundColor = Theme.ink
             line.append(code)
             var sep = AttributedString("：")
@@ -762,15 +798,9 @@ struct OptionInspectorDrawer: View {
                         Text(row.child ? "其他候选" : "合约详情")
                             .font(Theme.Typography.micro(.medium))
                             .foregroundStyle(Theme.accent)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(Theme.selection)
-                            )
                     }
                     Text(row.normalizedContractCode)
-                        .font(Theme.Typography.mono(11.5))
+                        .font(Theme.Typography.mono(12))
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                         .lineLimit(1)
@@ -778,7 +808,7 @@ struct OptionInspectorDrawer: View {
                 Spacer(minLength: 8)
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(Theme.Typography.micro(.semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
@@ -788,18 +818,19 @@ struct OptionInspectorDrawer: View {
                 .help("关闭详情（Esc）")
                 .accessibilityLabel("关闭合约详情")
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, Theme.inset)
             .padding(.vertical, 14)
 
             Divider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 22) {
                     kpiGrid
+                    RowDivider()
 
                     VStack(alignment: .leading, spacing: 8) {
                         sectionHeader("盘口与费用拆解")
-                        VStack(spacing: 7) {
+                        VStack(spacing: 10) {
                             kvRow("到期日", row.expiryDetailLabel)
                             kvRow("行权价 / 现价", "\(row.currencySymbol)\(row.strike) / \(row.currencySymbol)\(row.price)")
                             kvRow("买一 / 卖一", row.quoteDetailLabel)
@@ -823,16 +854,6 @@ struct OptionInspectorDrawer: View {
                                     .monospacedDigit()
                                     .foregroundStyle(Theme.accent)
                             }
-                            GeometryReader { geo in
-                                let normalized = min(1.0, max(0.15, (ratio - 0.6) / 1.2))
-                                ZStack(alignment: .leading) {
-                                    Capsule(style: .continuous).fill(Theme.segmentTrack)
-                                    Capsule(style: .continuous)
-                                        .fill(Theme.accent)
-                                        .frame(width: geo.size.width * normalized)
-                                }
-                            }
-                            .frame(height: 4)
                         }
                     }
 
@@ -851,15 +872,7 @@ struct OptionInspectorDrawer: View {
                                 .textSelection(.enabled)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(11)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Theme.subtle)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(Theme.divider, lineWidth: 0.75)
-                        )
+                        .lineSpacing(3)
                     }
 
                     if !row.explanation.isEmpty {
@@ -871,19 +884,11 @@ struct OptionInspectorDrawer: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(11)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(Theme.subtle)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .strokeBorder(Theme.divider, lineWidth: 0.75)
-                                )
+                                .lineSpacing(3)
                         }
                     }
                 }
-                .padding(18)
+                .padding(Theme.inset)
             }
 
             Divider()
@@ -905,10 +910,10 @@ struct OptionInspectorDrawer: View {
                 .buttonStyle(.lynxSecondary)
                 .controlSize(.regular)
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, Theme.inset)
             .padding(.vertical, 13)
         }
-        .frame(width: 348)
+        .frame(width: 368)
         .frame(maxHeight: .infinity)
         .background(Theme.panel)
         .overlay(alignment: .leading) {
@@ -927,24 +932,16 @@ struct OptionInspectorDrawer: View {
     }
 
     private var kpiGrid: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 16) {
+            GridRow {
                 kpiCell(title: "持有期收益率", value: row.yield)
-                Rectangle().fill(Theme.divider).frame(width: 1)
                 kpiCell(title: "年化收益率", value: row.annual)
             }
-            Divider()
-            HStack(spacing: 0) {
+            GridRow {
                 kpiCell(title: "每手净权利金", value: row.currencySymbol + row.premium)
-                Rectangle().fill(Theme.divider).frame(width: 1)
                 kpiCell(title: row.strategy == .csp ? "接货安全折价" : "上行空间", value: row.distance)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Theme.divider, lineWidth: 1)
-        )
     }
 
     private func kpiCell(title: String, value: String) -> some View {
@@ -958,14 +955,12 @@ struct OptionInspectorDrawer: View {
                 .monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
     }
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(Theme.Typography.micro(.semibold))
-            .foregroundStyle(.secondary)
+            .font(Theme.Typography.body(.semibold))
+            .foregroundStyle(Theme.ink)
     }
 
     private func kvRow(_ label: String, _ value: String) -> some View {
