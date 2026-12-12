@@ -95,6 +95,7 @@ public struct Preferences: Codable, Equatable, Sendable {
     public var recommendationNotifications = false
     public var connectionNotifications = false
     public var onboardingCompleted: Bool? = nil
+    public var keepInMenuBarOnClose = true
     public var closeReminderShown = false
     public var appearance: AppearanceMode = .system
     public var autoInstallUpdatesOnIdle = false
@@ -106,6 +107,7 @@ public struct Preferences: Codable, Equatable, Sendable {
         recommendationNotifications = try container.decodeIfPresent(Bool.self, forKey: .recommendationNotifications) ?? false
         connectionNotifications = try container.decodeIfPresent(Bool.self, forKey: .connectionNotifications) ?? false
         onboardingCompleted = try container.decodeIfPresent(Bool.self, forKey: .onboardingCompleted)
+        keepInMenuBarOnClose = try container.decodeIfPresent(Bool.self, forKey: .keepInMenuBarOnClose) ?? true
         closeReminderShown = try container.decodeIfPresent(Bool.self, forKey: .closeReminderShown) ?? false
         appearance = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearance) ?? .system
         autoInstallUpdatesOnIdle = try container.decodeIfPresent(Bool.self, forKey: .autoInstallUpdatesOnIdle) ?? false

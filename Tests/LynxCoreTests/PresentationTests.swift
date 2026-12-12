@@ -283,6 +283,47 @@ private func presentationResult(stocks: Int, contracts: Int, strategy: Strategy 
     #expect(menuLive.tone == .success && menuLive.text.hasPrefix("开市"))
 }
 
+@Test @MainActor func mainWindowCloseUsesSavedPreferenceAndIgnoresOtherWindows() async throws {
+    _ = NSApplication.shared
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("configuration.json")
+    let initial = AppStore(preview: false, configurationURL: url)
+    #expect(initial.preferences.keepInMenuBarOnClose)
+    initial.preference(\.keepInMenuBarOnClose).wrappedValue = false
+
+    let store = AppStore(preview: false, configurationURL: url)
+    try #require(!store.preferences.keepInMenuBarOnClose)
+    var exits = 0
+    store.terminateApp = { exits += 1 }
+    let main = NSWindow()
+    main.isReleasedWhenClosed = false
+    main.contentView = NSHostingView(rootView: WindowChromeConfigurator().environmentObject(store))
+    main.contentView?.layoutSubtreeIfNeeded()
+    let other = NSWindow()
+    other.isReleasedWhenClosed = false
+    other.title = "Lynx"
+    other.close()
+    await Task.yield()
+    #expect(exits == 0)
+    main.close()
+    await Task.yield()
+    #expect(exits == 1)
+    #expect(!store.preferences.closeReminderShown)
+
+    store.preference(\.keepInMenuBarOnClose).wrappedValue = true
+    store.preference(\.closeReminderShown).wrappedValue = true
+    let reopened = AppStore(preview: false, configurationURL: url)
+    try #require(reopened.preferences.closeReminderShown)
+    #expect(reopened.preferences.keepInMenuBarOnClose)
+    reopened.terminateApp = { exits += 1 }
+    reopened.mainWindowDidClose()
+    #expect(exits == 1)
+    reopened.preference(\.keepInMenuBarOnClose).wrappedValue = false
+    reopened.mainWindowDidClose()
+    #expect(exits == 2)
+}
+
 @Test @MainActor func mainWindowOuterFrameReachesExactMinimum1180x720() {
     _ = NSApplication.shared
     let store = AppStore(preview: true)

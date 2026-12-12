@@ -125,6 +125,7 @@ import Testing
     try Data(legacyJSON.utf8).write(to: file.url)
     let legacy = try file.load()
     #expect(legacy.preferences?.appearance == .system)
+    #expect(legacy.preferences?.keepInMenuBarOnClose == true)
     #expect(legacy.effectivePlugins.futuOpenD.enabled == true)
     #expect(legacy.effectivePlugins.futuOpenD.port == 12345)
 
