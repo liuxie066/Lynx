@@ -32,7 +32,7 @@ struct ExtensionsPage: View {
                             }.font(Theme.Typography.secondary()).foregroundStyle(Theme.accent)
                                 .padding(.horizontal, 9).padding(.vertical, 5).background(Theme.subtle, in: Capsule())
                             if store.dayuInstallState.installation != nil {
-                                Toggle("启用", isOn: Binding(get: { store.dayuFilings.enabled }, set: store.setDayuEnabled))
+                                Toggle("启用", isOn: Binding(get: { store.dayuFilings.enabled }, set: { store.setDayuEnabled($0) }))
                                     .toggleStyle(.switch).disabled(locked)
                             }
                         }
