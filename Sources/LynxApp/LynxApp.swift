@@ -617,20 +617,62 @@ extension ButtonStyle where Self == LynxButtonStyle {
 struct HoverTextButtonStyle: ButtonStyle {
     var horizontalPadding: CGFloat = 6
     var verticalPadding: CGFloat = 3
+    var highlightsIcon = false
+    var cardRadius: CGFloat? = nil
     @Environment(\.isEnabled) private var isEnabled
     @ViewState<Bool> private var hovered = false
 
+    static var icon: Self {
+        Self(horizontalPadding: 0, verticalPadding: 0, highlightsIcon: true)
+    }
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, verticalPadding)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isEnabled && (hovered || configuration.isPressed) ? Theme.hoverFill : .clear)
-            )
-            .opacity(configuration.isPressed ? 0.78 : (isEnabled ? 1 : 0.45))
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .onHover { hovered = $0 }
+        let active = isEnabled && (hovered || configuration.isPressed)
+        let shape = RoundedRectangle(cornerRadius: cardRadius ?? 6, style: .continuous)
+        Group {
+            if highlightsIcon {
+                configuration.label.foregroundStyle(active ? Theme.ink : Color.secondary)
+            } else {
+                configuration.label
+            }
+        }
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, verticalPadding)
+        .background(shape.fill(active && cardRadius == nil ? Theme.hoverFill : .clear))
+        .overlay {
+            if active && cardRadius != nil {
+                shape.fill(Theme.hoverFill).allowsHitTesting(false)
+            }
+        }
+        .opacity(!isEnabled ? 0.45 : (configuration.isPressed ? 0.78 : 1))
+        .contentShape(shape)
+        .onHover { hovered = $0 }
+    }
+}
+
+struct HoverDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                configuration.isExpanded.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
+                        .font(Theme.Typography.disclosureChevron)
+                        .frame(width: 12)
+                        .accessibilityHidden(true)
+                    configuration.label
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 24)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(HoverTextButtonStyle.icon)
+            .accessibilityValue(configuration.isExpanded ? "已展开" : "已收起")
+            if configuration.isExpanded {
+                configuration.content
+            }
+        }
     }
 }
 
@@ -1314,7 +1356,7 @@ struct RootView: View {
             HStack(spacing: 8) {
                 SidebarPageIcon(
                     page: page,
-                    color: page == .extensions ? Theme.accent.opacity(controlActiveState == .inactive ? 0.65 : 1) : (isSelected && controlActiveState != .inactive ? Theme.accent : Color.secondary)
+                    color: isSelected && controlActiveState != .inactive ? Theme.accent : Color.secondary
                 )
                 Text(page.rawValue)
                     .font(Theme.Typography.body(isSelected ? .medium : .regular))
@@ -1921,69 +1963,69 @@ struct LynxMenu: View {
                 .background(isError ? Theme.errorBackground : Theme.warningBackground)
             }
 
-            Theme.divider.frame(height: 1)
+            VStack(spacing: 12) {
+                ForEach(Strategy.allCases) { strategy in
+                    let rows = MenuBarPresentation.topCandidates(record: activeRecord, strategy: strategy)
+                    let total = MenuBarPresentation.totalCandidateCount(record: activeRecord, strategy: strategy)
+                    Card {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(strategy.rawValue)
+                                .font(Theme.Typography.title())
+                                .foregroundStyle(Theme.ink)
+                            Text(strategy.title)
+                            Spacer(minLength: 8)
+                            Text(MenuBarPresentation.sectionMeta(market: selectedMarket, totalCount: total))
+                                .monospacedDigit()
+                        }
+                        .font(Theme.Typography.micro())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .frame(height: 36)
 
-            // ② Main body: CSP Top 3 & CC Top 3
-            ForEach(Strategy.allCases) { strategy in
-                let rows = MenuBarPresentation.topCandidates(record: activeRecord, strategy: strategy)
-                let totalCount = MenuBarPresentation.totalCandidateCount(record: activeRecord, strategy: strategy)
+                        RowDivider().padding(.horizontal, 14)
 
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(strategy.rawValue)
-                            .font(Theme.Typography.body(.semibold))
-                            .foregroundStyle(Theme.ink)
-                        Text(strategy.title)
-                            .font(Theme.Typography.micro())
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 8)
-                        Text(MenuBarPresentation.sectionMeta(market: selectedMarket, totalCount: totalCount))
-                            .font(Theme.Typography.micro())
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 7)
-                    .background(Theme.subtle)
-
-                    Theme.divider.frame(height: 1)
-
-                    if rows.isEmpty {
-                        Text(MenuBarPresentation.emptyStateText)
-                            .font(Theme.Typography.secondary())
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .padding(.horizontal, 16)
-                    } else {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                                MenuBarCandidateRow(rank: index + 1, row: row) {
-                                    openMainOptions(market: selectedMarket)
-                                }
-                                if index < rows.count - 1 {
-                                    Theme.divider
-                                        .frame(height: 1)
-                                        .padding(.leading, 42)
-                                        .padding(.trailing, 16)
+                        if rows.isEmpty {
+                            Text(MenuBarPresentation.emptyStateText)
+                                .font(Theme.Typography.secondary())
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 16)
+                        } else {
+                            MenuBarColumns(row: nil)
+                                .padding(.horizontal, 14)
+                                .frame(height: 26)
+                            VStack(spacing: 0) {
+                                ForEach(rows) { row in
+                                    Button {
+                                        openMainOptions(market: selectedMarket)
+                                    } label: {
+                                        MenuBarColumns(row: row)
+                                            .frame(height: 34)
+                                    }
+                                    .buttonStyle(HoverTextButtonStyle(horizontalPadding: 7, verticalPadding: 0))
+                                    .padding(.horizontal, 7)
+                                    .help("\(row.symbol) \(row.name ?? "")\n到期 \(row.expiryDetailLabel) · 行权 \(row.currencySymbol)\(row.strike) · 净权 \(row.currencySymbol)\(row.premium)")
+                                    .accessibilityLabel("\(row.symbol) \(row.name ?? "")，到期 \(row.expiry)，行权价 \(row.strike)，净权利金 \(row.premium)，收益率 \(row.yield)，年化 \(row.annual)")
                                 }
                             }
+                            .padding(.bottom, 6)
                         }
                     }
-
-                    Theme.divider.frame(height: 1)
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.top, shouldShowOpenDFaultBanner ? 10 : 0)
 
-            // ③ Native macOS menu-action footer: unmistakable full-row clickable menu items
-            VStack(spacing: 2) {
-                MenuBarActionRow(symbol: "macwindow", title: "打开 Lynx 主窗口", shortcut: "⌘0") {
+            HStack {
+                MenuBarActionRow(symbol: "macwindow", title: "打开 Lynx", shortcut: "⌘0") {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 .keyboardShortcut("0", modifiers: .command)
 
-                MenuBarActionRow(symbol: "power", title: "退出 Lynx", shortcut: "⌘Q") {
+                Spacer()
+
+                MenuBarActionRow(symbol: "power", title: "退出", shortcut: "⌘Q") {
                     store.stop()
                     NSApp.terminate(nil)
                 }
@@ -1993,7 +2035,7 @@ struct LynxMenu: View {
             .padding(.vertical, 6)
         }
         .frame(width: 392)
-        .background(Theme.panel)
+        .background(Theme.canvas)
         .preferredColorScheme(store.preferences.appearance.colorScheme)
         .environment(\.lynxElevationProfile, Theme.elevation)
         .onAppear {
@@ -2022,7 +2064,6 @@ private struct MenuBarActionRow: View {
                 Text(title)
                     .font(Theme.Typography.body())
                     .foregroundStyle(Theme.ink)
-                Spacer(minLength: 8)
                 Text(shortcut)
                     .font(Theme.Typography.secondary())
                     .foregroundStyle(Color.secondary.opacity(hovered ? 0.85 : 0.6))
@@ -2030,7 +2071,6 @@ private struct MenuBarActionRow: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 30)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(hovered ? Theme.hoverFill : .clear)
@@ -2055,70 +2095,36 @@ private struct MenuBarMarketPicker: View {
     }
 }
 
-private struct MenuBarCandidateRow: View {
-    let rank: Int
-    let row: OptionDisplayRow
-    let action: () -> Void
-    @ViewState<Bool> private var hovered = false
+private struct MenuBarColumns: View {
+    let row: OptionDisplayRow?
+
+    private var expiry: String {
+        guard let row else { return "到期" }
+        let parts = row.expiry.split(separator: "-")
+        return parts.count == 3 ? parts.suffix(2).joined(separator: "/") : row.expiry
+    }
 
     var body: some View {
-        Button(action: action) {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("#\(rank)")
-                            .font(Theme.Typography.micro(.semibold))
-                            .foregroundStyle(Theme.accent)
-                            .monospacedDigit()
-                            .frame(width: 20, alignment: .leading)
-                        Text(row.symbol)
-                            .font(Theme.Typography.body(.semibold))
-                            .foregroundStyle(Theme.ink)
-                            .monospacedDigit()
-                        if let name = row.name, !name.isEmpty {
-                            Text(name)
-                                .font(Theme.Typography.secondary())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                    }
-                    Text("\(row.expiryLabel) · 行权 \(row.currencySymbol)\(row.strike) · 净权 \(row.currencySymbol)\(row.premium)")
-                        .font(Theme.Typography.micro())
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .padding(.leading, 26)
-                }
+        HStack(spacing: 6) {
+            Text(row?.symbol ?? "标的")
+                .font(row == nil ? Theme.Typography.micro() : Theme.Typography.body(.semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
-
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(row.yield)
-                        .font(Theme.Typography.metricHero)
-                        .foregroundStyle(Theme.ink)
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                    Text("年化 \(row.annual)")
-                        .font(Theme.Typography.micro())
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                }
-                .fixedSize()
-
-                Image(systemName: "chevron.right")
-                    .font(Theme.Typography.disclosureChevron)
-                    .foregroundStyle(Color.secondary.opacity(hovered ? 0.85 : 0.42))
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(hovered ? Theme.hoverFill : Color.clear)
-            .contentShape(Rectangle())
+            Text(expiry)
+                .frame(width: 45, alignment: .trailing)
+            Text(row?.strike ?? "行权价")
+                .frame(width: 64, alignment: .trailing)
+            Text(row?.yield ?? "收益率")
+                .font(row == nil ? Theme.Typography.micro() : Theme.Typography.metricHero)
+                .frame(width: 71, alignment: .trailing)
+            Text(row?.annual ?? "年化")
+                .frame(width: 67, alignment: .trailing)
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
+        .font(row == nil ? Theme.Typography.micro() : Theme.Typography.secondary())
+        .foregroundStyle(row == nil ? Color.secondary : Theme.ink)
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .contentShape(Rectangle())
     }
 }
 

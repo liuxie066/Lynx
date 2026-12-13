@@ -33,7 +33,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 | Token | 浅色模式（Light） | 深色模式（Dark） | 语义用途 |
 | --- | --- | --- | --- |
 | `Theme.canvas` | `#F5F5F7` | `#1B1C1E` | 主内容区画布底色、引导页底色 |
-| `Theme.panel` | `#FFFFFF` | `#242528` | 卡片底色、菜单栏 Popover 底色、悬浮 Toast 底色 |
+| `Theme.panel` | `#FFFFFF` | `#242528` | 卡片底色、悬浮 Toast 底色 |
 | `Theme.sidebar` | `#F2F2F4` | `#1F2023` | 侧栏退化不透明底色（开启「减少透明度」时替代毛玻璃） |
 | `Theme.subtle` | `#F8F8FA` | `#2B2C30` | 表头、展开子行、次级下沉分组、Popover 区块头/底栏、禁用输入框底色 |
 | `Theme.inputBackground` | `#FAFAFB` | `#1B1C1F` | 自定义输入框容器底色（`TahoeInputContainer`） |
@@ -237,10 +237,10 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
   - **推荐排名与变化语义**：Top 3 展示 `#1/#2/#3`（`11pt .semibold Theme.accent`）；「新增 / 上升 n 位」用 `Theme.accent` 强调，其余保持 `.secondary`。
 
 ### 6.5 状态栏快捷监控面板（`LynxMenu`）
-- 采用 `.menuBarExtraStyle(.window)`，固定宽度 **`392pt`**，统一 `Theme.panel` 底色，**零嵌套卡片**，采用「单行聚焦顶栏 + Top 3 核心榜单 + 原生菜单行底栏」极简三段式结构：
+- 采用 `.menuBarExtraStyle(.window)`，固定宽度 **`392pt`**，使用 `Theme.canvas` 底色。
   1. **单行聚焦顶栏**：顶部 `14pt`、底部 `12pt`、水平 `16pt`；左侧 `[美股 | 港股]` 紧凑胶囊切换（总高 `26pt`、滑块物理平移 + 未选中项 `Theme.hoverFill` 悬停，自动/手动时段说明收进 `.help()` 悬浮提示），右侧状态徽章（含时间或刷新进度）+ 紧凑 `26×26pt` `arrow.clockwise` 刷新图标按钮；移除低频「刷新间隔」与常驻 OpenD 版本号噪音，仅在 OpenD 断连或异常时在顶栏下方条件浮现紧凑告警条与「重检」按钮。
-  2. **主体双区（CSP Top 3 & CC Top 3）**：复用 `OptionPresentation` 排序与币种，每行左侧 `#排名（11pt .semibold Theme.accent）+ 标的（13pt .semibold）/名称 + 到期/行权/净权（11pt）`，右侧突出持有期收益率（`15pt .semibold`）+ 次行年化（`11pt .secondary`）+ 轻量化 `chevron.right` 跳转提示；同组行间采用左缩进 `42pt`（对齐标的代码）、右缩进 `16pt` 的细分隔线，与通栏分区线拉开层级；悬停统一使用 `Theme.hoverFill`，点击直达主窗口「期权雷达」页并定位对应市场；无推荐时居中显示 **`暂无推荐标的`**（`12pt`，`padding(.vertical, 16)`）。
-  3. **原生菜单行底栏（`MenuBarActionRow`）**：外边距 `8pt / 6pt`、行高 `30pt`、圆角 `6pt`，包含 `打开 Lynx 主窗口（⌘0）` 与 `退出 Lynx（⌘Q）` 两条标准 macOS 菜单项（左侧图标 + 清晰正文、右侧淡色快捷键提示、整行 `Theme.hoverFill` 悬停高亮，消除操作歧义）。
+  2. **策略卡片**：CSP、CC 各用一张 `Card`，左右外边距与卡片间距均为 `12pt`。每组按期权雷达的排序展示最多三条推荐，标题右侧显示 Top 3 或实际推荐数及币种。表格按标的、到期、行权价、收益率、年化排列，标的左对齐，其余列右对齐，持有期收益率用 `metricHero` 强调。行高 `34pt`，悬停显示名称、完整到期日、行权价和净权利金，点击进入对应市场的期权雷达。空卡片只显示组头和「暂无推荐标的」。
+  3. **单行底栏**：左侧「打开 Lynx」（⌘0），右侧「退出」（⌘Q），分别提供悬停反馈。
 - **打开自动选市场**：`.onAppear` 时按 `DefaultMarketSelector`（北京时间 `08:00–20:00` 港股、`20:00–08:00` 美股，单市场关注列表自动跟随）自动定位，允许在面板内手动临时切换。
 
 ### 6.6 轻反馈（Toast）与状态切换模式
