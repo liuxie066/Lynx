@@ -421,6 +421,40 @@ struct Card<Content: View>: View {
     }
 }
 
+struct LynxStatusBadge: View {
+    let text: String
+    let color: Color
+    var busy = false
+    var compact = false
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let highContrast = contrast == .increased
+        let dark = scheme == .dark
+        let shape = Capsule(style: .circular)
+        HStack(spacing: 5) {
+            if busy {
+                ProgressView().controlSize(.mini)
+            } else {
+                Circle().fill(color).frame(width: 6, height: 6)
+            }
+            Text(text)
+                .font(compact ? Theme.Typography.micro(.medium) : Theme.Typography.secondary(.medium))
+                .foregroundStyle(highContrast ? Theme.ink : (color == Theme.success ? Color.secondary : color))
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .padding(.horizontal, compact ? 7 : 9)
+        .frame(minHeight: compact ? 21 : 24)
+        .background(shape.fill(color.opacity(dark ? 0.13 : 0.075)))
+        .overlay(shape.strokeBorder(
+            highContrast ? Color.primary.opacity(0.55) : color.opacity(dark ? 0.24 : 0.16),
+            lineWidth: highContrast ? 1 : 0.5
+        ))
+    }
+}
+
 struct SectionTitle: View {
     let text: String
 
@@ -445,6 +479,7 @@ struct RowDivider: View {
 
 struct StrategyHeader<Trailing: View>: View {
     let strategy: Strategy
+    let market: Market
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
@@ -453,7 +488,7 @@ struct StrategyHeader<Trailing: View>: View {
                 Text(strategy.rawValue)
                     .font(Theme.Typography.cardHeroTitle)
                     .foregroundStyle(Theme.ink)
-                Text(strategy.title)
+                Text("\(strategy.title) · \(market.currency)")
                     .font(Theme.Typography.secondary())
                     .foregroundStyle(.secondary)
             }
@@ -560,12 +595,14 @@ private struct LynxButtonBody: View {
 
     private var shadowIntensity: Double {
         guard isEnabled else { return 0 }
-        return configuration.isPressed ? 0.25 : 1.0
+        if configuration.isPressed { return 0.25 }
+        if variant == .secondary { return hovered ? 1.0 : 0.78 }
+        return 1.0
     }
 
     var body: some View {
         let m = metrics
-        let shape = Capsule(style: .continuous)
+        let shape = Capsule(style: .circular)
         configuration.label
             .font(m.font)
             .foregroundStyle(foregroundColor)
@@ -710,6 +747,35 @@ struct LynxDropdownOption<Value: Hashable>: Identifiable {
     var id: Value { value }
 }
 
+struct RaisedControlSurface: View {
+    let radius: CGFloat
+    let selected: Bool
+    var hovered = false
+    var strongSelection = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let highContrast = contrast == .increased
+        let top = hovered ? Theme.buttonSecondaryHoverTop : Theme.buttonSecondaryTop
+        let bottom = hovered ? Theme.buttonSecondaryHoverBottom : Theme.buttonSecondaryBottom
+        let edge = hovered ? Theme.buttonSecondaryBorderHover : Theme.buttonSecondaryBorder
+        let selectedEdge = strongSelection ? Theme.accent : Theme.selectionBorder
+        shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+            .overlay {
+                if selected { shape.fill(Theme.selection) }
+            }
+            .lynxElevation(.control, intensity: isEnabled ? (hovered ? 0.95 : 0.6) : 0)
+            .lynxTopRimHighlight(.control, in: shape)
+            .overlay(shape.strokeBorder(
+                highContrast ? (selected ? Theme.accent : Color.primary.opacity(0.55)) : (selected ? selectedEdge : edge),
+                lineWidth: selected && strongSelection ? 1.5 : (highContrast ? 1 : 0.5)
+            ))
+            .allowsHitTesting(false)
+    }
+}
+
 struct LynxDropdown<Value: Hashable>: View {
     let title: String
     @Binding var selection: Value
@@ -796,8 +862,14 @@ struct LynxDropdown<Value: Hashable>: View {
                 .frame(minHeight: compact ? 26 : 28)
                 .frame(width: resolvedFixedWidth, alignment: .leading)
             }
-            .background(shape.fill(fillColor))
-            .overlay(shape.strokeBorder(borderColor, lineWidth: contrast == .increased ? 1.0 : 0.75))
+            .background {
+                if compact && isEnabled {
+                    RaisedControlSurface(radius: 6, selected: accentActive, hovered: hovered)
+                } else {
+                    shape.fill(fillColor)
+                        .overlay(shape.strokeBorder(borderColor, lineWidth: contrast == .increased ? 1.0 : 0.75))
+                }
+            }
             .contentShape(shape)
         }
         .menuStyle(.button)
@@ -1463,8 +1535,8 @@ private struct MarketSegmentedControl: View {
     }
 
     var body: some View {
-        let trackShape = Capsule(style: .continuous)
-        let thumbShape = Capsule(style: .continuous)
+        let trackShape = Capsule(style: .circular)
+        let thumbShape = Capsule(style: .circular)
 
         HStack(spacing: 2) {
             ForEach(Array(Market.allCases.enumerated()), id: \.element.id) { index, market in
@@ -1503,8 +1575,11 @@ private struct MarketSegmentedControl: View {
                 .background {
                     if selected {
                         thumbShape
-                            .fill(isInactive ? Theme.inactiveSelection : Theme.segmentActive)
-                            .lynxElevation(.control, intensity: isInactive ? 0.35 : 1.0)
+                            .fill(LinearGradient(
+                                colors: isInactive ? [Theme.inactiveSelection] : [Theme.segmentActive, Theme.buttonSecondaryBottom],
+                                startPoint: .top, endPoint: .bottom
+                            ))
+                            .lynxElevation(.control, intensity: isInactive ? 0.35 : 0.85)
                             .overlay {
                                 if !isInactive && contrast != .increased {
                                     let topOpacity: Double = colorScheme == .dark ? 0.14 : 0.85
@@ -1757,7 +1832,19 @@ struct TahoeInputContainer<Content: View>: View {
 }
 
 enum MenuBarPresentation {
-    enum Tone: Equatable { case success, warning, error, accent, neutral }
+    enum Tone: Equatable {
+        case success, warning, error, accent, neutral
+
+        var color: Color {
+            switch self {
+            case .success: return Theme.success
+            case .warning: return Theme.warning
+            case .error: return Theme.error
+            case .accent: return Theme.accent
+            case .neutral: return .secondary
+            }
+        }
+    }
     struct StatusBadge: Equatable {
         let text: String
         let tone: Tone
@@ -1862,16 +1949,6 @@ struct LynxMenu: View {
         )
     }
 
-    private func color(for tone: MenuBarPresentation.Tone) -> Color {
-        switch tone {
-        case .success: return Theme.success
-        case .warning: return Theme.warning
-        case .error: return Theme.error
-        case .accent: return Theme.accent
-        case .neutral: return Color.secondary.opacity(0.65)
-        }
-    }
-
     private func openMainOptions(market: Market) {
         if !store.showingOnboarding {
             store.page = .options
@@ -1891,7 +1968,6 @@ struct LynxMenu: View {
 
     var body: some View {
         let badge = statusBadge
-        let badgeColor = color(for: badge.tone)
 
         VStack(alignment: .leading, spacing: 0) {
             // ① Single-row focused header: market switcher + live status + compact refresh icon
@@ -1901,19 +1977,8 @@ struct LynxMenu: View {
 
                 Spacer(minLength: 8)
 
-                HStack(spacing: 5) {
-                    if store.refreshing {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Circle().fill(badgeColor).frame(width: 6, height: 6)
-                    }
-                    Text(badge.text)
-                        .font(Theme.Typography.micro())
-                        .foregroundStyle(badge.tone == .error || badge.tone == .warning ? badgeColor : .secondary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
-                .help(store.refreshing ? store.progress : activeRecord.message)
+                LynxStatusBadge(text: badge.text, color: badge.tone.color, busy: store.refreshing, compact: true)
+                    .help(store.refreshing ? store.progress : activeRecord.message)
 
                 let refreshDisabled = store.refreshing || store.preview || store.showingOnboarding
                 Button {

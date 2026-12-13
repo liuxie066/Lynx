@@ -18,16 +18,6 @@ struct OptionsToolbarControls: View {
         )
     }
 
-    private func color(for tone: MenuBarPresentation.Tone) -> Color {
-        switch tone {
-        case .success: return Theme.success
-        case .warning: return Theme.warning
-        case .error: return Theme.error
-        case .accent: return Theme.accent
-        case .neutral: return .secondary
-        }
-    }
-
     private var cadenceText: String {
         let minutes = store.preferences.refreshMinutes
         if minutes <= 0 { return "手动刷新" }
@@ -38,21 +28,10 @@ struct OptionsToolbarControls: View {
     var body: some View {
         let record = store.record(store.market)
         let badge = statusBadge
-        let badgeColor = color(for: badge.tone)
         HStack(spacing: 12) {
             HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    if store.refreshing {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Circle().fill(badgeColor).frame(width: 6, height: 6)
-                    }
-                    Text(badge.text)
-                        .font(Theme.Typography.secondary(.medium))
-                        .foregroundStyle(badge.tone == .error || badge.tone == .warning ? badgeColor : .secondary)
-                        .lineLimit(1)
-                }
-                .help(store.refreshing ? store.progress : record.message)
+                LynxStatusBadge(text: badge.text, color: badge.tone.color, busy: store.refreshing)
+                    .help(store.refreshing ? store.progress : record.message)
 
                 if let result = record.result {
                     let showStaleSuffix = record.stale && badge.text != "历史参考"
@@ -285,8 +264,8 @@ struct OptionsCard: View {
             record.result.map { OptionPresentation.rows(result: $0, strategy: strategy, expanded: expanded, changes: record.changes) } ?? []
         }
         Card {
-            StrategyHeader(strategy: strategy) {
-                Text("\(rows.filter { $0.rank != nil }.count) 个推荐 · \(stocks.count) 个已启用标的 · \(store.market.currency)")
+            StrategyHeader(strategy: strategy, market: store.market) {
+                Text("\(rows.filter { $0.rank != nil }.count) 个推荐 · \(stocks.count) 个已启用标的")
                     .font(Theme.Typography.secondary())
                     .foregroundStyle(.secondary)
                     .monospacedDigit()

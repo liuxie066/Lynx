@@ -749,18 +749,10 @@ private struct ConfigurationStrategyCard: View {
         )
 
         Card {
-            StrategyHeader(strategy: strategy) {
+            StrategyHeader(strategy: strategy, market: store.market) {
                 if !allStocks.isEmpty {
                     filterDropdown(stocks: allStocks)
-                    Text("·")
-                        .font(Theme.Typography.secondary())
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
                 }
-                Text(store.market.currency)
-                    .font(Theme.Typography.secondary())
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
             }
             RowDivider()
 

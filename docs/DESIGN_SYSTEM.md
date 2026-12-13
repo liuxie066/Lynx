@@ -72,7 +72,21 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 | `Theme.warning` | `#925800` / `#E8BA63` | `#C47D00` 10% / 13% | 休市、历史参考、数据不完整、参数校验提示、存储警告横幅 |
 | `Theme.error` | `#B42332` / `#F78C96` | 9% / 13% | 连接异常、刷新/安装/更新失败、破坏性文字按钮 |
 
-> **克制规则**：正常状态（如「开市」「可以使用」「已连接」）在标签文字处优先保持 `.secondary`，仅用 `6pt` 状态圆点表达状态色，避免整屏染绿；仅在需要用户注意的 `warning` / `error` 状态才将状态文字着色。主窗口（`OptionPresentation.statusBadge`）与菜单栏 Popover（`MenuBarPresentation.statusBadge`）共享同一套 `StatusTone`（`.neutral` / `.accent` / `.success` / `.warning` / `.error`）状态语义，并在状态徽章已为「历史参考」时自动隐藏右侧重复的 `· 历史参考` 后缀。
+#### 只读状态标签（`LynxStatusBadge`）
+
+期权雷达、菜单栏、数据源和 Dayu 安装状态用标签回答「现在是什么状态」。标签可通过 `.help()` 补充说明，保持无投影、无悬停底色。刷新、重检等操作使用独立按钮。侧栏连接圆点和行情表格内的标记保留各自样式。
+
+| 状态 | 标签色 | 示例 |
+| --- | --- | --- |
+| 中性 | `Color.secondary` | 未安装、已停用 |
+| 进行中 | `Theme.accent` | 检测中、正在安装、正在切换、正在卸载 |
+| 正常 | `Theme.success`，文字用 `Color.secondary` | 开市、已连接、已就绪 · 轻量包 |
+| 提示 | `Theme.warning` | 休市、历史参考、数据不完整 |
+| 异常 | `Theme.error` | 连接异常、运行包异常 |
+
+- **形态与尺寸**。圆头胶囊内放置 `6pt` 状态点，间隔 `5pt` 后显示单行中等字重文字，数字等宽。常规版用 `12pt` 字、左右各 `9pt` 留白、最小高度 `24pt`。菜单栏紧凑版对应为 `11pt`、`7pt`、`21pt`。
+- **明暗与对比度**。标签单独使用标签色的浅底和内描边。浅色 / 深色下，底色不透明度为 `7.5% / 13%`，`0.5pt` 内描边为 `16% / 24%`。增强对比度时保留底色，文字统一用 `Theme.ink`，边框改用 `Color.primary` 的 `55%`、宽 `1pt`。
+- **信息顺序**。雷达与菜单栏刷新时用微型进度指示器替换圆点。雷达将上次成功或尝试时间放在标签外，标签已显示「历史参考」时，时间后省略同一提示。菜单栏可将时间放进紧凑标签。Dayu 优先显示进行中的操作，安装就绪但未启用时显示「已停用」。
 
 ### 2.5 阴影与海拔层级系统（`ElevationProfile.lynxDefault`）
 
@@ -88,7 +102,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 | 层级 Token | 层数 | `y` 区间 | `radius` 区间 | Light / Dark 总预算 | Dark 顶部高光 | 适用组件（全页覆盖） |
 | --- | --- | --- | --- | --- | --- | --- |
 | **L0 · `.flat`** | `0` | — | — | `0% / 0%` | `0%` | 主画布 `Theme.canvas`、侧栏、展开子行 `Theme.subtle`、分段轨道、输入框 `TahoeInputContainer`、告警横幅 |
-| **L1 · `.control`** | `2` | `0.5 → 1.5pt` | `0.75 → 3.0pt` | `8.5% / 30%` | `9%` | `MarketPicker` 与 `MenuBarMarketPicker` 激活滑块、`AppearanceOptionTile` 微缩卡片 |
+| **L1 · `.control`** | `2` | `0.5 → 1.5pt` | `0.75 → 3.0pt` | `8.5% / 30%` | `9%` | `MarketPicker` 与 `MenuBarMarketPicker` 激活滑块、实体按钮、紧凑筛选、Dayu 安装包选项、`AppearanceOptionTile` 微缩卡片 |
 | **L2 · `.card`** | `3` | `0.5 → 4.5pt` | `1.0 → 12.0pt` | `6.8% / 28%` | `7%` | 全局 `Card`（期权雷达 / 监控配置 / 插件 / AI 集成 / 设置 / 新手引导） |
 | **L3 · `.stickyChrome`** | `3` | `1.0 → 8.0pt` | `1.5 → 18.0pt` | `9.5% / 36%`（× 滚动进度） | `0%` | `52pt` 一体化浮层顶栏（随 `scrollEdgeProgress` `0→1` 仅向下投射，静止零阴影） |
 | **L4 · `.floating`** | `4` | `1.0 → 14.0pt` | `1.5 → 28.0pt` | `15% / 48%` | `10%` | 顶部悬浮胶囊 Toast 及独立悬浮气泡 |
@@ -194,10 +208,11 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 | 卡片内边距 | `Theme.inset = 20pt`（水平）；垂直 `15–18pt` | `Card`、`settingRow`、`StrategyHeader` |
 | Popover 内边距 | 水平 `16pt`，垂直 `7–13pt` | `LynxMenu` |
 | 卡片圆角 | `Theme.cardRadius = 10pt`（`.continuous`） | `Card`、告警横幅 |
-| 分段器外/内形态 | `Capsule(style: .continuous)`（主界面 `28pt` 高与右侧胶囊按钮齐平，Popover `26pt` 高） | `MarketPicker` / `MenuBarMarketPicker` |
+| 分段器外/内形态 | `Capsule(style: .circular)`（主界面 `28pt` 高与右侧胶囊按钮齐平，Popover `26pt` 高） | `MarketPicker` / `MenuBarMarketPicker` |
 | 侧栏选中项 & 输入框圆角 | `7pt`（`.continuous`） | 导航项、`TahoeInputContainer` |
 | 外观缩略图圆角 | 内图 `9pt`，外选中环 `12pt`（`2pt` 线宽） | `AppearanceOptionTile` |
-| 胶囊形状 | `Capsule(style: .continuous)` | 实体按钮（`.lynxPrimary` / `.lynxSecondary`）、顶部 Toast、「已自定义」微标 |
+| 实体按钮 | `Capsule(style: .circular)` | `.lynxPrimary` / `.lynxSecondary` |
+| 其他胶囊 | `Capsule(style: .continuous)` | 顶部 Toast、「已自定义」微标 |
 
 ---
 
@@ -205,18 +220,28 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 
 ### 6.1 基础容器与标题
 - **`Card`**：`Theme.panel` 底色 + `10pt` 连续圆角 + **L2 `.card`** 3 层克制阴影（施加于内容 `.clipShape` 之外的背景形）+ 深色模式顶部 `1pt` 微高光棱线 + `1pt` `Theme.border` 描边（开启「增强对比度」时加深为 `Color.primary.opacity(0.6)` 并收敛阴影），内部使用 `Divider()` 分隔区块。
-- **`StrategyHeader`**：最小高度 `52pt`，左侧 `strategy.rawValue`（`16pt .semibold`）+ `strategy.title`（`12pt .secondary`），右侧等宽统计摘要（`12pt .secondary`）。
+- **`StrategyHeader`** 最小高度 `56pt`。左侧显示策略缩写（`16pt .semibold`）和「策略名称 · 币种」（`12pt .secondary`），美股用 USD，港股用 HKD。右侧在监控配置页显示筛选下拉框（无标的时隐藏），在期权雷达页显示推荐数和已启用标的数（`12pt .secondary`，数字等宽）。
 - **`pageSectionTitle`**：`13pt .semibold .secondary`，`padding(.top, 4)`，置于卡片外左上角。
 - **`EmptyState`**：无冗余大图标，仅居中展示标题（`14pt .medium`）+ 说明（`12pt .secondary`），垂直内边距 `20pt`；无合格候选时附带 `前往监控配置调整参数 →` 快捷链接。
-- **`LynxButtonStyle`（全应用三档胶囊按钮规范）**：替代系统浅色模式下易与禁用态混淆的灰底 `.bordered`，所有实体按钮统一采用 **`Capsule(style: .continuous)` 胶囊形态**（与 `7pt` 矩形输入框和 `10pt` 卡片自然拉开形态区分）+ **`0.5pt` 极细边框** + **轻微上下光泽渐变** + **L1 `.control` 2 层阴影**，自动响应 `@Environment(\.controlSize)`（`.regular` `28pt / 14pt` 水平留白、`.large` `36pt / 20pt`、`.small` `24pt / 11pt`）：
+- **`LynxButtonStyle`（全应用三档胶囊按钮规范）**：替代系统浅色模式下易与禁用态混淆的灰底 `.bordered`，所有实体按钮统一采用 **`Capsule(style: .circular)` 胶囊形态**（与 `7pt` 矩形输入框和 `10pt` 卡片自然拉开形态区分）+ **`0.5pt` 极细边框** + **轻微上下光泽渐变** + **L1 `.control` 2 层阴影**，自动响应 `@Environment(\.controlSize)`（`.regular` `28pt / 14pt` 水平留白、`.large` `36pt / 20pt`、`.small` `24pt / 11pt`）：
   - **Primary（`.lynxPrimary`）**：冰川蓝微渐变（Light `#0E75E8 → #0061CE` / Dark `#247EE8 → #1567CC`）+ 顶部 `0.75pt` 柔和内高光 + `0.5pt` 收边 + L1 阴影，用于主操作（如「添加股票」「开始配置」「保存」「下载并安装 OpenD」）；
-  - **Secondary（`.lynxSecondary`）**：浅色模式为**柔白微光泽胶囊（`#FFFFFF → #F5F6F9`）** + `0.5pt` 极细冷灰框（`#141923 @ 16%`）+ 顶部柔和内高光 + L1 阴影（悬停 `#FFFFFF → #EEF0F5` / 框 `24%`，按下反向微凹 `#EAECEF → #F2F3F6` 且阴影压收至 `25%`）；深色模式为抬升石墨渐变 `#36383F → #2A2C31` + `0.5pt` `#FFFFFF @ 14%` 细框 + 顶部高光棱线 + L1 阴影；**禁用态**退回平凹浅灰（Light `#ECEEF1` / Dark `#222326`）+ 弱框 + 零阴影 + `38%` 文字，可点与禁用一眼分明；
+  - **Secondary（`.lynxSecondary`）** 使用顶部高光和 `0.5pt` 细框。浅色渐变为 `#FFFFFF → #F5F6F9`，边框为 `#141923 @ 16%`。悬停时渐变改为 `#FFFFFF → #EEF0F5`，边框增至 `24%`，按下时渐变反转为 `#EAECEF → #F2F3F6`。深色渐变为 `#36383F → #2A2C31`，边框为 `#FFFFFF @ 14%`。L1 阴影强度随常态、悬停、按下、禁用依次为 `78%`、`100%`、`25%`、`0%`。禁用时改为平底（浅色 `#ECEEF1` / 深色 `#222326`）、弱框和 `38%` 不透明度的文字。
   - **Tertiary（`HoverTextButtonStyle`）**：所有轻量文字按钮与独立图标按钮统一采用透明常态 + `6pt` 圆角 `Theme.hoverFill` 悬停底色，零阴影（与 `DestructiveIconButton` 保持一致的 `6pt` 圆角）；全站实体按钮统一显式声明 `.controlSize(.regular)`（欢迎页主入口和引导底部导航使用 `.large`）。
-- **`LynxDropdown`（全站轻质幽灵下拉选择器）**：替代系统浅色模式下灰底偏深的原生 `NSPopUpButton`（统一应用于数据源页「实盘账户」、设置页「刷新间隔」与「自动更新时段」）。基于 SwiftUI `Menu` + `.pickerStyle(.inline)` 保留原生 macOS 弹出菜单与左侧对勾选中态，触发器采用 `7pt` 连续圆角 + 极轻幽灵底色（`Theme.ghostDropdownFill`：Light `#000000 @ 3.5%` / Dark `#FFFFFF @ 5.5%`）+ `0.75pt` 极淡收边（`Theme.ghostDropdownBorder`）+ 零阴影 + `10pt` `chevron.up.chevron.down`；悬停时平滑提亮至 `Theme.ghostDropdownHoverFill` / `Theme.ghostDropdownHoverBorder`；未选择占位文案使用 `.secondary`，开启「增强对比度」时自动强化为 `1pt` 主色边框。
+
+#### 筛选与安装包选择
+
+紧凑筛选与 Dayu 安装包选项共用 `RaisedControlSurface`。背景从 `Theme.buttonSecondaryTop` 渐变至 `Theme.buttonSecondaryBottom`，配合顶部高光、`0.5pt` 内描边和 `60%` 强度的 L1 阴影。选中时叠加 `Theme.selection` 浅底，禁用时去掉阴影。增强对比度时未选中边框用 `Color.primary` 的 `55%`，选中边框用 `Theme.accent`，线宽至少 `1pt`。
+
+| 控件 | 布局 | 悬停与选中反馈 |
+| --- | --- | --- |
+| 监控配置的 CSP / CC 紧凑筛选 | `LynxDropdown(compact: true)`，圆角 `6pt`，最小高度 `26pt` | 悬停时提亮渐变与边框，阴影增至 `95%`。筛选非「全部」时文字和箭头使用强调色，边框用 `Theme.selectionBorder`。禁用时回到平底，整体不透明度降至 `45%`。 |
+| Dayu 轻量包 / 完整包 | 等高并排，内容左上对齐，间距 `12pt`，内边距 `14pt`，圆角 `10pt` | 悬停时叠加 `Theme.hoverFill`，阴影保持 `60%`。选中时使用 `1.5pt` 强调色内描边，并向辅助功能标记 `.isSelected`。 |
+
+- **`LynxDropdown`（常规尺寸下拉选择器）**：替代系统浅色模式下灰底偏深的原生 `NSPopUpButton`（统一应用于数据源页「实盘账户」、设置页「刷新间隔」与「自动更新时段」）。基于 SwiftUI `Menu` + `.pickerStyle(.inline)` 保留原生 macOS 弹出菜单与左侧对勾选中态，触发器采用 `7pt` 连续圆角 + 极轻幽灵底色（`Theme.ghostDropdownFill`：Light `#000000 @ 3.5%` / Dark `#FFFFFF @ 5.5%`）+ `0.75pt` 极淡收边（`Theme.ghostDropdownBorder`）+ 零阴影 + `10pt` `chevron.up.chevron.down`；悬停时平滑提亮至 `Theme.ghostDropdownHoverFill` / `Theme.ghostDropdownHoverBorder`；未选择占位文案使用 `.secondary`，开启「增强对比度」时自动强化为 `1pt` 主色边框。
 
 ### 6.2 市场切换器（`MarketPicker` & `MenuBarMarketPicker`）
-- 共享同一套胶囊分段组件（`MarketSegmentedControl`），轨道采用 `Capsule` + `Theme.segmentTrack` + `0.5pt` 柔和细框（L0 凹槽），激活滑块采用 `Capsule` + `Theme.segmentActive` + **L1 `.control`** 2 层触感阴影 + 顶部柔和内高光 + `0.5pt` `Theme.buttonSecondaryBorder`。
-- 使用 `matchedGeometryEffect` 实现滑块物理平移动效（`.spring(response: 0.24, dampingFraction: 0.86)`，自动尊重 `accessibilityReduceMotion`），支持未选中项 `Theme.hoverFill` 悬停反馈、窗口失焦降对比（`controlActiveState == .inactive`）与增强对比度适配。
+- 主窗口与菜单栏共用 `MarketSegmentedControl`。胶囊轨道使用 `Theme.segmentTrack` 和 `0.5pt` 细框（L0）。选中滑块由 `Theme.segmentActive` 向下渐变至 `Theme.buttonSecondaryBottom`，搭配顶部内高光、`0.5pt` 的 `Theme.buttonSecondaryBorder` 和 `85%` 强度的 L1 阴影。仅主窗口失焦时，滑块改用 `Theme.inactiveSelection` 平底，阴影降至 `35%`。
+- 使用 `matchedGeometryEffect` 实现滑块物理平移动效（`.spring(response: 0.24, dampingFraction: 0.86)`，自动尊重 `accessibilityReduceMotion`），支持未选中项 `Theme.hoverFill` 悬停反馈与增强对比度适配。
 - 主界面总高 `28pt`（单段最小 `62×24 pt`、`13pt`、带 `⌥⌘1` / `⌥⌘2` 悬浮提示）；置于「期权雷达」与「监控配置」内容区首行操作条左侧，与右侧页面状态/操作按钮（「开市状态 + 立即刷新」或「添加股票」）同行对齐，顶部 `52pt` 标题栏保持独立单行页面标题，底边采用与侧栏竖线同色同宽的 `1pt` 极细通透分隔线（附 `1pt` 极轻微收边，滚动时渐显 `stickyChrome` 阴影）；状态栏 Popover 紧凑总高 `26pt`（单段最小 `48×22 pt`、`12pt`，外层保留自动时段切换提示）。
 
 ### 6.3 表单输入与「获焦隐藏底纹词」规范
