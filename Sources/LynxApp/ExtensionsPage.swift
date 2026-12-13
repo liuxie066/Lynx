@@ -27,11 +27,8 @@ struct ExtensionsPage: View {
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 8) {
-                            HStack(spacing: 5) {
-                                Circle().fill(Theme.accent).frame(width: 5, height: 5)
-                                Text(store.dayuStatusLabel)
-                            }.font(Theme.Typography.secondary()).foregroundStyle(Theme.accent)
-                                .padding(.horizontal, 9).padding(.vertical, 5).background(Theme.subtle, in: Capsule())
+                            let badge = store.dayuStatusBadge
+                            LynxStatusBadge(text: badge.text, color: badge.tone.color)
                             if store.dayuInstallState.installation != nil {
                                 Toggle("启用", isOn: Binding(get: { store.dayuFilings.enabled }, set: { store.setDayuEnabled($0) }))
                                     .toggleStyle(.switch).disabled(locked)
@@ -188,14 +185,15 @@ struct ExtensionsPage: View {
                         Text(tier == .light ? "美股 SEC 下载与解析；读取存量港/A股财报。不含 PyTorch / PDF 模型。" : "包含轻量包全部能力，另可新下载并解析港/A股 PDF；安装时下载并离线验证独立模型。")
                     }
                     .font(Theme.Typography.secondary()).foregroundStyle(Theme.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                    .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(selectedTier == tier ? Theme.accent : Color.secondary.opacity(0.2), lineWidth: selectedTier == tier ? 2 : 1))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(14)
+                    .background(RaisedControlSurface(radius: 10, selected: selectedTier == tier, strongSelection: true))
                 }
                 .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0, cardRadius: 10))
                 .disabled(locked)
+                .accessibilityAddTraits(selectedTier == tier ? .isSelected : [])
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
     private var workspaceSection: some View {
         VStack(alignment: .leading, spacing: 8) {

@@ -45,13 +45,8 @@ struct PluginsPage: View {
                     Spacer(minLength: 16)
 
                     if let fault = store.connectionFault, !futuExpanded {
-                        HStack(spacing: 5) {
-                            Circle().fill(Theme.error).frame(width: 6, height: 6)
-                            Text("连接异常")
-                                .font(Theme.Typography.secondary(.medium))
-                                .foregroundStyle(Theme.error)
-                        }
-                        .help(fault)
+                        LynxStatusBadge(text: "连接异常", color: Theme.error)
+                            .help(fault)
                     }
 
                     Toggle(
@@ -448,12 +443,14 @@ struct PluginsPage: View {
         }
     }
 
-    private func statusBadge(_ label: String, color: Color) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(label)
-                .font(Theme.Typography.secondary(.medium))
-                .foregroundStyle(onboarding || color == Theme.error || color == Theme.warning ? color : .secondary)
+    @ViewBuilder private func statusBadge(_ label: String, color: Color) -> some View {
+        if onboarding {
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 6, height: 6)
+                Text(label).font(Theme.Typography.secondary(.medium)).foregroundStyle(color)
+            }
+        } else {
+            LynxStatusBadge(text: label, color: color)
         }
     }
 
@@ -595,7 +592,8 @@ struct PluginsPage: View {
         case .ready: return Theme.success
         case .fault: return Theme.error
         case .waitingLogin: return Theme.warning
-        case .notInstalled, .installing: return .secondary
+        case .installing: return Theme.accent
+        case .notInstalled: return .secondary
         }
     }
 

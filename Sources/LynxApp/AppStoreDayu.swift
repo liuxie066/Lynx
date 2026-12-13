@@ -18,13 +18,18 @@ extension AppStore {
         return .init(binaryPath: dayuLayout.binary.path, modelsDir: dayuLayout.models.path, secUserAgentFile: dayuLayout.contact.path,
                      workspacePath: dayuWorkspaceURL.path, tier: installation.tier)
     }
-    var dayuStatusLabel: String {
-        if let operation = dayuOperation { return operation == .switchTier ? "正在切换" : (operation == .uninstall ? "正在卸载" : "正在安装") }
+    var dayuStatusBadge: MenuBarPresentation.StatusBadge {
+        if let operation = dayuOperation {
+            let label = operation == .switchTier ? "正在切换" : (operation == .uninstall ? "正在卸载" : "正在安装")
+            return .init(text: label, tone: .accent)
+        }
         switch dayuInstallState {
-        case .notInstalled: return "未安装"
-        case .probing: return "检测中"
-        case .broken: return "运行包异常"
-        case .ready(let value): return dayuFilings.enabled ? "已就绪 · \(value.tier == .light ? "轻量包" : "完整包")" : "已停用"
+        case .notInstalled: return .init(text: "未安装", tone: .neutral)
+        case .probing: return .init(text: "检测中", tone: .accent)
+        case .broken: return .init(text: "运行包异常", tone: .error)
+        case .ready(let value):
+            guard dayuFilings.enabled else { return .init(text: "已停用", tone: .neutral) }
+            return .init(text: "已就绪 · \(value.tier == .light ? "轻量包" : "完整包")", tone: .success)
         }
     }
     func updateDayuConfig(_ mutate: (inout DayuFilingsPluginConfig) -> Void) {
