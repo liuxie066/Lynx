@@ -65,11 +65,11 @@ private struct InfoPopoverButton: View {
         Button { presented.toggle() } label: {
             Image(systemName: "info.circle")
                 .font(Theme.Typography.secondary())
-                .foregroundStyle(presented ? Theme.accent : .secondary)
+                .foregroundColor(presented ? Theme.accent : nil)
                 .frame(width: 22, height: 22)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HoverTextButtonStyle.icon)
         .help("查看\(title)说明")
         .accessibilityLabel("查看\(title)说明")
         .popover(isPresented: $presented, arrowEdge: .bottom) {
@@ -154,11 +154,10 @@ struct ConfigurationPage: View {
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(Theme.Typography.micro())
-                                        .foregroundStyle(.secondary)
                                         .frame(width: 22, height: 22)
                                         .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(HoverTextButtonStyle.icon)
                                 .help("清空搜索（Esc）")
                                 .accessibilityLabel("清空搜索")
                                 if !adding && pendingDeleteStock == nil {

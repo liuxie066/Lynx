@@ -77,7 +77,10 @@ public struct DayuSecContactStore: Sendable {
         }
         return value
     }
-    public var configured: Bool { (try? Self.validated(String(contentsOf: url, encoding: .utf8))) != nil }
+    public func load() -> String? {
+        try? Self.validated(String(contentsOf: url, encoding: .utf8))
+    }
+    public var configured: Bool { load() != nil }
     public func save(_ raw: String) throws {
         let value = try Self.validated(raw)
         let fm = FileManager.default

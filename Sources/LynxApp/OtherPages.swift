@@ -1170,6 +1170,7 @@ struct SettingsPage: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 6)
                     }
+                    .disclosureGroupStyle(HoverDisclosureStyle())
                     .font(Theme.Typography.secondary())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, Theme.inset)
@@ -1312,7 +1313,7 @@ private struct AppearanceOptionTile: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0, cardRadius: 12))
         .accessibilityLabel("显示模式：\(mode.title)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

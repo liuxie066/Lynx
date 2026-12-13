@@ -486,11 +486,10 @@ struct OptionsCard: View {
                     } label: {
                         Image(systemName: rowExpanded ? "chevron.down" : "chevron.right")
                             .font(Theme.Typography.micro(.semibold))
-                            .foregroundStyle(.secondary)
                             .frame(width: 24, height: 28)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(HoverTextButtonStyle.icon)
                     .accessibilityLabel("\(rowExpanded ? "收起" : "展开") \(row.symbol) 的 \(row.otherCount) 个其他候选")
                     .accessibilityValue(rowExpanded ? "已展开" : "已收起")
                     .help("\(rowExpanded ? "收起" : "展开") \(row.otherCount) 个其他合格候选")
@@ -592,11 +591,9 @@ private struct ScreeningReasonsSection: View {
                 HStack(spacing: 8) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
                         .font(Theme.Typography.micro(.semibold))
-                        .foregroundStyle(.secondary)
                         .frame(width: 12)
                     Text("查看 \(reasonStocks.count) 个标的的筛选与排除原因")
                         .font(Theme.Typography.secondary())
-                        .foregroundStyle(.secondary)
                     if !allBuckets.isEmpty {
                         Text("· \(allBuckets.count) 类原因")
                             .font(Theme.Typography.secondary())
@@ -614,7 +611,7 @@ private struct ScreeningReasonsSection: View {
                 .padding(.vertical, 12)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(HoverTextButtonStyle.icon)
             .accessibilityLabel("筛选与排除原因")
             .accessibilityValue(expanded ? "已展开" : "已收起")
 

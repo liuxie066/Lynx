@@ -11,6 +11,7 @@ struct ExtensionsPage: View {
     @ViewState<Bool> private var showingUninstall = false
     @ViewState<Bool> private var removeModels = true
     @ViewState<String> private var secText = ""
+    @ViewState<Bool> private var editingContact = false
     @ViewState<Bool> private var showingAdvanced = false
     private var locked: Bool { store.preview || !store.canSave || store.installingDayuFilings }
 
@@ -44,11 +45,7 @@ struct ExtensionsPage: View {
                     DisclosureGroup(isExpanded: $showingAdvanced) {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("SEC 联系信息（SEC_USER_AGENT）").font(Theme.Typography.body())
-                            HStack {
-                                TextField("YourName your@email.com", text: $secText).textFieldStyle(.roundedBorder)
-                                Button("保存") { store.saveDayuSecContact(secText); secText = "" }.disabled(locked || secText.isEmpty)
-                                Button("清除") { store.clearDayuSecContact(); secText = "" }.disabled(locked || !store.dayuSecUserAgentConfigured)
-                            }
+                            contactControls
                             Text("SEC EDGAR 要求有效联系标识；仅保存在本机 0600 私有文件，不写入通用配置、结果、AI 技能或日志。港股/A 股下载与全部本地财报读取不受影响。")
                                 .font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                             if let error = store.dayuSecError { Text(error).foregroundStyle(Theme.error) }
@@ -59,6 +56,7 @@ struct ExtensionsPage: View {
                             Text(store.dayuSecUserAgentConfigured ? "SEC 联系信息已配置" : "下载美股前需填写").foregroundStyle(.secondary)
                         }.font(Theme.Typography.secondary())
                     }
+                    .disclosureGroupStyle(HoverDisclosureStyle())
                     if let error = store.dayuError { Text(error).font(Theme.Typography.secondary()).foregroundStyle(Theme.warning).textSelection(.enabled) }
                     if !store.dayuSkillSyncErrors.isEmpty { DayuSkillSyncWarning() }
                 }.padding(Theme.inset)
@@ -66,6 +64,53 @@ struct ExtensionsPage: View {
         }
         .onAppear { store.dayuPageOpened() }
         .sheet(isPresented: $showingUninstall) { uninstallSheet }
+    }
+
+    private var contactControls: some View {
+        HStack(spacing: 8) {
+            if store.dayuSecUserAgentConfigured && !editingContact {
+                Text(secText)
+                    .font(Theme.Typography.body())
+                    .textSelection(.enabled)
+                Button("编辑") { editingContact = true }
+                    .buttonStyle(.lynxSecondary)
+                Button("清除") {
+                    store.clearDayuSecContact()
+                    if !store.dayuSecUserAgentConfigured { secText = "" }
+                }
+                .buttonStyle(HoverTextButtonStyle())
+                .foregroundStyle(Theme.error)
+            } else {
+                TahoeInputContainer(highlighted: !locked, disabled: locked, height: 32) {
+                    TextField("YourName your@email.com", text: $secText)
+                        .textFieldStyle(.plain)
+                        .accessibilityLabel("SEC 联系信息")
+                }
+                Button("保存") {
+                    store.saveDayuSecContact(secText)
+                    if store.dayuSecError == nil { reloadContact() }
+                }
+                .buttonStyle(.lynxPrimary)
+                .disabled(secText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if editingContact {
+                    Button("取消") {
+                        store.dayuSecError = nil
+                        reloadContact()
+                    }
+                    .buttonStyle(.lynxSecondary)
+                }
+            }
+        }
+        .disabled(locked)
+        .onAppear {
+            if !editingContact && store.dayuSecUserAgentConfigured { reloadContact() }
+        }
+    }
+
+    private func reloadContact() {
+        guard !store.preview else { return }
+        secText = DayuSecContactStore(url: store.dayuLayout.contact).load() ?? ""
+        editingContact = false
     }
 
     @ViewBuilder private var runtimeSection: some View {
@@ -90,6 +135,7 @@ struct ExtensionsPage: View {
                         NSPasteboard.general.setString(store.dayuInstallLogs.joined(separator: "\n"), forType: .string)
                     }
                 }
+                .disclosureGroupStyle(HoverDisclosureStyle())
             }
         } else {
             switch store.dayuInstallState {
@@ -145,7 +191,9 @@ struct ExtensionsPage: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(14)
                     .background(Theme.subtle, in: RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(selectedTier == tier ? Theme.accent : Color.secondary.opacity(0.2), lineWidth: selectedTier == tier ? 2 : 1))
-                }.buttonStyle(.plain).disabled(locked)
+                }
+                .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0, cardRadius: 10))
+                .disabled(locked)
             }
         }
     }
@@ -154,9 +202,22 @@ struct ExtensionsPage: View {
             Text("财报工作区").font(Theme.Typography.body(.semibold))
             HStack {
                 Text(store.dayuWorkspaceURL.path).font(Theme.Typography.secondary()).textSelection(.enabled)
-                Button { pickWorkspace() } label: { Image(systemName: "pencil") }.help("更改财报工作区").disabled(locked)
-                Button { NSWorkspace.shared.open(store.dayuWorkspaceURL) } label: { Image(systemName: "folder") }
-                    .help("在访达中打开").disabled(store.preview || store.dayuWorkspaceStats?.validDirectory != true)
+                HStack(spacing: 4) {
+                    Button(action: pickWorkspace) {
+                        Image(systemName: "pencil").frame(width: 26, height: 26)
+                    }
+                    .help("更改财报工作区")
+                    .accessibilityLabel("更改财报工作区")
+                    .disabled(locked)
+                    Button { NSWorkspace.shared.open(store.dayuWorkspaceURL) } label: {
+                        Image(systemName: "folder").frame(width: 26, height: 26)
+                    }
+                    .help("在访达中打开")
+                    .accessibilityLabel("在访达中打开财报工作区")
+                    .disabled(store.preview || store.dayuWorkspaceStats?.validDirectory != true)
+                }
+                .font(Theme.Typography.body(.medium))
+                .buttonStyle(HoverTextButtonStyle.icon)
                 if store.dayuFilings.workspacePath != nil { Button("恢复默认") { store.setDayuWorkspace(nil) }.disabled(locked) }
             }
             if let stats = store.dayuWorkspaceStats {
