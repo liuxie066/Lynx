@@ -207,14 +207,19 @@ import Testing
         try OpenDInstaller.validateOfficialDownloadURL(URL(string: "https://softwaredownload.futunn.com/Futu_OpenD.exe")!)
     }
 
-    // Inspect temporary synthetic Futu_OpenD.app bundle.
+    // Inspect temporary synthetic Futu_OpenD.app bundle with valid in-bundle executable.
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     let app = dir.appendingPathComponent("Futu_OpenD.app", isDirectory: true)
     let contents = app.appendingPathComponent("Contents", isDirectory: true)
-    try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+    let macOS = contents.appendingPathComponent("MacOS", isDirectory: true)
+    try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+    let execURL = macOS.appendingPathComponent("Futu_OpenD")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: execURL)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execURL.path)
     let plist: [String: Any] = [
         "CFBundleIdentifier": "cn.futu.FutuOpenDGUI",
+        "CFBundleExecutable": "Futu_OpenD",
         "CFBundleShortVersionString": "10.11.7108"
     ]
     let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
@@ -223,12 +228,19 @@ import Testing
     let detected = OpenDInstallation.detect(searchPaths: [app.path])
     #expect(detected?.version == "10.11.7108")
     #expect(detected?.bundleIdentifier == "cn.futu.FutuOpenDGUI")
+    #expect(detected?.executableName == "Futu_OpenD")
+    #expect(detected?.product == .futu)
+    #expect(detected?.variant == .gui)
     #expect(detected?.path == app.path)
 
-    // Unrelated macOS app bundles (e.g. Safari.app) must be rejected by OpenDInstallation.inspect.
+    // Unrelated macOS app bundles (e.g. Safari.app with a real executable) must be rejected by identity rules.
     let safariApp = dir.appendingPathComponent("Safari.app", isDirectory: true)
     let safariContents = safariApp.appendingPathComponent("Contents", isDirectory: true)
-    try FileManager.default.createDirectory(at: safariContents, withIntermediateDirectories: true)
+    let safariMacOS = safariContents.appendingPathComponent("MacOS", isDirectory: true)
+    try FileManager.default.createDirectory(at: safariMacOS, withIntermediateDirectories: true)
+    let safariExec = safariMacOS.appendingPathComponent("Safari")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: safariExec)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: safariExec.path)
     let safariPlist: [String: Any] = [
         "CFBundleIdentifier": "com.apple.Safari",
         "CFBundleExecutable": "Safari",

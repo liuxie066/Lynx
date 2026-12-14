@@ -288,6 +288,7 @@ final class BrokerSession {
     var calls: [UInt32: ContinuousClock.Instant] = [:]
     var lastKeepAlive = ContinuousClock.now
     var connectionFailure: String?
+    var connectionFailureError: OpenDError?
     var fatalConnectionError: String?
     private struct RangeKey: Hashable { let market: Int; let begin: String; let end: String }
     private var earningsCache: [RangeKey: [EarningsReply.Item]] = [:]
@@ -366,6 +367,7 @@ final class BrokerSession {
                    clock.now.duration(to: deadline) >= .seconds(3) { continue }
                 if discarded {
                     connectionFailure = error.localizedDescription
+                    connectionFailureError = error
                     fatalConnectionError = error.localizedDescription
                 }
                 throw error
@@ -542,6 +544,7 @@ final class BrokerSession {
         }
         var result = MarketResult(market: market, startedAt: start, completedAt: Date(), stocks: results)
         result.connectionFailure = connectionFailure
+        result.connectionFailureError = connectionFailureError
         result.finish(at: Date())
         return .result(result)
     }
@@ -806,6 +809,7 @@ final class BrokerSession {
                 guard reply.security == owner else {
                     self.session?.close(); self.session = nil
                     self.connectionFailure = OpenDError.invalidResponse.localizedDescription
+                    self.connectionFailureError = .invalidResponse
                     self.fatalConnectionError = self.connectionFailure
                     throw OpenDError.invalidResponse
                 }

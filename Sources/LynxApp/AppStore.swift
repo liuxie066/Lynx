@@ -58,6 +58,42 @@ struct AppUpdateSchedule: Codable, Equatable {
 
 enum OnboardingStep { case welcome, openD, defaultStocks }
 
+struct RunningOpenDApp: Equatable, Sendable {
+    let bundleIdentifier: String?
+    let bundleURL: URL?
+    let executableURL: URL?
+    let isTerminated: Bool
+}
+
+struct OpenDLaunchGrace: Equatable {
+    let token: UUID
+    let targetPath: String
+    let startedAt: Date
+}
+
+enum OpenDConnectionWaitPhase: Equatable {
+    case none
+    case starting
+}
+
+enum OpenDConnectionDiagnosis: Equatable {
+    case cliMisinstalled(message: String)
+    case refused(OpenDConnectionRefusedContext, message: String)
+    case other(message: String)
+
+    var message: String {
+        switch self {
+        case .cliMisinstalled(let msg), .refused(_, let msg), .other(let msg):
+            return msg
+        }
+    }
+
+    var refusedContext: OpenDConnectionRefusedContext? {
+        if case .refused(let ctx, _) = self { return ctx }
+        return nil
+    }
+}
+
 @MainActor final class AppStore: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     @Published var dayuInstallState: DayuFilingsInstallState = .notInstalled
     @Published var dayuOperation: DayuFilingsOperationKind?
@@ -153,13 +189,17 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     private var canSaveResults = true
     private var checkTask: Task<Void, Never>?
     private var checkRunID: UUID?
-    private var refreshTask: Task<Void, Never>?
+    private(set) var refreshTask: Task<Void, Never>?
     private var refreshRunID: UUID?
     private var heartbeatTask: Task<Void, Never>?
     private var heartbeatRunID: UUID?
     private var timerTask: Task<Void, Never>?
     private var openDReleaseTask: Task<Void, Never>?
     private var openDInstallTask: Task<Void, Never>?
+    private var openDInstallRunID: UUID?
+    private var openDLaunchGrace: OpenDLaunchGrace?
+    private var activeLaunchToken: UUID?
+    private var lastDetectedOpenDNormalizedPath: String?
     private var coverageAccountsTask: Task<Void, Never>?
     private var coverageAccountsCheckID: UUID?
     private var coverageAccountsWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
@@ -180,6 +220,41 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     var scan: (@Sendable (UInt16, Market, [WatchStock]) async throws -> ScanOutcome)?
     var probeOpenD: (@Sendable (UInt16) async throws -> ProbeReport)?
     var listRealAccounts: (@Sendable (UInt16) async throws -> [OpenDAccountSummary])?
+    var runningApplicationsProvider: () -> [RunningOpenDApp] = {
+        NSWorkspace.shared.runningApplications.map {
+            RunningOpenDApp(
+                bundleIdentifier: $0.bundleIdentifier,
+                bundleURL: $0.bundleURL,
+                executableURL: $0.executableURL,
+                isTerminated: $0.isTerminated
+            )
+        }
+    }
+    var openDInstallSearchPaths: [String]?
+    private var customNowProvider: (() -> Date)?
+    var nowProvider: () -> Date {
+        get { customNowProvider ?? Date.init }
+        set { customNowProvider = newValue }
+    }
+    private func evaluationTime(explicitNow: Date?) -> Date {
+        if let customNowProvider { return customNowProvider() }
+        return explicitNow ?? Date()
+    }
+    var openApplication: ((URL, @escaping @Sendable (Error?) -> Void) -> Void)?
+    var checkLatestOpenDReleaseRunner: (@Sendable () async throws -> OpenDReleaseInfo)?
+    var installOpenDRunner: (@Sendable (
+        OpenDReleaseInfo,
+        (@Sendable (URL) async -> Bool)?,
+        @escaping @Sendable (OpenDInstallProgress) -> Void,
+        @escaping @Sendable (String) -> Void
+    ) async throws -> OpenDInstallation)?
+    var installOpenDOutcomeRunner: (@Sendable (
+        OpenDReleaseInfo,
+        (@Sendable (URL) async -> Bool)?,
+        @escaping @Sendable (OpenDInstallProgress) -> Void,
+        @escaping @Sendable (String) -> Void
+    ) async throws -> OpenDInstallOutcome)?
+    var notificationSink: ((String, Market, Page) -> Void)?
     var discoverAppUpdate: @Sendable (String, Date?, Date) async throws -> AppUpdateDiscovery = {
         try await AppUpdater.discoverLatestRelease(currentVersion: $0, apiBlockedUntil: $1, now: $2)
     }
@@ -196,6 +271,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
 
     static let heartbeatInterval: TimeInterval = 60
     static let foregroundProbeMinInterval: TimeInterval = 10
+    static let openDLaunchGraceWindow: TimeInterval = 15
     static let projectHomeURL = URL(string: "https://github.com/liuxie066/Lynx")!
 
     var dataDirectoryURL: URL { file.url.deletingLastPathComponent() }
@@ -346,7 +422,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         guard !preview else { return }
         refreshOpenDInstallation()
         guard futuPluginEnabled else { return }
-        if openDLatestRelease == nil { checkLatestOpenDRelease() }
+        if openDLatestRelease == nil && (openDInstallation == nil || openDInstallation?.product == .futu) {
+            checkLatestOpenDRelease()
+        }
         probeConnectionInBackground(minInterval: 0)
     }
     func skipOnboarding() { finishOnboarding(selectedIDs: [], skipped: true) }
@@ -405,9 +483,23 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     func resetMarketDefaults(for market: Market) {
         setMarketDefaults(MarketFilterDefaults(), for: market)
     }
+    var canCompareFutuRelease: Bool {
+        openDInstallation?.supportsFutuOfficialUpdate == true
+    }
     var openDUpdateAvailable: Bool {
-        guard let latest = openDLatestRelease else { return false }
-        return OpenDInstaller.isNewer(remote: latest.version, than: openDInstallation?.version)
+        guard let installed = openDInstallation, installed.supportsFutuOfficialUpdate,
+              let latest = openDLatestRelease else { return false }
+        return OpenDInstaller.isNewer(remote: latest.version, than: installed.version)
+    }
+    var canStartFutuOpenDInstall: Bool {
+        guard !preview, futuPluginEnabled, !installingOpenD else { return false }
+        guard let installed = openDInstallation else { return true }
+        if installed.needsFutuGUIReinstall { return true }
+        guard installed.supportsFutuOfficialUpdate else { return false }
+        if let latest = openDLatestRelease {
+            return OpenDInstaller.isNewer(remote: latest.version, than: installed.version)
+        }
+        return true
     }
     func record(_ market: Market) -> MarketRecord {
         var value = records[market.rawValue] ?? MarketRecord()
@@ -500,20 +592,38 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     nonisolated private static func fetchNotificationAuthorizationStatus() async -> UNAuthorizationStatus {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
+    var effectiveOpenDConnectionMessage: String {
+        if preview { return "界面预览 · 离线数据" }
+        if !futuPluginEnabled { return "富途 / moomoo 插件已停用" }
+        if connectionFault != nil { return connectionMessage }
+        if isOpenDConnected {
+            return Self.isUncheckedConnectionMessage(connectionMessage)
+                ? "OpenD 已连接"
+                : connectionMessage
+        }
+        if openDWaitPhase == .starting {
+            return "OpenD 启动中 · 正在等待端口就绪"
+        }
+        if connectionMessage == "OpenD 启动中 · 正在等待端口就绪" {
+            return "尚未检查 OpenD"
+        }
+        return connectionMessage
+    }
+
     var openDStatusDisplay: (text: String, tone: MenuBarPresentation.Tone) {
         if preview { return ("界面预览 · 离线数据", .neutral) }
         if installingOpenD { return ("正在安装 OpenD…", .accent) }
         if !futuPluginEnabled { return ("OpenD 插件已停用", .neutral) }
         if openDInstallation == nil { return ("OpenD 未安装", .neutral) }
-        if checking { return ("正在检查本机 OpenD…", .accent) }
-        if connectionFault != nil { return (connectionMessage, .error) }
-        if isOpenDConnected {
-            if Self.isUncheckedConnectionMessage(connectionMessage) {
-                return ("OpenD 已连接", .success)
-            }
-            return (connectionMessage, .success)
+        if let installed = openDInstallation, installed.isCLI {
+            return installed.needsFutuGUIReinstall
+                ? ("OpenD 为命令行版，需重装图形版", .error)
+                : ("检测到 moomoo 命令行版，请改选图形版", .error)
         }
-        return (connectionMessage, .warning)
+        if checking { return ("正在检查本机 OpenD…", .accent) }
+        if connectionFault != nil { return (effectiveOpenDConnectionMessage, .error) }
+        if isOpenDConnected { return (effectiveOpenDConnectionMessage, .success) }
+        return (effectiveOpenDConnectionMessage, .warning)
     }
     private func resetConnectionFaultNotification() {
         connectionFaultNotified = false
@@ -529,7 +639,11 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         refreshing = false
         progress = ""
     }
-    func systemWillSleep() { sleeping = true; cancelInFlightRefresh(); cancelCheck(); cancelHeartbeat(); appUpdateTask?.cancel(); cancelDayuForSleep() }
+    func systemWillSleep() {
+        sleeping = true
+        invalidateLaunchGraceAndToken()
+        cancelInFlightRefresh(); cancelCheck(); cancelHeartbeat(); appUpdateTask?.cancel(); cancelDayuForSleep()
+    }
     func systemDidWake() {
         sleeping = false
         resumeDayuAfterWake()
@@ -602,13 +716,118 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             || text == "安装完成 · 请打开官方 OpenD 登录"
             || text == "检查已取消"
             || text == "OpenD 未运行 · 请打开并登录"
+            || text == "OpenD 启动中 · 正在等待端口就绪"
     }
-    func probeConnectionInBackground(minInterval: TimeInterval, now: Date = Date()) {
+
+    static func normalizedAppPath(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    private var normalizedCurrentOpenDPath: String? {
+        openDInstallation.map { Self.normalizedAppPath($0.path) }
+    }
+
+    private static func installationSnapshotChanged(_ lhs: OpenDInstallation?, _ rhs: OpenDInstallation?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return false
+        case let (.some(a), .some(b)):
+            return normalizedAppPath(a.path) != normalizedAppPath(b.path)
+                || a.version != b.version
+                || a.bundleIdentifier != b.bundleIdentifier
+                || a.executableName != b.executableName
+                || a.product != b.product
+                || a.variant != b.variant
+        default:
+            return true
+        }
+    }
+
+    private func clearLaunchGrace() {
+        invalidateLaunchGraceAndToken()
+    }
+
+    private func invalidateLaunchGraceAndToken() {
+        openDLaunchGrace = nil
+        activeLaunchToken = nil
+        if connectionMessage == "OpenD 启动中 · 正在等待端口就绪" {
+            connectionMessage = "尚未检查 OpenD"
+        }
+    }
+
+    var openDWaitPhase: OpenDConnectionWaitPhase {
+        guard futuPluginEnabled, !preview, connectionFault == nil, !isOpenDConnected else { return .none }
+        guard openDInstallation?.isCLI != true else { return .none }
+        return isWithinLaunchGrace(now: nowProvider()) ? .starting : .none
+    }
+
+    func isWithinLaunchGrace(now: Date = Date()) -> Bool {
+        guard let grace = openDLaunchGrace,
+              let currentPath = normalizedCurrentOpenDPath,
+              grace.targetPath == currentPath else { return false }
+        let elapsed = now.timeIntervalSince(grace.startedAt)
+        return elapsed >= 0 && elapsed <= Self.openDLaunchGraceWindow
+    }
+
+    func isBundlePathRunning(_ path: String) -> Bool {
+        let targetNorm = Self.normalizedAppPath(path)
+        let targetURL = URL(fileURLWithPath: targetNorm, isDirectory: true)
+        let macOSDir = targetURL.appendingPathComponent("Contents/MacOS", isDirectory: true)
+            .resolvingSymlinksInPath().standardizedFileURL
+        for app in runningApplicationsProvider() where !app.isTerminated {
+            if let bundleURL = app.bundleURL,
+               Self.normalizedAppPath(bundleURL.path) == targetNorm {
+                return true
+            }
+            if let execURL = app.executableURL {
+                let resolvedExec = execURL.resolvingSymlinksInPath().standardizedFileURL
+                let execParts = resolvedExec.pathComponents
+                let macParts = macOSDir.pathComponents
+                if execParts.count > macParts.count && Array(execParts.prefix(macParts.count)) == macParts {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    func classifyConnectionFailure(
+        error: Error?,
+        fallbackMessage: String,
+        port: UInt16,
+        now: Date = Date(),
+        ignoreLaunchGrace: Bool = false
+    ) -> OpenDConnectionDiagnosis {
+        refreshOpenDInstallation()
+        let isRefused = (error as? OpenDError)?.isConnectionRefused == true
+        if isRefused, let installed = openDInstallation, installed.isCLI {
+            if installed.needsFutuGUIReinstall {
+                let versionSuffix = installed.version.map { "（v\($0)）" } ?? ""
+                return .cliMisinstalled(message: "当前安装的 OpenD 为富途命令行版\(versionSuffix)，无法直接启动登录，请点击「重新安装图形版 OpenD」。")
+            }
+            return .cliMisinstalled(message: "当前选择的 OpenD 为 moomoo 命令行版，不支持直接打开登录，请通过「更改位置…」选择 moomoo 图形版或前往官网下载。")
+        }
+        if isRefused {
+            let context: OpenDConnectionRefusedContext
+            if !ignoreLaunchGrace && isWithinLaunchGrace(now: now) {
+                context = .starting
+            } else if !openDRunning {
+                context = .notRunning
+            } else {
+                context = .portNotReady
+            }
+            return .refused(context, message: OpenDError.connectionRefusedMessage(port: port, context: context))
+        }
+        return .other(message: error?.localizedDescription ?? fallbackMessage)
+    }
+
+    func probeConnectionInBackground(minInterval: TimeInterval, now: Date? = nil) {
         guard !preview, !sleeping, futuPluginEnabled, openDInstallation != nil,
               !installingOpenD, !isEditingPort, !checking, !refreshing,
               validPort, heartbeatTask == nil else { return }
+        let scheduleNow = now ?? nowProvider()
         if minInterval > 0, let last = [lastHeartbeatAt, lastHandshake].compactMap({ $0 }).max(),
-           now.timeIntervalSince(last) < minInterval {
+           scheduleNow.timeIntervalSince(last) < minInterval {
             return
         }
         let port = configuration.port
@@ -631,10 +850,12 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 }
                 try Task.checkCancellation()
                 guard let self, self.heartbeatRunID == runID, self.futuPluginEnabled, !self.sleeping, self.configuration.port == port else { return }
+                let evalNow = self.evaluationTime(explicitNow: now)
                 let wasFaulted = self.connectionFault != nil
+                self.clearLaunchGrace()
                 self.lastHandshake = report.checkedAt
                 self.lastHandshakeServerVersion = report.serverVersion
-                self.lastHeartbeatAt = now
+                self.lastHeartbeatAt = evalNow
                 self.connectionFault = nil
                 self.resetConnectionFaultNotification()
                 self.refreshOpenDInstallation()
@@ -647,34 +868,61 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                         event: "connection.heartbeat",
                         message: "OpenD 心跳恢复连接",
                         details: ["port": String(port), "serverVersion": String(report.serverVersion)],
-                        now: now
+                        now: evalNow
                     )
                 }
             } catch is CancellationError {
             } catch {
                 guard let self, self.heartbeatRunID == runID, self.futuPluginEnabled, !self.sleeping, self.configuration.port == port else { return }
+                let evalNow = self.evaluationTime(explicitNow: now)
                 let wasConnected = self.lastHandshake != nil
-                self.lastHeartbeatAt = now
-                self.refreshOpenDInstallation()
-                if wasConnected || self.openDRunning {
+                let preserveDisconnectFault = wasConnected || self.connectionFault != nil
+                self.lastHeartbeatAt = evalNow
+                let diagnosis = self.classifyConnectionFailure(
+                    error: error,
+                    fallbackMessage: error.localizedDescription,
+                    port: port,
+                    now: evalNow,
+                    ignoreLaunchGrace: preserveDisconnectFault
+                )
+                if preserveDisconnectFault {
                     self.lastHandshake = nil
-                    self.connectionFault = error.localizedDescription
-                    self.connectionMessage = error.localizedDescription
+                    self.connectionFault = diagnosis.message
+                    self.connectionMessage = diagnosis.message
                     self.scanLogger.log(
                         level: .error,
                         event: "connection.heartbeat",
-                        message: error.localizedDescription,
+                        message: diagnosis.message,
                         details: ["port": String(port)],
-                        now: now
+                        now: evalNow
                     )
                     if self.preferences.connectionNotifications && !self.connectionFaultNotified {
                         self.notify("OpenD 连接异常", market: self.market, page: .plugins)
                         self.connectionFaultNotified = true
                     }
-                } else {
+                } else if diagnosis.refusedContext == .starting {
+                    self.lastHandshake = nil
+                    self.connectionFault = nil
+                    self.connectionMessage = "OpenD 启动中 · 正在等待端口就绪"
+                } else if diagnosis.refusedContext == .notRunning {
                     self.lastHandshake = nil
                     self.connectionFault = nil
                     self.connectionMessage = "OpenD 未运行 · 请打开并登录"
+                } else {
+                    self.lastHandshake = nil
+                    self.connectionFault = diagnosis.message
+                    self.connectionMessage = diagnosis.message
+                    self.scanLogger.log(
+                        level: .error,
+                        event: "connection.heartbeat",
+                        message: diagnosis.message,
+                        details: ["port": String(port)],
+                        now: evalNow
+                    )
+                    if self.preferences.connectionNotifications && !self.connectionFaultNotified {
+                        self.notify("OpenD 连接异常", market: self.market, page: .plugins)
+                        self.connectionFaultNotified = true
+                    }
                 }
             }
         }
@@ -764,6 +1012,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 self.coverageAccounts = accounts
                 self.coverageAccountError = nil
                 let wasFaulted = self.connectionFault != nil
+                self.clearLaunchGrace()
                 self.lastHandshake = Date()
                 self.lastHeartbeatAt = Date()
                 self.connectionFault = nil
@@ -793,16 +1042,46 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         }
     }
     func refreshOpenDInstallation() {
-        openDInstallation = OpenDInstallation.detect(customPath: futuPlugin.customAppPath)
-        openDRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "cn.futu.FutuOpenDGUI").isEmpty
+        let detected: OpenDInstallation?
+        if let customSearch = openDInstallSearchPaths {
+            var paths: [String] = []
+            if let custom = futuPlugin.customAppPath?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+                paths.append(custom)
+            }
+            paths.append(contentsOf: customSearch)
+            detected = OpenDInstallation.detect(searchPaths: paths)
+        } else {
+            detected = OpenDInstallation.detect(customPath: futuPlugin.customAppPath)
+        }
+        let newNorm = detected.map { Self.normalizedAppPath($0.path) }
+        if lastDetectedOpenDNormalizedPath != newNorm {
+            lastDetectedOpenDNormalizedPath = newNorm
+            invalidateLaunchGraceAndToken()
+        }
+        openDInstallation = detected
+        if let detected {
+            openDRunning = isBundlePathRunning(detected.path)
+        } else {
+            openDRunning = false
+        }
     }
     func setCustomOpenDAppPath(_ path: String) {
         guard !preview else { return }
-        guard OpenDInstallation.inspect(appPath: path) != nil else {
+        guard let inspected = OpenDInstallation.inspect(appPath: path) else {
             openDInstallError = "所选应用不是有效的 Futu / moomoo OpenD 应用包"
             return
         }
+        if inspected.isCLI {
+            let exec = inspected.executableName ?? "CLI"
+            openDInstallError = "所选应用为命令行版 OpenD（\(exec)），不支持直接打开登录，请选择图形版 OpenD 或前往官方渠道重新安装图形版"
+            return
+        }
         openDInstallError = nil
+        let previousNorm = normalizedCurrentOpenDPath
+        let newNorm = Self.normalizedAppPath(path)
+        if previousNorm != newNorm {
+            invalidateLaunchGraceAndToken()
+        }
         var plugins = configuration.effectivePlugins
         plugins.futuOpenD.customAppPath = path
         configuration.plugins = plugins
@@ -811,12 +1090,17 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
     }
     func checkLatestOpenDRelease() {
         guard !checkingOpenDRelease, !preview else { return }
+        refreshOpenDInstallation()
+        if let installed = openDInstallation, installed.product != .futu {
+            return
+        }
         checkingOpenDRelease = true
         openDReleaseError = nil
+        let fetchLatest = checkLatestOpenDReleaseRunner ?? { try await OpenDInstaller.checkLatestRelease() }
         openDReleaseTask = Task {
             defer { checkingOpenDRelease = false; openDReleaseTask = nil }
             do {
-                let info = try await OpenDInstaller.checkLatestRelease()
+                let info = try await fetchLatest()
                 try Task.checkCancellation()
                 openDLatestRelease = info
             } catch is CancellationError {
@@ -825,50 +1109,176 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             }
         }
     }
+    private enum InstallStreamEvent: Sendable {
+        case progress(OpenDInstallProgress)
+        case log(String)
+    }
+    private func appendInstallLog(_ line: String, runID: UUID) {
+        guard openDInstallRunID == runID else { return }
+        openDInstallLogs.append(line)
+    }
     func startOpenDInstall() {
-        guard !installingOpenD, !preview else { return }
+        guard !preview, futuPluginEnabled, !installingOpenD else { return }
+        let previous = openDInstallation
+        refreshOpenDInstallation()
+        let current = openDInstallation
+        if Self.installationSnapshotChanged(previous, current) {
+            if let current, current.product != .futu {
+                openDInstallError = "检测到当前路径已变更为非富途 OpenD（\(current.path)），已刷新状态并中止富途安装。"
+            } else {
+                openDInstallError = "检测到本机 OpenD 安装状态已变更，已刷新状态，请确认后再执行安装或更新。"
+            }
+            return
+        }
+        guard canStartFutuOpenDInstall else {
+            if let current, current.product != .futu {
+                openDInstallError = "当前 OpenD 并非富途官方版本（\(current.path)），不支持富途自动安装或更新。"
+            } else if let current, current.supportsFutuOfficialUpdate, let latest = openDLatestRelease {
+                openDInstallError = "当前已安装的富途图形版 OpenD（\(current.version ?? "未知")）已是最新或高于目标版本（\(latest.version)），无需安装。"
+            }
+            return
+        }
+        invalidateLaunchGraceAndToken()
+        let runID = UUID()
+        openDInstallRunID = runID
         installingOpenD = true
         openDInstallError = nil
         openDInstallLogs = []
         openDInstallStartedAt = Date()
         openDInstallProgress = OpenDInstallProgress(step: 1, title: "解析富途官方最新版本…", detail: OpenDReleaseInfo.officialRedirectURL.absoluteString, fraction: 0.02)
+        let fetchLatest = checkLatestOpenDReleaseRunner ?? { try await OpenDInstaller.checkLatestRelease() }
+        let runInstallOutcome: @Sendable (
+            OpenDReleaseInfo,
+            (@Sendable (URL) async -> Bool)?,
+            @escaping @Sendable (OpenDInstallProgress) -> Void,
+            @escaping @Sendable (String) -> Void
+        ) async throws -> OpenDInstallOutcome = installOpenDOutcomeRunner ?? { [installOpenDRunner] release, isRunning, onProgress, onLog in
+            if let legacyRunner = installOpenDRunner {
+                let installed = try await legacyRunner(release, isRunning, onProgress, onLog)
+                return OpenDInstallOutcome(installation: installed, remainingMountedPaths: [])
+            }
+            return try await OpenDInstaller.installOutcome(
+                release: release,
+                isTargetRunning: isRunning,
+                onProgress: onProgress,
+                onLog: onLog
+            )
+        }
         openDInstallTask = Task { [weak self] in
             defer {
-                self?.installingOpenD = false
-                self?.openDInstallTask = nil
+                if self?.openDInstallRunID == runID {
+                    self?.installingOpenD = false
+                    self?.openDInstallTask = nil
+                }
             }
             guard let self else { return }
+            let (stream, continuation) = AsyncStream<InstallStreamEvent>.makeStream()
+            let consumer = Task { @MainActor [weak self] in
+                for await event in stream {
+                    guard let self, self.openDInstallRunID == runID else { continue }
+                    switch event {
+                    case .progress(let progress):
+                        self.openDInstallProgress = progress
+                    case .log(let line):
+                        self.openDInstallLogs.append(line)
+                    }
+                }
+            }
             do {
                 let release: OpenDReleaseInfo
                 if let cached = self.openDLatestRelease {
                     release = cached
                 } else {
-                    release = try await OpenDInstaller.checkLatestRelease()
+                    release = try await fetchLatest()
                     self.openDLatestRelease = release
                 }
-                let installed = try await OpenDInstaller.install(
-                    release: release,
-                    onProgress: { [weak self] progress in
-                        Task { @MainActor in self?.openDInstallProgress = progress }
-                    },
-                    onLog: { [weak self] line in
-                        Task { @MainActor in self?.openDInstallLogs.append(line) }
+                // F03: After release fetch, re-probe & compare full installation snapshot against entry snapshot AND block downgrading Futu GUI.
+                self.refreshOpenDInstallation()
+                let postFetchInstallation = self.openDInstallation
+                if Self.installationSnapshotChanged(previous, postFetchInstallation) {
+                    continuation.finish()
+                    await consumer.value
+                    guard self.openDInstallRunID == runID else { return }
+                    let msg: String
+                    if let postFetchInstallation, postFetchInstallation.product != .futu {
+                        msg = "查询最新版本期间检测到非富途 OpenD（\(postFetchInstallation.path)），已刷新状态并中止富途安装。"
+                    } else {
+                        msg = "查询最新版本期间检测到本机 OpenD 安装状态已变更，已刷新状态，请确认后再执行安装或更新。"
                     }
+                    self.openDInstallError = msg
+                    self.appendInstallLog(msg, runID: runID)
+                    return
+                }
+                if let installedGUI = postFetchInstallation,
+                   installedGUI.supportsFutuOfficialUpdate,
+                   !OpenDInstaller.isNewer(remote: release.version, than: installedGUI.version) {
+                    continuation.finish()
+                    await consumer.value
+                    guard self.openDInstallRunID == runID else { return }
+                    let msg = "当前已安装的富途图形版 OpenD（\(installedGUI.version ?? "未知")）已是最新或高于官方版本（\(release.version)），已中止降级安装。"
+                    self.openDInstallError = msg
+                    self.appendInstallLog(msg, runID: runID)
+                    return
+                }
+                let isTargetRunning: @Sendable (URL) async -> Bool = { [weak self] targetURL in
+                    await MainActor.run {
+                        self?.isBundlePathRunning(targetURL.path) ?? false
+                    }
+                }
+                let outcome = try await runInstallOutcome(
+                    release,
+                    isTargetRunning,
+                    { progress in continuation.yield(.progress(progress)) },
+                    { line in continuation.yield(.log(line)) }
                 )
-                try Task.checkCancellation()
+                continuation.finish()
+                await consumer.value
+                guard self.openDInstallRunID == runID else { return }
+
+                // Real disk replacement succeeded: commit configuration & refresh even if a late cancel arrived.
+                let installed = outcome.installation
+                let wasCancelledLate = Task.isCancelled
+                let hasUnmountWarning = outcome.hasRemainingMounts
                 var plugins = self.configuration.effectivePlugins
                 plugins.futuOpenD.customAppPath = installed.path
                 self.configuration.plugins = plugins
-                self.save()
+                let saved = self.save()
                 self.refreshOpenDInstallation()
                 self.connectionFault = nil
+                self.resetConnectionFaultNotification()
                 self.connectionMessage = "安装完成 · 请打开官方 OpenD 登录"
+
+                var caveats: [String] = []
+                if hasUnmountWarning {
+                    caveats.append("部分镜像卸载失败，已保留挂载目录")
+                }
+                if !saved {
+                    if !self.canSave {
+                        caveats.append("配置受损坏保护未写入路径（\(self.storageError ?? "配置文件已损坏")）")
+                    } else {
+                        caveats.append("配置写入失败（\(self.storageError ?? "磁盘写入异常")）")
+                    }
+                }
+                if wasCancelledLate {
+                    caveats.append("已忽略替换后的晚取消")
+                }
+                let observedVersion: String = {
+                    if let raw = installed.version?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                        return raw
+                    }
+                    return "未知"
+                }()
+                let caveatSuffix = caveats.isEmpty ? "" : "（注意：\(caveats.joined(separator: "；"))）"
+                self.appendInstallLog("[4/4] 安装结果：Futu_OpenD \(observedVersion)（\(installed.path)） ✓\(caveatSuffix)", runID: runID)
             } catch {
-                if Self.isOpenDInstallCancellation(error, taskCancelled: Task.isCancelled) {
-                    self.openDInstallLogs.append("安装已取消")
+                continuation.finish()
+                await consumer.value
+                guard self.openDInstallRunID == runID else { return }
+                if !(error is OpenDInstallError), Self.isOpenDInstallCancellation(error, taskCancelled: Task.isCancelled) {
+                    self.appendInstallLog("安装已取消", runID: runID)
                 } else {
                     self.openDInstallError = error.localizedDescription
-                    self.openDInstallLogs.append("失败：\(error.localizedDescription)")
+                    self.appendInstallLog("失败：\(error.localizedDescription)", runID: runID)
                 }
             }
         }
@@ -880,12 +1290,68 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
     }
     func cancelOpenDInstall() { openDInstallTask?.cancel() }
-    func launchOpenDApp() {
+    func launchOpenDApp(now: Date? = nil) {
         guard !preview else { return }
-        guard let path = openDInstallation?.path else { return }
+        let launchTime = now ?? nowProvider()
+        let previous = openDInstallation
+        refreshOpenDInstallation()
+        guard let installed = openDInstallation else {
+            if previous != nil {
+                openDInstallError = "未找到 OpenD 应用，请重新安装或更改位置。"
+            }
+            return
+        }
+        if installed.isCLI {
+            if installed.needsFutuGUIReinstall {
+                openDInstallError = "当前 OpenD 为富途命令行版，无法直接打开登录，请点击「重新安装图形版 OpenD」。"
+            } else {
+                openDInstallError = "当前 OpenD 为 moomoo 命令行版，无法直接打开登录，请通过「更改位置…」选择 moomoo 图形版或前往 moomoo 官网下载。"
+            }
+            return
+        }
+        if Self.installationSnapshotChanged(previous, installed) {
+            openDInstallError = "检测到本机 OpenD 安装已变更，已刷新状态，请确认后再打开。"
+            return
+        }
+        let path = installed.path
+        let normPath = Self.normalizedAppPath(path)
+        let token = UUID()
+        activeLaunchToken = token
+        openDLaunchGrace = OpenDLaunchGrace(token: token, targetPath: normPath, startedAt: launchTime)
         let url = URL(fileURLWithPath: path)
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, _ in
-            Task { @MainActor in self?.refreshOpenDInstallation() }
+        let launchHandler: @Sendable (Error?) -> Void = { [weak self] error in
+            Task { @MainActor in
+                guard let self,
+                      self.activeLaunchToken == token,
+                      self.normalizedCurrentOpenDPath == normPath else { return }
+                let callbackNow = self.evaluationTime(explicitNow: now)
+                guard self.openDLaunchGrace?.token == token,
+                      self.isWithinLaunchGrace(now: callbackNow) else {
+                    self.invalidateLaunchGraceAndToken()
+                    return
+                }
+                if let error {
+                    self.invalidateLaunchGraceAndToken()
+                    let message = "无法打开 OpenD（\(path)）：\(error.localizedDescription)"
+                    self.openDInstallError = message
+                    self.scanLogger.log(
+                        level: .error,
+                        event: "opend.launch",
+                        message: message,
+                        details: ["path": path]
+                    )
+                } else {
+                    self.openDInstallError = nil
+                }
+                self.refreshOpenDInstallation()
+            }
+        }
+        if let customOpen = openApplication {
+            customOpen(url, launchHandler)
+        } else {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+                launchHandler(error)
+            }
         }
     }
     func mainWindowDidClose() {
@@ -972,17 +1438,19 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         plugins.futuOpenD.enabled = enabled
         plugins.futuOpenD.port = configuration.port
         configuration.plugins = plugins
-        connectionFault = nil
+        invalidateLaunchGraceAndToken()
         if !enabled {
+            cancelCheck()
             cancelPortEditing()
             cancelHeartbeat()
-            resetConnectionFaultNotification()
             cancelInFlightRefresh()
-            cancelCheck()
             cancelCoverageAccounts()
+            resetConnectionFaultNotification()
+            connectionFault = nil
             lastHandshake = nil
             connectionMessage = "富途 / moomoo 插件已停用"
         } else {
+            connectionFault = nil
             connectionMessage = "插件已启用，尚未检查 OpenD"
         }
         Market.allCases.forEach(invalidate)
@@ -1019,15 +1487,18 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         var plugins = configuration.effectivePlugins
         plugins.futuOpenD.port = port
         configuration.plugins = plugins
+        cancelHeartbeat()
+        cancelCheck()
+        cancelCoverageAccounts()
         lastHandshake = nil
         lastHeartbeatAt = nil
+        invalidateLaunchGraceAndToken()
         resetConnectionFaultNotification()
         connectionFault = nil
         connectionMessage = "端口已更改，尚未检查"
-        cancelCoverageAccounts()
         coverageAccounts = []
         coverageAccountError = nil
-        cancelHeartbeat(); cancelCheck(); Market.allCases.forEach(invalidate); save()
+        Market.allCases.forEach(invalidate); save()
     }
     var validPort: Bool {
         let trimmed = portText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1258,7 +1729,9 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         }
     }
     func notify(_ title: String, market: Market, page: Page) {
-        guard !preview, Bundle.main.bundleIdentifier != nil else { return }
+        guard !preview else { return }
+        notificationSink?(title, market, page)
+        guard Bundle.main.bundleIdentifier != nil else { return }
         let content = UNMutableNotificationContent(); content.title = title; content.body = "打开 Lynx 查看详情"
         content.userInfo = ["market": market.rawValue, "page": page.rawValue]
         Task {
@@ -1277,17 +1750,18 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
             NSApp.windows.first(where: { $0.title == "Lynx" })?.makeKeyAndOrderFront(nil)
         }
     }
-    func refresh(manual: Bool = true, now: Date = Date()) {
+    func refresh(manual: Bool = true, now: Date? = nil) {
         guard !preview, !sleeping, !refreshing, !checking, canSave else { return }
         guard futuPluginEnabled else {
             if manual { progress = "富途 / moomoo 插件未启用，请在数据源页启用" }
             return
         }
+        let scheduleNow = now ?? nowProvider()
         let interval = preferences.refreshMinutes
         guard manual || interval > 0 else { return }
         let markets = Market.allCases.filter { market in
             guard configuration.stocks.contains(where: { $0.market == market && ($0.csp.enabled || $0.cc.enabled) }) else { return false }
-            return manual || record(market).lastAttempt.map { now.timeIntervalSince($0) >= Double(interval * 60) } ?? true
+            return manual || record(market).lastAttempt.map { scheduleNow.timeIntervalSince($0) >= Double(interval * 60) } ?? true
         }
         guard !markets.isEmpty else {
             if manual { progress = "在监控配置页启用 CSP 或 CC 后刷新" }
@@ -1331,9 +1805,10 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                     "checkAccountCoverage": String(config.effectivePlugins.futuOpenD.checkAccountCoverage)
                 ]
             )
+            let hadEstablishedConnectionAtStart = lastHandshake != nil
             for market in markets {
                 if Task.isCancelled { break }
-                records[market.rawValue, default: MarketRecord()].lastAttempt = now
+                records[market.rawValue, default: MarketRecord()].lastAttempt = scheduleNow
                 progress = "正在刷新\(market.title)…"
                 let marketStartedAt = Date()
                 do {
@@ -1356,7 +1831,10 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                         )
                     }
                     try Task.checkCancellation()
-                    guard config.port == configuration.port,
+                    guard refreshRunID == runID,
+                          futuPluginEnabled,
+                          !sleeping,
+                          config.port == configuration.port,
                           config.effectivePlugins.futuOpenD == configuration.effectivePlugins.futuOpenD,
                           config.marketDefaults == configuration.marketDefaults,
                           config.stocks == configuration.stocks else { break }
@@ -1364,6 +1842,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                     switch outcome {
                     case .closed(let message):
                         let wasFaulted = connectionFault != nil
+                        clearLaunchGrace()
                         records[market.rawValue, default: MarketRecord()].message = message
                         records[market.rawValue]?.stale = true
                         liveMarketOpen[market] = (false, Date())
@@ -1387,12 +1866,21 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                         )
                     case .result(let result):
                         if let failure = result.connectionFailure {
-                            connectionFailed(failure, market: market)
+                            let failureNow = evaluationTime(explicitNow: now)
+                            handleScanConnectionFailure(
+                                error: result.connectionFailureError,
+                                fallbackMessage: failure,
+                                port: config.port,
+                                market: market,
+                                manual: manual,
+                                hadEstablishedConnectionAtStart: hadEstablishedConnectionAtStart,
+                                now: failureNow
+                            )
                             scanLogger.log(
                                 level: .error,
                                 event: "scan.finish",
                                 market: market,
-                                message: failure,
+                                message: records[market.rawValue]?.message ?? failure,
                                 details: [
                                     "outcome": "connection_failure",
                                     "durationMs": String(durationMs),
@@ -1404,6 +1892,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                             let candidateCount = result.stocks.reduce(0) { $0 + $1.candidates.count }
                             let incompleteRows = result.stocks.filter(\.incomplete)
                             let wasFaulted = connectionFault != nil
+                            clearLaunchGrace()
                             liveMarketOpen[market] = (true, Date())
                             lastHandshake = Date()
                             lastHeartbeatAt = Date()
@@ -1442,6 +1931,7 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                         }
                     }
                 } catch is CancellationError {
+                    guard refreshRunID == runID else { break }
                     let durationMs = max(0, Int(Date().timeIntervalSince(marketStartedAt) * 1000))
                     records[market.rawValue, default: MarketRecord()].stale = true
                     records[market.rawValue]?.message = "刷新已取消 · 保留历史结果"
@@ -1454,17 +1944,89 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                     )
                     break
                 } catch {
+                    // F07: Ignore stale scan failures after cancel, plugin disable, port change, or newer refresh round.
+                    guard !Task.isCancelled,
+                          refreshRunID == runID,
+                          futuPluginEnabled,
+                          !sleeping,
+                          config.port == configuration.port,
+                          config.effectivePlugins.futuOpenD == configuration.effectivePlugins.futuOpenD,
+                          config.marketDefaults == configuration.marketDefaults,
+                          config.stocks == configuration.stocks else { break }
                     let durationMs = max(0, Int(Date().timeIntervalSince(marketStartedAt) * 1000))
-                    connectionFailed(error.localizedDescription, market: market)
+                    let failureNow = evaluationTime(explicitNow: now)
+                    handleScanConnectionFailure(
+                        error: error,
+                        fallbackMessage: error.localizedDescription,
+                        port: config.port,
+                        market: market,
+                        manual: manual,
+                        hadEstablishedConnectionAtStart: hadEstablishedConnectionAtStart,
+                        now: failureNow
+                    )
                     scanLogger.log(
                         level: .error,
                         event: "scan.finish",
                         market: market,
-                        message: error.localizedDescription,
+                        message: records[market.rawValue]?.message ?? error.localizedDescription,
                         details: ["outcome": "error", "durationMs": String(durationMs)]
                     )
                 }
             }
+        }
+    }
+    private func handleScanConnectionFailure(
+        error: Error?,
+        fallbackMessage: String,
+        port: UInt16,
+        market: Market,
+        manual: Bool,
+        hadEstablishedConnectionAtStart: Bool,
+        now: Date
+    ) {
+        let preserveDisconnectFault = hadEstablishedConnectionAtStart || lastHandshake != nil || connectionFault != nil
+        let diagnosis = classifyConnectionFailure(
+            error: error,
+            fallbackMessage: fallbackMessage,
+            port: port,
+            now: now,
+            ignoreLaunchGrace: preserveDisconnectFault
+        )
+
+        var value = record(market)
+        value.stale = true
+        value.message = diagnosis.message
+
+        if preserveDisconnectFault {
+            if preferences.connectionNotifications && !connectionFaultNotified && !value.faultNotified {
+                notify("\(market.title)行情连接异常", market: market, page: .plugins)
+                value.faultNotified = true
+                connectionFaultNotified = true
+            }
+            records[market.rawValue] = value
+            lastHandshake = nil
+            connectionFault = diagnosis.message
+            connectionMessage = diagnosis.message
+        } else if diagnosis.refusedContext == .starting {
+            records[market.rawValue] = value
+            lastHandshake = nil
+            connectionFault = nil
+            connectionMessage = "OpenD 启动中 · 正在等待端口就绪"
+        } else if !manual && diagnosis.refusedContext == .notRunning {
+            records[market.rawValue] = value
+            lastHandshake = nil
+            connectionFault = nil
+            connectionMessage = "OpenD 未运行 · 请打开并登录"
+        } else {
+            if preferences.connectionNotifications && !connectionFaultNotified && !value.faultNotified {
+                notify("\(market.title)行情连接异常", market: market, page: .plugins)
+                value.faultNotified = true
+                connectionFaultNotified = true
+            }
+            records[market.rawValue] = value
+            lastHandshake = nil
+            connectionFault = diagnosis.message
+            connectionMessage = diagnosis.message
         }
     }
     func connectionFailed(_ message: String, market: Market) {
@@ -1479,14 +2041,23 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
         connectionFault = message
         connectionMessage = message
     }
-    func checkConnection() {
+    func checkConnection(now: Date? = nil) {
         guard !isEditingPort, !checking, !refreshing, validPort, !preview else { return }
         guard futuPluginEnabled else {
             connectionFault = nil
             connectionMessage = "富途 / moomoo 插件已停用"
             return
         }
-        cancelHeartbeat(); savePort(); let port = configuration.port; let runID = UUID(); checkRunID = runID; checking = true; connectionFault = nil; connectionMessage = "正在检查本机 OpenD…"
+        cancelHeartbeat()
+        savePort()
+        refreshOpenDInstallation()
+        let port = configuration.port
+        let probeClosure = probeOpenD
+        let hadEstablishedConnectionAtStart = lastHandshake != nil
+        let runID = UUID()
+        checkRunID = runID
+        // F06: Represent in-flight progress purely via `checking` without mutating or snapshotting connectionFault/connectionMessage.
+        checking = true
         checkTask = Task {
             defer {
                 if self.checkRunID == runID {
@@ -1496,11 +2067,19 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                 }
             }
             do {
-                let report = try await OpenDClient(port: port).probe(timeout: .seconds(8)); try Task.checkCancellation()
+                let report: ProbeReport
+                if let probeClosure {
+                    report = try await probeClosure(port)
+                } else {
+                    report = try await OpenDClient(port: port).probe(timeout: .seconds(8))
+                }
+                try Task.checkCancellation()
                 guard self.checkRunID == runID, self.futuPluginEnabled, self.configuration.port == port else { return }
+                let evalNow = self.evaluationTime(explicitNow: now)
+                clearLaunchGrace()
                 lastHandshake = report.checkedAt
                 lastHandshakeServerVersion = report.serverVersion
-                lastHeartbeatAt = Date()
+                lastHeartbeatAt = evalNow
                 resetConnectionFaultNotification()
                 connectionFault = nil
                 refreshOpenDInstallation()
@@ -1512,18 +2091,35 @@ enum OnboardingStep { case welcome, openD, defaultStocks }
                     details: ["port": String(port), "serverVersion": String(report.serverVersion)]
                 )
             } catch is CancellationError {
-                if self.checkRunID == runID, self.futuPluginEnabled { connectionMessage = "检查已取消" }
-            }
-            catch {
-                guard self.checkRunID == runID, self.futuPluginEnabled, self.configuration.port == port else { return }
+                // F06: Keep whatever authoritative state exists (prior fault, port reset, disable, or concurrent recovery).
+            } catch {
+                guard !Task.isCancelled, self.checkRunID == runID, self.futuPluginEnabled, self.configuration.port == port else { return }
+                let evalNow = self.evaluationTime(explicitNow: now)
+                // F08: Compute disconnect history BEFORE clearing lastHandshake (matches heartbeat and scan).
+                let preserveDisconnectFault = hadEstablishedConnectionAtStart || lastHandshake != nil || connectionFault != nil
                 lastHandshake = nil
-                lastHeartbeatAt = Date()
-                connectionFault = error.localizedDescription
-                connectionMessage = error.localizedDescription
+                lastHeartbeatAt = evalNow
+                let diagnosis = classifyConnectionFailure(
+                    error: error,
+                    fallbackMessage: error.localizedDescription,
+                    port: port,
+                    now: evalNow,
+                    ignoreLaunchGrace: preserveDisconnectFault
+                )
+                if preserveDisconnectFault {
+                    connectionFault = diagnosis.message
+                    connectionMessage = diagnosis.message
+                } else if diagnosis.refusedContext == .starting {
+                    connectionFault = nil
+                    connectionMessage = "OpenD 启动中 · 正在等待端口就绪"
+                } else {
+                    connectionFault = diagnosis.message
+                    connectionMessage = diagnosis.message
+                }
                 scanLogger.log(
                     level: .error,
                     event: "connection.check",
-                    message: error.localizedDescription,
+                    message: diagnosis.message,
                     details: ["port": String(port)]
                 )
             }

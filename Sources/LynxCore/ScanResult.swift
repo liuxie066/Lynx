@@ -216,9 +216,26 @@ public struct MarketResult: Codable, Equatable, Sendable {
     public var completedAt: Date
     public var stocks: [StockResult]
     public var connectionFailure: String?
+    /// Transient typed connection error for runtime diagnostics; intentionally excluded from persistence.
+    public var connectionFailureError: OpenDError?
     public var complete: Bool { connectionFailure == nil && stocks.allSatisfy { !$0.incomplete } }
+
+    private enum CodingKeys: String, CodingKey {
+        case market, startedAt, completedAt, stocks, connectionFailure
+    }
+
     public init(market: Market, startedAt: Date, completedAt: Date, stocks: [StockResult]) {
         self.market = market; self.startedAt = startedAt; self.completedAt = completedAt; self.stocks = stocks
+        self.connectionFailure = nil
+        self.connectionFailureError = nil
+    }
+
+    public static func == (lhs: MarketResult, rhs: MarketResult) -> Bool {
+        lhs.market == rhs.market
+            && lhs.startedAt == rhs.startedAt
+            && lhs.completedAt == rhs.completedAt
+            && lhs.stocks == rhs.stocks
+            && lhs.connectionFailure == rhs.connectionFailure
     }
     public mutating func finish(at now: Date) {
         completedAt = now
