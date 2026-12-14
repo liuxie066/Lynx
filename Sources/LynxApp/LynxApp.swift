@@ -154,9 +154,22 @@ struct LynxApp: App {
 
                 Divider()
 
-                if store.openDInstallation != nil {
-                    Button("打开 Futu OpenD") {
-                        store.launchOpenDApp()
+                if let installed = store.openDInstallation {
+                    if installed.needsFutuGUIReinstall {
+                        Button("重新安装图形版 OpenD") {
+                            store.startOpenDInstall()
+                        }
+                        .disabled(!store.canStartFutuOpenDInstall)
+                    } else if installed.isCLI {
+                        Button("前往 moomoo OpenD 下载页 ↗") {
+                            NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
+                        }
+                        .disabled(store.preview)
+                    } else {
+                        Button("打开 Futu OpenD") {
+                            store.launchOpenDApp()
+                        }
+                        .disabled(store.preview || !store.futuPluginEnabled)
                     }
                 } else {
                     Button("前往 OpenD 下载页 ↗") {
@@ -1949,6 +1962,28 @@ struct LynxMenu: View {
         )
     }
 
+    enum MenuBarOpenDAlertAction: Equatable {
+        case reinstallFutuGUI
+        case openDataSources
+        case recheck
+    }
+
+    static func shouldShowOpenDFaultBanner(for store: AppStore) -> Bool {
+        guard !store.preview, store.futuPluginEnabled else { return false }
+        if store.checking || store.refreshing || store.installingOpenD { return false }
+        if store.openDInstallation?.isCLI == true { return true }
+        if store.connectionFault != nil { return true }
+        if store.openDInstallation == nil { return true }
+        return !store.isOpenDConnected && !AppStore.isUncheckedConnectionMessage(store.connectionMessage)
+    }
+
+    static func alertAction(for store: AppStore) -> MenuBarOpenDAlertAction {
+        if let installed = store.openDInstallation, installed.isCLI {
+            return installed.needsFutuGUIReinstall ? .reinstallFutuGUI : .openDataSources
+        }
+        return .recheck
+    }
+
     private func openMainOptions(market: Market) {
         if !store.showingOnboarding {
             store.page = .options
@@ -1958,12 +1993,16 @@ struct LynxMenu: View {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    private func openMainDataSources() {
+        if !store.showingOnboarding {
+            store.page = .plugins
+        }
+        openWindow(id: "main")
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     private var shouldShowOpenDFaultBanner: Bool {
-        guard !store.preview, store.futuPluginEnabled else { return false }
-        if store.checking || store.refreshing || store.installingOpenD { return false }
-        if store.connectionFault != nil { return true }
-        if store.openDInstallation == nil { return true }
-        return !store.isOpenDConnected && !AppStore.isUncheckedConnectionMessage(store.connectionMessage)
+        Self.shouldShowOpenDFaultBanner(for: store)
     }
 
     var body: some View {
@@ -2014,14 +2053,33 @@ struct LynxMenu: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 6)
-                    let canCheck = store.futuPluginEnabled && !store.isEditingPort && !store.refreshing && store.validPort && !store.preview && !store.installingOpenD
-                    Button("重检") {
-                        store.checkConnection()
+                    switch Self.alertAction(for: store) {
+                    case .reinstallFutuGUI:
+                        Button("重装图形版") {
+                            store.startOpenDInstall()
+                        }
+                        .buttonStyle(HoverTextButtonStyle(horizontalPadding: 6, verticalPadding: 2))
+                        .font(Theme.Typography.micro(.medium))
+                        .foregroundStyle(Theme.accent)
+                        .disabled(!store.canStartFutuOpenDInstall)
+                    case .openDataSources:
+                        Button("前往数据源") {
+                            openMainDataSources()
+                        }
+                        .buttonStyle(HoverTextButtonStyle(horizontalPadding: 6, verticalPadding: 2))
+                        .font(Theme.Typography.micro(.medium))
+                        .foregroundStyle(Theme.accent)
+                        .disabled(store.preview || !store.futuPluginEnabled || store.installingOpenD)
+                    case .recheck:
+                        let canCheck = store.futuPluginEnabled && !store.isEditingPort && !store.refreshing && store.validPort && !store.preview && !store.installingOpenD
+                        Button("重检") {
+                            store.checkConnection()
+                        }
+                        .buttonStyle(HoverTextButtonStyle(horizontalPadding: 6, verticalPadding: 2))
+                        .font(Theme.Typography.micro(.medium))
+                        .foregroundStyle(Theme.accent)
+                        .disabled(!canCheck)
                     }
-                    .buttonStyle(HoverTextButtonStyle(horizontalPadding: 6, verticalPadding: 2))
-                    .font(Theme.Typography.micro(.medium))
-                    .foregroundStyle(Theme.accent)
-                    .disabled(!canCheck)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 7)

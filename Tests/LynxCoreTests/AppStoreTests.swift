@@ -173,9 +173,14 @@ private actor HeartbeatProbeStub {
     let store = AppStore(preview: false, configurationURL: folder.appendingPathComponent("configuration.json"))
     let mockOpenD = folder.appendingPathComponent("Futu_OpenD.app", isDirectory: true)
     let mockContents = mockOpenD.appendingPathComponent("Contents", isDirectory: true)
-    try FileManager.default.createDirectory(at: mockContents, withIntermediateDirectories: true)
+    let mockMacOS = mockContents.appendingPathComponent("MacOS", isDirectory: true)
+    try FileManager.default.createDirectory(at: mockMacOS, withIntermediateDirectories: true)
+    let mockExec = mockMacOS.appendingPathComponent("Futu_OpenD")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: mockExec)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockExec.path)
     let mockPlist: [String: Any] = [
         "CFBundleIdentifier": "cn.futu.FutuOpenDGUI",
+        "CFBundleExecutable": "Futu_OpenD",
         "CFBundleShortVersionString": "10.12"
     ]
     let mockPlistData = try PropertyListSerialization.data(fromPropertyList: mockPlist, format: .xml, options: 0)

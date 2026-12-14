@@ -12,17 +12,69 @@ struct PluginsPage: View {
     @ViewState<Bool> private var installLogExpanded = false
     @ViewState<Int> private var portFocusTrigger = 0
 
-    private enum OpenDVisualState {
-        case installing, disabled, notInstalled, ready, waitingLogin, fault
+    enum OpenDVisualState: Equatable {
+        case installing, disabled, notInstalled, misinstalledCLI, ready, waitingLogin, fault
     }
 
-    private var openDState: OpenDVisualState {
+    static func visualState(for store: AppStore) -> OpenDVisualState {
         if store.installingOpenD { return .installing }
         if !store.futuPluginEnabled { return .disabled }
-        if store.openDInstallation == nil { return .notInstalled }
+        guard let installed = store.openDInstallation else { return .notInstalled }
+        if installed.isCLI { return .misinstalledCLI }
         if store.connectionFault != nil { return .fault }
         if store.isOpenDConnected { return .ready }
         return .waitingLogin
+    }
+
+    static func onboardingHint(for store: AppStore) -> String {
+        switch visualState(for: store) {
+        case .ready:
+            return "已连接本机行情服务，可以继续选择监控标的。"
+        case .misinstalledCLI:
+            if store.openDInstallation?.needsFutuGUIReinstall == true {
+                return "检测到已安装的 OpenD 为命令行版，缺少图形界面和本地配置，请重新安装图形版。"
+            }
+            return "检测到当前选择的 OpenD 为 moomoo 命令行版，请改选 moomoo 图形版或前往官网下载。"
+        case .fault:
+            return "本机 OpenD 尚未就绪，请根据下方诊断检查运行状态或监听端口。"
+        default:
+            if store.openDWaitPhase == .starting {
+                return "OpenD 正在启动，端口就绪后将自动连接。"
+            }
+            return "打开 OpenD 并登录富途账号，确认已开启本机端口。"
+        }
+    }
+
+    static func portStatus(for store: AppStore, onboarding: Bool) -> (text: String, color: Color) {
+        if !store.futuPluginEnabled { return ("插件已停用", .secondary) }
+        if store.isOpenDConnected {
+            return (onboarding ? "行情已连接" : "已连接", Theme.success)
+        }
+        let state = visualState(for: store)
+        if state == .misinstalledCLI {
+            let label = store.openDInstallation?.needsFutuGUIReinstall == true ? "需重装图形版" : "需改选图形版"
+            return (label, Theme.error)
+        }
+        if store.openDWaitPhase == .starting {
+            return ("启动中", Theme.accent)
+        }
+        if onboarding {
+            if store.connectionFault != nil { return ("连接失败", Theme.error) }
+            return ("尚未连接", .secondary)
+        }
+        switch state {
+        case .disabled: return ("插件已停用", .secondary)
+        case .notInstalled: return ("待安装", .secondary)
+        case .installing: return ("等待安装完成", Theme.accent)
+        case .ready: return ("已连接", Theme.success)
+        case .fault: return ("连接异常", Theme.error)
+        case .waitingLogin: return ("未连接", Theme.warning)
+        case .misinstalledCLI: return ("需重装图形版", Theme.error)
+        }
+    }
+
+    private var openDState: OpenDVisualState {
+        Self.visualState(for: store)
     }
 
     var body: some View {
@@ -44,7 +96,11 @@ struct PluginsPage: View {
 
                     Spacer(minLength: 16)
 
-                    if let fault = store.connectionFault, !futuExpanded {
+                    if openDState == .misinstalledCLI, !futuExpanded {
+                        let label = store.openDInstallation?.needsFutuGUIReinstall == true ? "需重装图形版" : "需改选图形版"
+                        LynxStatusBadge(text: label, color: Theme.error)
+                            .help(store.openDStatusDisplay.text)
+                    } else if let fault = store.connectionFault, !futuExpanded {
                         LynxStatusBadge(text: "连接异常", color: Theme.error)
                             .help(fault)
                     }
@@ -107,7 +163,9 @@ struct PluginsPage: View {
         .onAppear {
             guard !onboarding else { return }
             store.refreshOpenDInstallation()
-            if store.openDLatestRelease == nil { store.checkLatestOpenDRelease() }
+            if store.openDLatestRelease == nil && (store.openDInstallation == nil || store.openDInstallation?.product == .futu) {
+                store.checkLatestOpenDRelease()
+            }
             if store.checkAccountCoverage && store.coverageAccounts.isEmpty { store.checkCoverageAccounts() }
         }
         .onDisappear {
@@ -171,7 +229,7 @@ struct PluginsPage: View {
                 Text(onboarding && openDState == .disabled ? "富途 / moomoo 插件已停用" : "富途 OpenD")
                     .font(onboarding ? Theme.Typography.cardHeroTitle : Theme.Typography.title())
                 Spacer()
-                if onboarding, let installed = store.openDInstallation, store.futuPluginEnabled, !store.installingOpenD {
+                if onboarding, let installed = store.openDInstallation, !installed.isCLI, store.futuPluginEnabled, !store.installingOpenD {
                     Button { showingInstallDetails.toggle() } label: {
                         HStack(spacing: 5) {
                             statusBadge(installed.version.map { "已安装 · v\($0)" } ?? "已安装", color: Theme.onboardingSecondary)
@@ -243,6 +301,55 @@ struct PluginsPage: View {
                 }
                 installingProgressView
 
+            case .misinstalledCLI:
+                if let installed = store.openDInstallation {
+                    let execLabel = installed.executableName ?? "CLI"
+                    let versionLabel = installed.version.map { "v\($0)" } ?? "未知版本"
+                    let summary = installed.needsFutuGUIReinstall
+                        ? "检测到当前 OpenD 为命令行版（\(execLabel)，\(versionLabel)），缺少图形界面和本地配置，无法直接打开登录。"
+                        : "检测到当前选择的 OpenD 为 moomoo 命令行版（\(execLabel)，\(versionLabel)），不支持直接打开登录。请改选 moomoo 图形版或前往官网下载。"
+                    Text(summary)
+                        .font(onboarding ? Theme.Typography.body() : Theme.Typography.secondary())
+                        .foregroundStyle(Theme.error)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(installed.path)
+                        .font(Theme.Typography.mono(12))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    HStack(spacing: 10) {
+                        if installed.needsFutuGUIReinstall {
+                            let versionSuffix = store.openDLatestRelease.map { " (\($0.version))" } ?? ""
+                            Button("重新安装图形版 OpenD\(versionSuffix)") { store.startOpenDInstall() }
+                                .buttonStyle(.lynxPrimary)
+                                .controlSize(.regular)
+                                .disabled(!store.canStartFutuOpenDInstall)
+                            Button("选择已有位置…") { pickExistingOpenDApp() }
+                                .buttonStyle(.lynxSecondary)
+                                .controlSize(.regular)
+                                .disabled(store.preview)
+                        } else {
+                            Button("更改位置…") { pickExistingOpenDApp() }
+                                .buttonStyle(.lynxPrimary)
+                                .controlSize(.regular)
+                                .disabled(store.preview)
+                            Button("moomoo 官方下载页 ↗") {
+                                NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
+                            }
+                            .buttonStyle(HoverTextButtonStyle())
+                            .font(Theme.Typography.secondary())
+                            .foregroundStyle(Theme.accent)
+                            .disabled(store.preview)
+                        }
+                    }
+                    .padding(.top, onboarding ? 6 : 2)
+                    if let err = store.openDInstallError {
+                        Text(err).font(Theme.Typography.secondary()).foregroundStyle(Theme.error).textSelection(.enabled)
+                    }
+                    if !store.openDInstallLogs.isEmpty {
+                        installLogDisclosure
+                    }
+                }
+
             case .waitingLogin, .ready, .fault:
                 if let installed = store.openDInstallation {
                     if onboarding {
@@ -271,11 +378,7 @@ struct PluginsPage: View {
     }
 
     private var onboardingConnectionHint: String {
-        switch openDState {
-        case .ready: return "已连接本机行情服务，可以继续选择监控标的。"
-        case .fault: return "无法连接本机 OpenD，请检查登录状态和端口后重试。"
-        default: return "打开 OpenD 并登录富途账号，确认已开启本机端口。"
-        }
+        Self.onboardingHint(for: store)
     }
 
     private func installedOpenDVersion(_ installed: OpenDInstallation) -> some View {
@@ -284,10 +387,44 @@ struct PluginsPage: View {
             Text(installed.version ?? "未知")
                 .font(Theme.Typography.body())
                 .monospacedDigit()
-            if store.checkingOpenDRelease {
-                ProgressView().controlSize(.small)
+            if installed.isCLI {
+                Text(installed.needsFutuGUIReinstall ? "命令行版（需重装图形版）" : "命令行版（需改选图形版）")
+                    .font(Theme.Typography.secondary())
+                    .foregroundStyle(Theme.error)
+            } else if installed.supportsFutuOfficialUpdate {
+                if store.checkingOpenDRelease {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button { store.checkLatestOpenDRelease() } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(Theme.Typography.secondary())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
+                    .disabled(store.preview || !store.futuPluginEnabled)
+                    .help("重新检测本地安装并检查官方最新版本")
+                    .accessibilityLabel("检查 OpenD 最新版本")
+                }
+                if store.openDUpdateAvailable, let latest = store.openDLatestRelease {
+                    Button("更新到 \(latest.version)") {
+                        store.startOpenDInstall()
+                    }
+                    .buttonStyle(.lynxSecondary)
+                    .controlSize(.regular)
+                    .disabled(!store.canStartFutuOpenDInstall)
+                } else if store.openDLatestRelease != nil {
+                    Text("已是最新").font(Theme.Typography.secondary()).foregroundStyle(.secondary)
+                } else if let releaseErr = store.openDReleaseError {
+                    Text(releaseErr)
+                        .font(Theme.Typography.micro())
+                        .foregroundStyle(Theme.warning)
+                        .lineLimit(1)
+                        .help(releaseErr)
+                }
             } else {
-                Button { store.checkLatestOpenDRelease() } label: {
+                Button { store.refreshOpenDInstallation() } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(Theme.Typography.secondary())
                         .foregroundStyle(.secondary)
@@ -295,25 +432,18 @@ struct PluginsPage: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
-                .disabled(store.preview || !store.futuPluginEnabled)
-                .help("检查官方最新版本")
-                .accessibilityLabel("检查 OpenD 最新版本")
-            }
-            if store.openDUpdateAvailable, let latest = store.openDLatestRelease {
-                Button("更新到 \(latest.version)") {
-                    store.startOpenDInstall()
+                .disabled(store.preview)
+                .help("重新检测本地 OpenD 版本")
+                .accessibilityLabel("重新检测本地 OpenD 版本")
+                if installed.product == .moomoo {
+                    Button("moomoo 官方下载页 ↗") {
+                        NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
+                    }
+                    .buttonStyle(HoverTextButtonStyle())
+                    .font(Theme.Typography.secondary())
+                    .foregroundStyle(Theme.accent)
+                    .disabled(store.preview)
                 }
-                .buttonStyle(.lynxSecondary)
-                .controlSize(.regular)
-                .disabled(store.preview || !store.futuPluginEnabled)
-            } else if store.openDLatestRelease != nil {
-                Text("已是最新").font(Theme.Typography.secondary()).foregroundStyle(.secondary)
-            } else if let releaseErr = store.openDReleaseError {
-                Text(releaseErr)
-                    .font(Theme.Typography.micro())
-                    .foregroundStyle(Theme.warning)
-                    .lineLimit(1)
-                    .help(releaseErr)
             }
             Spacer()
         }
@@ -398,18 +528,28 @@ struct PluginsPage: View {
 
     private var installLogDisclosure: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.14)) { installLogExpanded.toggle() }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: installLogExpanded ? "chevron.down" : "chevron.right")
-                        .font(Theme.Typography.disclosureChevron)
-                    Text("安装日志（\(store.openDInstallLogs.count) 行）")
-                        .font(Theme.Typography.secondary())
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.14)) { installLogExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: installLogExpanded ? "chevron.down" : "chevron.right")
+                            .font(Theme.Typography.disclosureChevron)
+                        Text("安装日志（\(store.openDInstallLogs.count) 行）")
+                            .font(Theme.Typography.secondary())
+                    }
+                    .foregroundStyle(.secondary)
                 }
-                .foregroundStyle(.secondary)
+                .buttonStyle(HoverTextButtonStyle())
+                if !installLogExpanded, let lastLine = store.openDInstallLogs.last {
+                    Text(lastLine)
+                        .font(Theme.Typography.mono(11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(lastLine)
+                }
             }
-            .buttonStyle(HoverTextButtonStyle())
             if installLogExpanded {
                 ScrollView {
                     Text(store.openDInstallLogs.joined(separator: "\n"))
@@ -434,6 +574,9 @@ struct PluginsPage: View {
             statusBadge("正在安装", color: Theme.accent)
         case .disabled:
             statusBadge("已停用", color: .secondary)
+        case .misinstalledCLI:
+            let label = store.openDInstallation?.needsFutuGUIReinstall == true ? "需重装图形版" : "需改选图形版"
+            statusBadge(label, color: Theme.error)
         case .waitingLogin:
             statusBadge("待启动登录", color: Theme.warning)
         case .fault:
@@ -566,35 +709,11 @@ struct PluginsPage: View {
     }
 
     private var portSectionStatusText: String {
-        if !store.futuPluginEnabled { return "插件已停用" }
-        if onboarding {
-            if store.connectionFault != nil { return "连接失败" }
-            return store.isOpenDConnected ? "行情已连接" : "尚未连接"
-        }
-        switch openDState {
-        case .disabled: return "插件已停用"
-        case .notInstalled: return "待安装"
-        case .installing: return "等待安装完成"
-        case .ready: return "已连接"
-        case .fault: return "连接异常"
-        case .waitingLogin: return "未连接"
-        }
+        Self.portStatus(for: store, onboarding: onboarding).text
     }
 
     private var portSectionStatusColor: Color {
-        if !store.futuPluginEnabled { return .secondary }
-        if onboarding {
-            if store.connectionFault != nil { return Theme.error }
-            return store.isOpenDConnected ? Theme.success : .secondary
-        }
-        switch openDState {
-        case .disabled: return .secondary
-        case .ready: return Theme.success
-        case .fault: return Theme.error
-        case .waitingLogin: return Theme.warning
-        case .installing: return Theme.accent
-        case .notInstalled: return .secondary
-        }
+        Self.portStatus(for: store, onboarding: onboarding).color
     }
 
     private var openDCoverageSection: some View {

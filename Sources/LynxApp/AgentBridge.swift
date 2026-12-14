@@ -50,7 +50,7 @@ extension AppStore {
             return [
                 "refreshing": refreshing,
                 "progress": progress,
-                "connection": connectionMessage,
+                "connection": effectiveOpenDConnectionMessage,
                 "appearance": preferences.appearance.rawValue,
                 "plugins": ["futuOpenD": futuInfo, "dayuFilings": dayuAgentStatus],
                 "configuration": try object(configuration),
