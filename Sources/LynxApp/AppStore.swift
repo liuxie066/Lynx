@@ -402,7 +402,7 @@ enum OpenDConnectionDiagnosis: Equatable {
         }
         portText = String(configuration.effectivePlugins.futuOpenD.port)
         if !futuPluginEnabled {
-            connectionMessage = "富途 / moomoo 插件已停用"
+            connectionMessage = "富途插件已停用"
         }
         refreshOpenDInstallation()
         if autoSelectMarket {
@@ -594,7 +594,7 @@ enum OpenDConnectionDiagnosis: Equatable {
     }
     var effectiveOpenDConnectionMessage: String {
         if preview { return "界面预览 · 离线数据" }
-        if !futuPluginEnabled { return "富途 / moomoo 插件已停用" }
+        if !futuPluginEnabled { return "富途插件已停用" }
         if connectionFault != nil { return connectionMessage }
         if isOpenDConnected {
             return Self.isUncheckedConnectionMessage(connectionMessage)
@@ -618,7 +618,7 @@ enum OpenDConnectionDiagnosis: Equatable {
         if let installed = openDInstallation, installed.isCLI {
             return installed.needsFutuGUIReinstall
                 ? ("OpenD 为命令行版，需重装图形版", .error)
-                : ("检测到 moomoo 命令行版，请改选图形版", .error)
+                : ("检测到命令行版，请改选图形版", .error)
         }
         if checking { return ("正在检查本机 OpenD…", .accent) }
         if connectionFault != nil { return (effectiveOpenDConnectionMessage, .error) }
@@ -805,7 +805,7 @@ enum OpenDConnectionDiagnosis: Equatable {
                 let versionSuffix = installed.version.map { "（v\($0)）" } ?? ""
                 return .cliMisinstalled(message: "当前安装的 OpenD 为富途命令行版\(versionSuffix)，无法直接启动登录，请点击「重新安装图形版 OpenD」。")
             }
-            return .cliMisinstalled(message: "当前选择的 OpenD 为 moomoo 命令行版，不支持直接打开登录，请通过「更改位置…」选择 moomoo 图形版或前往官网下载。")
+            return .cliMisinstalled(message: "当前选择的 OpenD 为命令行版，不支持直接打开登录，请通过「更改位置…」选择富途 OpenD 图形版或前往官网下载。")
         }
         if isRefused {
             let context: OpenDConnectionRefusedContext
@@ -1068,7 +1068,7 @@ enum OpenDConnectionDiagnosis: Equatable {
     func setCustomOpenDAppPath(_ path: String) {
         guard !preview else { return }
         guard let inspected = OpenDInstallation.inspect(appPath: path) else {
-            openDInstallError = "所选应用不是有效的 Futu / moomoo OpenD 应用包"
+            openDInstallError = "所选应用不是有效的 Futu OpenD 应用包"
             return
         }
         if inspected.isCLI {
@@ -1305,7 +1305,7 @@ enum OpenDConnectionDiagnosis: Equatable {
             if installed.needsFutuGUIReinstall {
                 openDInstallError = "当前 OpenD 为富途命令行版，无法直接打开登录，请点击「重新安装图形版 OpenD」。"
             } else {
-                openDInstallError = "当前 OpenD 为 moomoo 命令行版，无法直接打开登录，请通过「更改位置…」选择 moomoo 图形版或前往 moomoo 官网下载。"
+                openDInstallError = "当前 OpenD 为命令行版，无法直接打开登录，请通过「更改位置…」选择富途 OpenD 图形版或前往富途官网下载。"
             }
             return
         }
@@ -1374,7 +1374,7 @@ enum OpenDConnectionDiagnosis: Equatable {
     }
     func resolveAndAdd(_ query: String, market: Market) async throws -> WatchStock {
         guard canSave else { throw AnalysisError.message(storageError ?? "配置文件已损坏，暂不修改") }
-        guard futuPluginEnabled else { throw AnalysisError.message("富途 / moomoo 插件未启用，请先在数据源页启用") }
+        guard futuPluginEnabled else { throw AnalysisError.message("富途插件未启用，请先在数据源页启用") }
         let stock = try await resolve(configuration.port, market, query)
         try Task.checkCancellation()
         try insertStock(stock)
@@ -1399,7 +1399,7 @@ enum OpenDConnectionDiagnosis: Equatable {
         if preview {
             stock = try WatchStock(market: market, code: query)
         } else {
-            guard futuPluginEnabled else { throw AnalysisError.message("富途 / moomoo 插件未启用，请先在数据源页启用") }
+            guard futuPluginEnabled else { throw AnalysisError.message("富途插件未启用，请先在数据源页启用") }
             stock = try await resolve(configuration.port, market, query)
             try Task.checkCancellation()
         }
@@ -1448,7 +1448,7 @@ enum OpenDConnectionDiagnosis: Equatable {
             resetConnectionFaultNotification()
             connectionFault = nil
             lastHandshake = nil
-            connectionMessage = "富途 / moomoo 插件已停用"
+            connectionMessage = "富途插件已停用"
         } else {
             connectionFault = nil
             connectionMessage = "插件已启用，尚未检查 OpenD"
@@ -1753,7 +1753,7 @@ enum OpenDConnectionDiagnosis: Equatable {
     func refresh(manual: Bool = true, now: Date? = nil) {
         guard !preview, !sleeping, !refreshing, !checking, canSave else { return }
         guard futuPluginEnabled else {
-            if manual { progress = "富途 / moomoo 插件未启用，请在数据源页启用" }
+            if manual { progress = "富途插件未启用，请在数据源页启用" }
             return
         }
         let scheduleNow = now ?? nowProvider()
@@ -2045,7 +2045,7 @@ enum OpenDConnectionDiagnosis: Equatable {
         guard !isEditingPort, !checking, !refreshing, validPort, !preview else { return }
         guard futuPluginEnabled else {
             connectionFault = nil
-            connectionMessage = "富途 / moomoo 插件已停用"
+            connectionMessage = "富途插件已停用"
             return
         }
         cancelHeartbeat()

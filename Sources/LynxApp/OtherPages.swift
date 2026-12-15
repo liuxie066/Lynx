@@ -34,7 +34,7 @@ struct PluginsPage: View {
             if store.openDInstallation?.needsFutuGUIReinstall == true {
                 return "检测到已安装的 OpenD 为命令行版，缺少图形界面和本地配置，请重新安装图形版。"
             }
-            return "检测到当前选择的 OpenD 为 moomoo 命令行版，请改选 moomoo 图形版或前往官网下载。"
+            return "检测到当前选择的 OpenD 为命令行版，请改选富途 OpenD 图形版或前往官网下载。"
         case .fault:
             return "本机 OpenD 尚未就绪，请根据下方诊断检查运行状态或监听端口。"
         default:
@@ -86,7 +86,7 @@ struct PluginsPage: View {
             Card {
                 HStack(spacing: 14) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("富途 / moomoo")
+                        Text("富途")
                             .font(Theme.Typography.cardHeroTitle)
                             .foregroundStyle(Theme.ink)
                         Text("美股、港股行情与期权链")
@@ -106,7 +106,7 @@ struct PluginsPage: View {
                     }
 
                     Toggle(
-                        "启用富途 / moomoo 插件",
+                        "启用富途插件",
                         isOn: Binding(
                             get: { store.futuPluginEnabled },
                             set: { store.setFutuPluginEnabled($0) }
@@ -129,8 +129,8 @@ struct PluginsPage: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(HoverTextButtonStyle(horizontalPadding: 0, verticalPadding: 0))
-                    .help("\(futuExpanded ? "收起" : "展开")富途 / moomoo 配置")
-                    .accessibilityLabel("\(futuExpanded ? "收起" : "展开")富途 / moomoo 配置")
+                    .help("\(futuExpanded ? "收起" : "展开")富途配置")
+                    .accessibilityLabel("\(futuExpanded ? "收起" : "展开")富途配置")
                     .accessibilityValue(futuExpanded ? "已展开" : "已收起")
                 }
                 .padding(.horizontal, Theme.inset)
@@ -226,7 +226,7 @@ struct PluginsPage: View {
     private var openDInstallSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(onboarding && openDState == .disabled ? "富途 / moomoo 插件已停用" : "富途 OpenD")
+                Text(onboarding && openDState == .disabled ? "富途插件已停用" : "富途 OpenD")
                     .font(onboarding ? Theme.Typography.cardHeroTitle : Theme.Typography.title())
                 Spacer()
                 if onboarding, let installed = store.openDInstallation, !installed.isCLI, store.futuPluginEnabled, !store.installingOpenD {
@@ -264,14 +264,6 @@ struct PluginsPage: View {
                         .buttonStyle(.lynxSecondary)
                         .controlSize(.regular)
                         .disabled(store.preview)
-                    Button("moomoo 官方下载页 ↗") {
-                        NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
-                    }
-                    .buttonStyle(HoverTextButtonStyle())
-                    .font(Theme.Typography.secondary())
-                    .foregroundStyle(Theme.accent)
-                    .padding(.leading, 2)
-                    .disabled(store.preview)
                 }
                 .padding(.top, onboarding ? 6 : 0)
                 if let err = store.openDInstallError {
@@ -288,7 +280,7 @@ struct PluginsPage: View {
                     Button("启用插件") { store.setFutuPluginEnabled(true) }
                         .buttonStyle(.lynxPrimary)
                 } else {
-                    Text("富途 / moomoo 插件已停用。开启上方开关后可检测本机 OpenD、连接行情与刷新期权链。")
+                    Text("富途插件已停用。开启上方开关后可检测本机 OpenD、连接行情与刷新期权链。")
                         .font(Theme.Typography.secondary()).foregroundStyle(.secondary)
                 }
                 if !store.openDInstallLogs.isEmpty {
@@ -307,7 +299,7 @@ struct PluginsPage: View {
                     let versionLabel = installed.version.map { "v\($0)" } ?? "未知版本"
                     let summary = installed.needsFutuGUIReinstall
                         ? "检测到当前 OpenD 为命令行版（\(execLabel)，\(versionLabel)），缺少图形界面和本地配置，无法直接打开登录。"
-                        : "检测到当前选择的 OpenD 为 moomoo 命令行版（\(execLabel)，\(versionLabel)），不支持直接打开登录。请改选 moomoo 图形版或前往官网下载。"
+                        : "检测到当前选择的 OpenD 为命令行版（\(execLabel)，\(versionLabel)），不支持直接打开登录。请改选富途 OpenD 图形版或前往官网下载。"
                     Text(summary)
                         .font(onboarding ? Theme.Typography.body() : Theme.Typography.secondary())
                         .foregroundStyle(Theme.error)
@@ -332,8 +324,8 @@ struct PluginsPage: View {
                                 .buttonStyle(.lynxPrimary)
                                 .controlSize(.regular)
                                 .disabled(store.preview)
-                            Button("moomoo 官方下载页 ↗") {
-                                NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
+                            Button("富途 OpenD 官网 ↗") {
+                                NSWorkspace.shared.open(OpenDReleaseInfo.futuOpenDWebsiteURL)
                             }
                             .buttonStyle(HoverTextButtonStyle())
                             .font(Theme.Typography.secondary())
@@ -436,8 +428,8 @@ struct PluginsPage: View {
                 .help("重新检测本地 OpenD 版本")
                 .accessibilityLabel("重新检测本地 OpenD 版本")
                 if installed.product == .moomoo {
-                    Button("moomoo 官方下载页 ↗") {
-                        NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
+                    Button("富途 OpenD 官网 ↗") {
+                        NSWorkspace.shared.open(OpenDReleaseInfo.futuOpenDWebsiteURL)
                     }
                     .buttonStyle(HoverTextButtonStyle())
                     .font(Theme.Typography.secondary())
@@ -1201,7 +1193,7 @@ struct SettingsPage: View {
             Card {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("配置与最近结果只保存在本机，不做云同步。行情来自已启用的券商数据源；CNY 费用门槛使用腾讯公开汇率。")
-                    Text("当前费用模型依据 Futu HK 的港美期权费率估算；其他 moomoo 地区尚未核验。费用随 App 更新，不提供手工修改。")
+                    Text("当前费用模型依据 Futu HK 的港美期权费率估算。费用随 App 更新，不提供手工修改。")
                     if let message = store.integrationMessage { Text(message).foregroundStyle(Theme.warning) }
                 }
                 .font(Theme.Typography.secondary())

@@ -1707,7 +1707,7 @@ private func makeMockDMGDependencies(
         store.setFutuPluginEnabled(false)
         #expect(store.checking == false)
         #expect(store.connectionFault == nil)
-        #expect(store.connectionMessage == "富途 / moomoo 插件已停用")
+        #expect(store.connectionMessage == "富途插件已停用")
     }
 
     // 4. Concurrent coverage account handshake succeeds during manual check, then cancelCheck() -> keeps connected state!
@@ -1771,7 +1771,7 @@ private func makeMockDMGDependencies(
         releaseThrow.signal()
         await staleTask.value
         #expect(store.connectionFault == nil)
-        #expect(store.connectionMessage == "富途 / moomoo 插件已停用")
+        #expect(store.connectionMessage == "富途插件已停用")
         #expect(notes.value.isEmpty)
     }
 

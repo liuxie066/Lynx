@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>港美股期权卖方监控工作台，为 Apple Silicon 原生打造。</strong><br />
-  直连本机官方富途 / moomoo OpenD，纯本地筛选 CSP / CC 最佳合约，不上传数据、不触碰交易密码。
+  直连本机官方富途 OpenD，纯本地筛选 CSP / CC 最佳合约，不上传数据、不触碰交易密码。
 </p>
 
 <p align="center">
@@ -72,7 +72,7 @@ Lynx 是一款**免费、开源（MIT）、纯 Swift 6 原生编写的 macOS 期
 <details>
 <summary>查看计算口径与数据边界</summary>
 
-- **费用模型**：当前按 Futu HK 的港美期权费率估算，随 App 维护更新，暂不支持手工修改；其他 moomoo 地区尚未逐一核验。CNY 费用门槛直接读取腾讯公开汇率。
+- **费用模型**：当前按 Futu HK 的港美期权费率估算，随 App 维护更新，暂不支持手工修改。CNY 费用门槛直接读取腾讯公开汇率。
 - **实盘覆盖校验（可选，默认关闭）**：仅调用本机 OpenD 只读接口（`Trd_GetAccList` / `Trd_GetFunds` / `Trd_GetPositionList`），识别实盘账户并脱敏展示。CSP 扣除已有空头 Put 占用现金；CC 核算可卖正股并施加 `持仓平均成本 × 1.02` 底线。关键字段缺失时按 fail-closed 过滤。
 - **完整规则**：见 [计算规则与数据口径](docs/STRATEGY.md)。
 
@@ -132,7 +132,7 @@ Lynx 是一款**免费、开源（MIT）、纯 Swift 6 原生编写的 macOS 期
 
 ## 快速开始
 
-**系统要求**：macOS 14+ · Apple Silicon（M 系列芯片，arm64）· 本机富途 / moomoo OpenD
+**系统要求**：macOS 14+ · Apple Silicon（M 系列芯片，arm64）· 本机富途 OpenD
 
 1. **下载安装**：前往 [Releases](https://github.com/liuxie066/Lynx/releases/latest) 下载 `Lynx-<version>-arm64.dmg`，将 `Lynx.app` 拖入「应用程序」。
 2. **连接 OpenD**：打开 Lynx 跟随两步引导，检测或直接下载安装本机富途 OpenD，并在官方 OpenD 客户端完成登录（默认端口 `11111`）。

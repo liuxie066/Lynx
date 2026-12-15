@@ -120,7 +120,7 @@ Lynx 的视觉体系定位于 **「石墨灰承载信息 + 冰川蓝强调操作
 | `brandDisplay`（欢迎页品牌主标题） | `46pt` / `.semibold` / `tracking(-2)` | `Theme.ink` | 新手引导欢迎页「Lynx」 |
 | `stepTitle`（引导步骤标题） | `26pt`（紧凑高度 `24pt`） / `.semibold` | `Theme.ink` | 引导步骤 1/2、2/2 主标题 |
 | `sheetTitle`（弹窗主标题） | `17pt` / `.semibold` | `Theme.ink` | 「添加股票」Sheet 标题 |
-| `cardHeroTitle`（策略卡/模块主标题） | `16pt` / `.semibold` | `Theme.ink` | `CSP` / `CC` 卡片头、插件名（富途 / moomoo）、Agent 名（Claude Code / Codex） |
+| `cardHeroTitle`（策略卡/模块主标题） | `16pt` / `.semibold` | `Theme.ink` | `CSP` / `CC` 卡片头、插件名（富途）、Agent 名（Claude Code / Codex） |
 | `metricHero`（核心收益数值） | `15pt` / `.semibold` / `.monospacedDigit()` | `Theme.ink` | 主表与 Popover Top 3 持有期收益率 |
 | `title`（顶栏/子标题/标的代码） | `14pt` / `.semibold` / `.medium` | `Theme.ink` | 顶栏页面标题、设置行标题、插件子区块标题、通用筛选卡片标题、主表 Top 3 标的代码与净权利金、空状态标题 |
 | `body`（默认正文与主表格常规列） | `13pt` / `.regular` / `.semibold` | `Theme.ink` / `.secondary` | 侧栏导航、表单正文、输入框文字、分段切换器 `MarketPicker`、主表常规数值列、页面分区小标题（`.semibold .secondary`）、Popover 标的代码 |
