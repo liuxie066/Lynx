@@ -163,7 +163,7 @@ public struct BrokerPluginDescriptor: Equatable, Sendable, Identifiable {
     public static let catalog: [BrokerPluginDescriptor] = [
         BrokerPluginDescriptor(
             id: .futuOpenD,
-            name: "富途 / moomoo",
+            name: "富途",
             subtitle: "美股、港股行情与期权链",
             bundled: true,
             available: true

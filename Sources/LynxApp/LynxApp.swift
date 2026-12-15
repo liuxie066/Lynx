@@ -161,8 +161,8 @@ struct LynxApp: App {
                         }
                         .disabled(!store.canStartFutuOpenDInstall)
                     } else if installed.isCLI {
-                        Button("前往 moomoo OpenD 下载页 ↗") {
-                            NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
+                        Button("前往富途 OpenD 官网 ↗") {
+                            NSWorkspace.shared.open(OpenDReleaseInfo.futuOpenDWebsiteURL)
                         }
                         .disabled(store.preview)
                     } else {
@@ -172,8 +172,8 @@ struct LynxApp: App {
                         .disabled(store.preview || !store.futuPluginEnabled)
                     }
                 } else {
-                    Button("前往 OpenD 下载页 ↗") {
-                        NSWorkspace.shared.open(OpenDReleaseInfo.moomooDownloadPageURL)
+                    Button("前往富途 OpenD 官网 ↗") {
+                        NSWorkspace.shared.open(OpenDReleaseInfo.futuOpenDWebsiteURL)
                     }
                 }
 

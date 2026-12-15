@@ -659,7 +659,7 @@ public struct OpenDReleaseInfo: Equatable, Sendable {
     }
 
     public static let officialRedirectURL = URL(string: "https://www.futunn.com/download/fetch-lasted-link?name=opend-macos")!
-    public static let moomooDownloadPageURL = URL(string: "https://openapi.moomoo.com/")!
+    public static let futuOpenDWebsiteURL = URL(string: "https://open.futunn.com/zh-cn")!
 }
 
 public struct OpenDInstallProgress: Equatable, Sendable {
