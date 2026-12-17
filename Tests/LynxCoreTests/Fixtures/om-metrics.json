@@ -13,7 +13,9 @@
     "holding": 0.0219837746,
     "annual": 0.5731484103,
     "distance": 0.07043534,
-    "limit": 2.1
+    "limit": 2.1,
+    "breakEvenPrice": 92.956466,
+    "maxLossPerContract": 4647.8233
   },
   {
     "strategy": "CC",
@@ -45,7 +47,9 @@
     "holding": 0.021813019,
     "annual": 0.5686965661,
     "distance": 0.07028,
-    "limit": 2.07
+    "limit": 2.07,
+    "breakEvenPrice": 92.972,
+    "maxLossPerContract": 46486.0
   },
   {
     "strategy": "CC",

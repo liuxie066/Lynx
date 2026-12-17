@@ -123,6 +123,14 @@ struct OptionDisplayRow: Identifiable, Equatable {
     var distance: String { percent(distanceValue) }
     var collateral: String { cash.map(money) ?? shares.map { "\($0) 股" } ?? "不可用" }
     var currencySymbol: String { stockID.lowercased().hasPrefix("hk.") ? "HK$" : "$" }
+    var currencyCode: String { stockID.lowercased().hasPrefix("hk.") ? "HKD" : "USD" }
+    var cspRiskMetrics: CSPRiskMetrics? {
+        CSPRiskMetrics(strategy: strategy, strike: strikeValue, netPremium: premiumValue, collateral: cash, shares: shares)
+    }
+    var breakEvenLabel: String? { cspRiskMetrics.map { "\(currencySymbol)\(money($0.breakEvenPrice)) / 股（\(currencyCode)）" } }
+    var maxLossLabel: String? { cspRiskMetrics.map { "\(currencySymbol)\(money($0.maxLossPerContract)) / 张（\(currencyCode)）" } }
+    var breakEvenHelp: String? { cspRiskMetrics.map { String(format: "%.6f %@/股", $0.breakEvenPrice, currencyCode) } }
+    var maxLossHelp: String? { cspRiskMetrics.map { String(format: "%.6f %@/张", $0.maxLossPerContract, currencyCode) } }
     var normalizedContractCode: String { StockResult.normalizeReasonSubject(id) }
     var expiryDetailLabel: String {
         if let dte { return "\(expiry) (\(dte) DTE)" }
@@ -547,19 +555,12 @@ private struct ScreeningReasonsSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState<ScreeningReasonCategory?> private var hoveredCategory = nil
 
-    private var buckets: [ScreeningReasonBucket] {
-        StockResult.reasonBuckets(from: reasonStocks)
-    }
-
-    private var activeBucket: ScreeningReasonBucket? {
-        guard let selectedCategory else { return nil }
-        return buckets.first(where: { $0.category == selectedCategory })
-    }
-
     var body: some View {
-        let allBuckets = buckets
+        let allBuckets = StockResult.reasonBuckets(from: reasonStocks)
         let maxHits = max(1, allBuckets.map(\.hitCount).max() ?? 1)
-        let selected = activeBucket
+        let selected = selectedCategory.flatMap { category in
+            allBuckets.first(where: { $0.category == category })
+        }
 
         VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -813,6 +814,17 @@ struct OptionInspectorDrawer: View {
                             kvRow("买卖价差 / 估算手续费", "\(row.spreadLabel) · \(row.feeLabel)")
                             kvRow("Delta / 未平仓量 OI", "\(row.deltaLabel) / \(row.openInterestLabel)")
                             kvRow(row.strategy == .csp ? "担保现金" : "担保股数", (row.cash == nil ? "" : row.currencySymbol) + row.collateral)
+                            if let risk = row.cspRiskMetrics, let price = row.breakEvenLabel, let loss = row.maxLossLabel {
+                                kvRow("每股盈亏平衡价", price)
+                                    .help(row.breakEvenHelp ?? "")
+                                kvRow("每张理论最大亏损", loss)
+                                    .help(row.maxLossHelp ?? "")
+                                Text("\(risk.sharesPerContract) 股/张 · \(StrategyEngine.feeVersion) · " + CSPRiskMetrics.assumption)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .font(Theme.Typography.micro())
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
 

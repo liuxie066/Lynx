@@ -24,6 +24,32 @@ extension AppStore {
         }
     }
     private func object<T: Encodable>(_ value: T) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
+    /// Enrich only API projections; saved Candidate JSON remains unchanged.
+    static func agentRiskFields(_ candidate: Candidate, market: Market) -> [String: Any] {
+        guard let risk = candidate.cspRiskMetrics else { return [:] }
+        return ["breakEvenPrice": risk.breakEvenPrice, "maxLossPerContract": risk.maxLossPerContract,
+                "currency": market.currency, "sharesPerContract": risk.sharesPerContract,
+                "breakEvenUnit": market.currency + "/share", "maxLossUnit": market.currency + "/contract",
+                "feeVersion": StrategyEngine.feeVersion, "riskAssumption": CSPRiskMetrics.assumption]
+    }
+    static func agentResultRows(_ rows: [StockResult], market: Market) throws -> [[String: Any]] {
+        try rows.map { row in
+            var encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(row)) as! [String: Any]
+            encoded["candidates"] = try row.candidates.map { candidate in
+                var value = try JSONSerialization.jsonObject(with: JSONEncoder().encode(candidate)) as! [String: Any]
+                value.merge(agentRiskFields(candidate, market: market)) { _, new in new }
+                return value
+            }
+            return encoded
+        }
+    }
+    static func agentExplanations(_ rows: [StockResult], market: Market) -> [[String: Any]] {
+        rows.flatMap { $0.candidates.map { candidate in
+            var value: [String: Any] = ["contract": candidate.id, "explanation": candidate.explanation]
+            value.merge(agentRiskFields(candidate, market: market)) { _, new in new }
+            return value
+        } }
+    }
     private func agentExecute(_ request: AgentRequest) async throws -> Any {
         let args = request.arguments
         let known = ["list", "status", "recommendations", "explain", "logs", "watch.add", "watch.remove", "strategy.set", "strategy.reset", "settings.set", "refresh"]
@@ -95,10 +121,10 @@ extension AppStore {
             var result: [String: Any] = ["market": market.rawValue, "stale": record.stale, "status": record.message, "simulation": !checkAccountCoverage]
             if let snapshot = record.result {
                 let rows = snapshot.stocks.filter { (normalizedSymbol == nil || $0.stock.code == normalizedSymbol) && (direction == nil || $0.strategy == direction) }
-                result["result"] = try object(rows); result["completedAt"] = snapshot.completedAt.ISO8601Format(); result["complete"] = snapshot.complete
+                result["result"] = try Self.agentResultRows(rows, market: market); result["completedAt"] = snapshot.completedAt.ISO8601Format(); result["complete"] = snapshot.complete
                 result["ranking"] = Dictionary(uniqueKeysWithValues: Strategy.allCases.map { ($0.rawValue, snapshot.representatives($0).map(\.id)) })
                 result["top"] = Dictionary(uniqueKeysWithValues: Strategy.allCases.map { ($0.rawValue, snapshot.top($0)) })
-                result["explanation"] = rows.flatMap { $0.candidates.map { ["contract": $0.id, "explanation": $0.explanation] } }
+                result["explanation"] = Self.agentExplanations(rows, market: market)
             }
             return result
         case "refresh":
