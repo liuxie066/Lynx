@@ -5,6 +5,7 @@ import Testing
 struct Golden: Decodable {
     let strategy: Strategy; let market: Market; let shares: Int
     let spot, strike, bid, ask, tick, fee, net, holding, annual, distance, limit: Double
+    let breakEvenPrice, maxLossPerContract: Double?
 }
 func evidence(strategy: Strategy = .csp, id: String = "us.TEST1", shares: Int? = 50) -> OptionEvidence {
     OptionEvidence(id: id, stockID: "us.TEST", strategy: strategy, expiry: "2026-12-08", dte: 14,
@@ -25,6 +26,8 @@ func policy(strategy: Strategy = .csp, market: Market = .us) throws -> Effective
         e.bid = row.bid; e.ask = row.ask; e.tick = row.tick; e.cnyRate = row.market == .us ? 7 : 0.9
         let result = StrategyEngine.evaluate(e, policy: try policy(strategy: row.strategy, market: row.market), market: row.market, now: Date())
         let c = try #require(result.candidate)
+        #expect(c.cspRiskMetrics?.breakEvenPrice == row.breakEvenPrice)
+        #expect(c.cspRiskMetrics?.maxLossPerContract == row.maxLossPerContract)
         #expect(abs(c.fee - row.fee) < 1e-6)
         #expect(abs(c.netPremium - row.net) < 1e-6)
         #expect(abs(c.sellLimit - row.limit) < 1e-9)

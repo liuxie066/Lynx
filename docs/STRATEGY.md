@@ -63,3 +63,9 @@ CSP 档内：接货净折价高、价差小、OI 已知且高、净权利金高�
 Tests/LynxCoreTests/Fixtures/om-metrics.json 为直接执行固定 OM 纯计算函数生成的四组固定输入（US/HK、CSP/CC、50/100/500 股）输出，Swift 测试逐项比较费用、限价、净收益和比例。其他测试覆盖分档边界、未知 OI、跨股票 CC、缺失数据、RV 和通知状态。
 
 这些证据不等于 OM 全部策略和所有地区权限都已证明兼容；实际行情与系统交互验收另见 [DEVELOPMENT](DEVELOPMENT.md)。
+
+## CSP 合约风险展示
+
+仅 CSP 合约详情与 Agent `recommendations` / `explain` 显示：每股盈亏平衡价 = 行权价 − 每张净权利金 / 实际合约股数；每张理论最大亏损 = 担保现金 − 每张净权利金。复用已扣估算卖出费用的净权利金，不重复扣费；两值按 OM #1475 六位小数、银行家舍入。详情金额显示至两位，悬停显示六位；USD/股、USD/张或 HKD/股、HKD/张明确标注。
+
+最大亏损假设到期标的跌至零，不含后续平仓、指派或卖股费用，以实际账户收费为准。CC、缺失/非正股数或无效计算值不显示。两条 Agent 返回路径 `result[*].candidates[*]` 与 `explanation[*]` 显式增量输出 `breakEvenPrice`、`maxLossPerContract`、`currency`、`sharesPerContract`、单位、费用版本及假设；原字段保留。存盘格式不变，旧 schema 1 快照按原字段实时派生。该展示不改变筛选、排名、费用或实盘覆盖算法，也不评估账户 NAV 风险比例。

@@ -205,6 +205,24 @@ public struct OptionEvidence: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// Display-only CSP estimates; the premium already includes estimated opening sell fees.
+public struct CSPRiskMetrics: Equatable, Sendable {
+    public let breakEvenPrice: Double
+    public let maxLossPerContract: Double
+    public let sharesPerContract: Int
+    public static let assumption = "按实际合约股数及扣除估算卖出费用后的净权利金计算，未重复扣费；理论最大亏损假设到期标的跌至 0，不含后续平仓、指派或卖股费用，以实际账户收费为准。"
+
+    public init?(strategy: Strategy, strike: Double, netPremium: Double, collateral: Double?, shares: Int?) {
+        guard strategy == .csp, let shares, shares > 0, let collateral,
+              strike.isFinite, strike > 0, netPremium.isFinite, netPremium > 0,
+              collateral.isFinite, collateral > netPremium else { return nil }
+        let price = StrategyEngine.rounded(strike - netPremium / Double(shares))
+        let loss = StrategyEngine.rounded(collateral - netPremium)
+        guard price.isFinite, price > 0, loss.isFinite, loss > 0 else { return nil }
+        breakEvenPrice = price; maxLossPerContract = loss; sharesPerContract = shares
+    }
+}
+
 public struct Candidate: Codable, Equatable, Sendable, Identifiable {
     public let evidence: OptionEvidence
     public let policy: EffectivePolicy
@@ -218,6 +236,10 @@ public struct Candidate: Codable, Equatable, Sendable, Identifiable {
     public let spread: Double
     public var coverageSummary: String? = nil
     public var coverageMaxContracts: Int? = nil
+    public var cspRiskMetrics: CSPRiskMetrics? {
+        CSPRiskMetrics(strategy: evidence.strategy, strike: evidence.strike, netPremium: netPremium,
+                       collateral: collateral, shares: evidence.multiplier)
+    }
     public var id: String { evidence.id }
     public var explanation: String {
         let direction = evidence.strategy == .csp ? "接货净折价" : "行权价高于现价的比例"
