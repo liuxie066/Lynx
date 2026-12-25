@@ -339,19 +339,34 @@ public enum DefaultMarketSelector {
     public static func isRegularSessionOpen(_ market: Market, at date: Date) -> Bool {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: market == .us ? "America/New_York" : "Asia/Hong_Kong") ?? .current
-        let comps = calendar.dateComponents([.year, .weekday, .hour, .minute], from: date)
-        guard let weekday = comps.weekday, weekday != 1, weekday != 7,
+        let comps = calendar.dateComponents([.year, .month, .day, .weekday, .hour, .minute], from: date)
+        guard let year = comps.year, let month = comps.month, let dayOfMonth = comps.day,
+              let weekday = comps.weekday, weekday != 1, weekday != 7,
               let hour = comps.hour, let minute = comps.minute else { return false }
+
+        let day = String(format: "%04d-%02d-%02d", year, month, dayOfMonth)
+        let schedule: [String: Int]? = switch market {
+        case .us: USCalendar.schedule(forYear: year)
+        case .hk: HKCalendar.schedule(forYear: year)
+        }
+        let isHalfDay: Bool
+        if let schedule {
+            guard let kind = schedule[day], kind == 0 || kind == 1 else { return false }
+            isHalfDay = (kind == 1)
+        } else {
+            // Uncovered years (e.g. 2028+) do not extrapolate exchange holidays; fall back to regular weekday hours.
+            isHalfDay = false
+        }
+
         let minutes = hour * 60 + minute
         switch market {
         case .us:
-            return (9 * 60 + 30 ..< 16 * 60).contains(minutes)
+            return isHalfDay
+                ? (9 * 60 + 30 ..< 13 * 60).contains(minutes)
+                : (9 * 60 + 30 ..< 16 * 60).contains(minutes)
         case .hk:
-            if comps.year == 2027 {
-                let day = MarketDate.day(date, market: .hk)
-                let schedule = HKCalendar.schedule2027()
-                guard let kind = schedule[day] else { return false }
-                if kind == 1 { return (9 * 60 + 30 ..< 12 * 60).contains(minutes) }
+            if isHalfDay {
+                return (9 * 60 + 30 ..< 12 * 60).contains(minutes)
             }
             return (9 * 60 + 30 ..< 12 * 60).contains(minutes)
                 || (13 * 60 ..< 16 * 60).contains(minutes)

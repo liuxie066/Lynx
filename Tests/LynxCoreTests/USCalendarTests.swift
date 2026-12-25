@@ -36,9 +36,43 @@ import Testing
 }
 
 @Test func usCalendarReturnedScheduleCannotMutateSharedTable() {
+    var copy2026 = USCalendar.schedule2026()
+    copy2026["2026-07-02"] = nil
+    copy2026["2026-11-27"] = 0
+    #expect(USCalendar.schedule2026()["2026-07-02"] == 0)
+    #expect(USCalendar.schedule2026()["2026-11-27"] == 1)
+
     var copy = USCalendar.schedule2027()
     copy["2027-12-31"] = nil
     copy["2028-01-03"] = 0
     #expect(USCalendar.schedule2027()["2027-12-31"] == 0)
     #expect(USCalendar.schedule2027()["2028-01-03"] == nil)
+}
+
+@Test func usCalendar2026MatchesReviewedOMDatasetBoundariesAndYearLookup() {
+    let schedule = USCalendar.schedule2026()
+    #expect(USCalendar.dataset2026 == "NYSE_NASDAQ_2026_SCHEDULED_v1")
+    #expect(USCalendar.source2026 == "https://www.nyse.com/trade/hours-calendars")
+    #expect(schedule.count == 251)
+    let holidays = [
+        "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25",
+        "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25"
+    ]
+    for date in holidays {
+        #expect(schedule[date] == nil)
+    }
+    #expect(schedule["2026-11-27"] == 1)
+    #expect(schedule["2026-12-24"] == 1)
+    #expect(schedule.filter { $0.value == 1 }.count == 2)
+    #expect(schedule["2026-07-02"] == 0)
+    #expect(schedule["2026-07-04"] == nil)
+    #expect(schedule["2026-07-05"] == nil)
+    #expect(schedule["2025-12-31"] == nil)
+    #expect(schedule["2027-01-04"] == nil)
+    #expect(schedule.keys.allSatisfy { $0 >= "2026-01-01" && $0 <= "2026-12-31" })
+
+    #expect(USCalendar.schedule(forYear: 2025) == nil)
+    #expect(USCalendar.schedule(forYear: 2026) == schedule)
+    #expect(USCalendar.schedule(forYear: 2027) == USCalendar.schedule2027())
+    #expect(USCalendar.schedule(forYear: 2028) == nil)
 }
