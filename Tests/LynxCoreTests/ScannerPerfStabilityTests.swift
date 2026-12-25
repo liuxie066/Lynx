@@ -93,6 +93,37 @@ private func recoveryMarketState(_ client: Int32, state: Int) throws {
     try recoveryReply(client, to: recoveryRequest(client, protocolID: 3223),
                       s2c: "{\"marketInfoList\":[{\"security\":{\"market\":11,\"code\":\"AAPL\"},\"marketState\":\(state)}]}")
 }
+private func recoveryInput(_ frame: OpenDFrame) throws -> [String: Any] {
+    let envelope = try #require(JSONSerialization.jsonObject(with: frame.body) as? [String: Any])
+    return try #require(envelope["c2s"] as? [String: Any])
+}
+@discardableResult
+private func recoveryRVCalendar(_ client: Int32, market: Market = .us, today: String, expiry: String) throws -> Int {
+    let marketCode = market == .us ? 2 : 1
+    let firstBegin = try #require(MarketDate.adding(-400, to: today, market: market))
+    let firstEnd = min(expiry, String(today.prefix(4)) + "-12-31")
+    let first = try recoveryRequest(client, protocolID: 3219)
+    let firstInput = try recoveryInput(first)
+    #expect(firstInput["market"] as? Int == marketCode)
+    #expect(firstInput["beginTime"] as? String == firstBegin)
+    #expect(firstInput["endTime"] as? String == firstEnd)
+    try recoveryReply(client, to: first, s2c: "{\"tradeDateList\":[{\"time\":\"\(today)\",\"tradeDateType\":0}]}")
+    guard today.hasPrefix("2026-"), expiry > "2026-12-31" else { return 1 }
+    let secondEnd = min(expiry, "2027-12-31")
+    let second = try recoveryRequest(client, protocolID: 3219)
+    let secondInput = try recoveryInput(second)
+    #expect(secondInput["market"] as? Int == marketCode)
+    #expect(secondInput["beginTime"] as? String == "2027-01-01")
+    #expect(secondInput["endTime"] as? String == secondEnd)
+    let schedule = market == .us ? USCalendar.schedule2027() : HKCalendar.schedule2027()
+    let futureDays: [[String: Any]] = schedule.keys
+        .filter { $0 >= "2027-01-01" && $0 <= secondEnd }
+        .sorted()
+        .map { ["time": $0, "tradeDateType": schedule[$0]!] }
+    let payload = try JSONSerialization.data(withJSONObject: ["tradeDateList": futureDays])
+    try recoveryReply(client, to: second, s2c: String(decoding: payload, as: UTF8.self))
+    return 2
+}
 
 @Suite(.serialized, .loopbackGate)
 struct ScannerPerfStabilityTests {
@@ -317,7 +348,7 @@ func fatalFrameStopsScanAndFillsAllRemainingEnabledStocks(stage: String) async t
         if stage != "spot" {
             try recoveryReply(client, to: spot, s2c: "{\"snapshotList\":[{\"basic\":{\"security\":{\"market\":11,\"code\":\"AAPL\"},\"curPrice\":200,\"secStatus\":1,\"isSuspend\":false,\"updateTime\":\"\(observed)\"}}]}")
             try recoveryReply(client, to: recoveryRequest(client, protocolID: 3224), s2c: "{\"dateList\":[{\"strikeTime\":\"\(expiry)\"}]}")
-            try recoveryReply(client, to: recoveryRequest(client, protocolID: 3219), s2c: "{\"tradeDateList\":[{\"time\":\"\(today)\",\"tradeDateType\":0}]}")
+            try recoveryRVCalendar(client, today: today, expiry: expiry)
             failing = try recoveryRequest(client, protocolID: 3103)
             if stage != "history" {
                 try recoveryReply(client, to: failing, s2c: "{\"security\":{\"market\":11,\"code\":\"AAPL\"},\"klList\":[]}")
@@ -439,7 +470,7 @@ func fatalFrameStopsScanAndFillsAllRemainingEnabledStocks(stage: String) async t
         try recoveryMarketState(client, state: 3)
         try recoveryReply(client, to: recoveryRequest(client, protocolID: 3203), s2c: "{\"snapshotList\":[{\"basic\":{\"security\":{\"market\":11,\"code\":\"AAPL\"},\"curPrice\":200,\"secStatus\":1,\"isSuspend\":false,\"updateTime\":\"\(observed)\"}}]}")
         try recoveryReply(client, to: recoveryRequest(client, protocolID: 3224), s2c: "{\"dateList\":[{\"strikeTime\":\"\(expiry)\"}]}")
-        try recoveryReply(client, to: recoveryRequest(client, protocolID: 3219), s2c: "{\"tradeDateList\":[{\"time\":\"\(today)\",\"tradeDateType\":0}]}")
+        try recoveryRVCalendar(client, today: today, expiry: expiry)
         try recoveryReply(client, to: recoveryRequest(client, protocolID: 3103), s2c: #"{"security":{"market":11,"code":"AAPL"},"klList":[]}"#)
         try recoveryReply(client, to: recoveryRequest(client, protocolID: 3401), s2c: #"{"itemList":[]}"#)
         let options: [[String: Any]] = ["A", "B", "C", "D"].map { code in
@@ -596,6 +627,56 @@ func fatalFrameStopsScanAndFillsAllRemainingEnabledStocks(stage: String) async t
     let stock = try BrokerSession(port: server.port).resolve(market: .us, query: "标普500")
     #expect(stock.code == "SPY")
     #expect(stock.name == "标普500 ETF")
+    try await serving.value
+}
+
+@Test(arguments: [
+    ("2026-12-08", 1),
+    ("2026-12-24", 2),
+    ("2026-12-28", 2),
+    ("2027-12-25", 1)
+])
+func rvCalendarMockMatchesSingleAndCrossYearScanWindows(today: String, expectedCalendarRequests: Int) async throws {
+    let server = try RecoveryServer()
+    let fixedNow = try #require(MarketDate.formatter(.us, format: "yyyy-MM-dd HH:mm:ss").date(from: today + " 12:00:00"))
+    let expiry = try #require(MarketDate.adding(10, to: today, market: .us))
+    let observed = MarketDate.formatter(.us, format: "yyyy-MM-dd HH:mm:ss").string(from: Date())
+    let serving = server.serve { server in
+        let client = try server.acceptClient()
+        defer { close(client) }
+        try recoveryHandshake(client)
+        try recoveryMarketState(client, state: 3)
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 3203), s2c: "{\"snapshotList\":[{\"basic\":{\"security\":{\"market\":11,\"code\":\"AAPL\"},\"curPrice\":200,\"secStatus\":1,\"isSuspend\":false,\"updateTime\":\"\(observed)\"}}]}")
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 3224), s2c: "{\"dateList\":[{\"strikeTime\":\"\(expiry)\"}]}")
+        let calendarCount = try recoveryRVCalendar(client, today: today, expiry: expiry)
+        #expect(calendarCount == expectedCalendarRequests)
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 3103), s2c: #"{"security":{"market":11,"code":"AAPL"},"klList":[]}"#)
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 3401), s2c: #"{"itemList":[]}"#)
+        try recoveryReply(client, to: recoveryRequest(client, protocolID: 3209), s2c: #"{"optionChain":[]}"#)
+        var byte: UInt8 = 0
+        #expect(recv(client, &byte, 1, 0) == 0)
+        server.noReconnect()
+    }
+    var stock = try WatchStock(market: .us, code: "AAPL")
+    stock.csp.enabled = true; stock.csp.maxStrike = "210"
+    let port = server.port
+    let outcome = try await Task.detached { [stock] in
+        let session = BrokerSession(port: port)
+        return try session.scan(
+            market: .us,
+            stocks: [stock],
+            fxToCNY: [.us: 7],
+            defaults: MarketFilterDefaults(),
+            checkAccountCoverage: false,
+            preferredAccID: nil,
+            now: fixedNow
+        )
+    }.value
+    guard case .result(let result) = outcome else { Issue.record("Expected scan result"); return }
+    #expect(result.connectionFailure == nil)
+    #expect(result.stocks.count == 1)
+    #expect(result.stocks[0].incomplete == false)
+    #expect(result.stocks[0].reasons == ["行权价与期限范围内没有合格合约"])
     try await serving.value
 }
 
